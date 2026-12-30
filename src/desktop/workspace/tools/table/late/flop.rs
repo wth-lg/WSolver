@@ -1,5 +1,5 @@
 //! Follow an illustrated hand from the preflop grid onto one concrete flop.
-mod cards;
+pub(super) mod cards;
 mod walk;
 use super::*;
 use cards::Edit;

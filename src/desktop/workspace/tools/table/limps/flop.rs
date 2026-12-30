@@ -1,5 +1,6 @@
 //! Read a completed preflop round without editing its decisions.
 mod solve;
+use super::super::late::{CardDraft, CardEdit};
 use super::{FULL, Line, Profile, SHORT, Screen, bb};
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -13,7 +14,8 @@ const BOARDS: [(&str, [u8; 3]); 3] = [
 
 #[derive(Default)]
 pub(super) struct Panel {
-    preset: usize,
+    cards: Option<[u8; 5]>,
+    edit: Option<CardDraft>,
     guess: Option<usize>,
     run: Screen<solve::ResultView>,
 }
@@ -25,15 +27,37 @@ impl Drop for Panel {
 }
 
 impl Panel {
+    fn selected(&self) -> [u8; 5] {
+        let [a, b, c] = BOARDS[0].1;
+        self.cards.unwrap_or([44, 41, a, b, c])
+    }
+
     pub(super) fn show(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         row: Rect,
         left: Rect,
         side: Rect,
         p: &Profile,
         line: &Line,
     ) -> bool {
+        if let Some(edit) = &mut self.edit {
+            if let Some(change) = edit.show(ui, row, left.union(side), "Use cards", |ui, r| {
+                let title = "Hand for the first player on the flop";
+                heading(ui, r.left_center(), title, 17., TEXT);
+                readout(ui, r, "hand owner", || title.into());
+            }) {
+                if let CardEdit::Start(cards) = change {
+                    self.cards = Some(cards);
+                    self.run = Screen::First;
+                }
+                self.edit = None;
+                ui.ctx().request_discard("Return from card selection");
+            }
+            return false;
+        }
+        let [h, k, a, b, c] = self.selected();
+        let board = [a, b, c];
         if self.run.running(
             ui,
             row,
@@ -44,7 +68,7 @@ impl Panel {
             return false;
         }
         if let Screen::Ready(view) = &mut self.run {
-            if view.show(ui, row, left, side, BOARDS[self.preset].1) {
+            if view.show(ui, row, left, side, board) {
                 self.run = Screen::First;
                 ui.ctx().request_discard("Edit flop setup");
             }
@@ -59,20 +83,36 @@ impl Panel {
             return true;
         }
         heading(ui, row.left_center(), "On the flop", 19., TEXT);
-        for (i, (title, _)) in BOARDS.iter().enumerate() {
+        for (i, (title, preset)) in BOARDS.iter().enumerate() {
             let r = rect(
                 row.left() + 131. + 117. * i as f32,
                 row.top(),
                 110.,
                 row.height(),
             );
-            if button(ui, r, title, (self.preset == i).then_some(BLUE)) {
-                self.preset = i;
-                self.run = Screen::First;
+            if button(ui, r, title, (board == *preset).then_some(BLUE)) {
+                if preset.contains(&h) || preset.contains(&k) {
+                    self.run = Screen::Error(
+                        "That board includes a card in your hand. Choose Change cards to swap it."
+                            .into(),
+                    );
+                } else {
+                    self.cards = Some([h, k, preset[0], preset[1], preset[2]]);
+                    self.run = Screen::First;
+                }
                 ui.ctx().request_discard("Change the flop");
             }
         }
-        let board = BOARDS[self.preset].1;
+        if button(
+            ui,
+            rect(row.left() + 482., row.top(), 126., row.height()),
+            "Change cards",
+            None,
+        ) {
+            self.edit = Some(CardDraft::new(self.selected()));
+            ui.ctx().request_discard("Edit flop hand and board");
+            return false;
+        }
         match p.flop(line, board) {
             Err(message) => {
                 let area = left.union(side);
@@ -92,12 +132,20 @@ impl Panel {
         panel(ui, r);
         let b = r.shrink(20.);
         let at = |y| b.min + vec2(0., y);
+        let [h, k, ..] = self.selected();
+        for (i, c) in [h, k].into_iter().enumerate() {
+            card(
+                ui,
+                rect(b.right() - 69. + i as f32 * 37., b.top() - 4., 32., 43.),
+                c,
+            );
+        }
         let title = "Who acts first?";
         let clue = "Start just left of the dealer button. Go clockwise and skip anyone who folded.";
         heading(ui, at(16.), title, 25., TEXT);
         paragraph(ui, b.with_min_y(at(44.).y), clue, MUTED);
         readout(ui, b.with_max_y(at(93.).y), "flop question", || {
-            format!("{title} {clue}")
+            format!("{title} {clue} Example hand, {}.", card_names(&[h, k]))
         });
         let w = (b.width() - 8.) * 0.5;
         let mut low = 0.;
@@ -145,7 +193,7 @@ impl Panel {
         let (note, ink) = match &self.run {
             Screen::Error(error) => (error.as_str(), CORAL),
             _ => (
-                "Keep all six ranges. Check or bet half the pot, with no raises or later bets. Try king–queen for the first player.",
+                "Keep all six ranges. Check or bet half the pot, with no raises or later bets. The cards above belong to the first player.",
                 MUTED,
             ),
         };
@@ -158,7 +206,7 @@ impl Panel {
             Some(MINT),
         ) {
             let start = f.clone();
-            self.run = Screen::launch(move |cancel| solve::train(start, cancel));
+            self.run = Screen::launch(move |cancel| solve::train(start, [h, k], cancel));
             ui.ctx().request_discard("Train on this flop");
         }
     }

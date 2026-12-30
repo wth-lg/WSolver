@@ -364,7 +364,7 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
 }
 
 impl<T: Setup> Lesson<T> {
-    fn review(&mut self, ui: &Ui, row: Rect, left: Rect, right: Rect) -> bool {
+    fn review(&mut self, ui: &mut Ui, row: Rect, left: Rect, right: Rect) -> bool {
         if let Some(panel) = &mut self.flop {
             if panel.show(ui, row, left, right, &self.profile, &self.line) {
                 self.flop = None;

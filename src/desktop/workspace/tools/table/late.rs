@@ -4,6 +4,7 @@ mod check;
 mod compare;
 mod drill;
 mod flop;
+pub(super) use flop::cards::{Draft as CardDraft, Edit as CardEdit};
 mod setup;
 mod spots;
 use spots::Spot;
