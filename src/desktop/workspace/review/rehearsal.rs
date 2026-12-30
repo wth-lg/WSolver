@@ -1,5 +1,6 @@
 //! A fresh single choice. Only explicit reveal asks Review for the recorded action.
 mod compare;
+mod refine;
 
 use super::{session::retry, *};
 use history::{
@@ -12,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 pub(super) struct Rehearsal {
     job: Option<Receiver<Result<Question, String>>>,
     screen: Option<Screen>,
+    check: refine::Check,
 }
 
 pub(super) enum GradeView<'a> {
@@ -38,7 +40,7 @@ struct Question {
 
 impl Rehearsal {
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.check.busy()
     }
 
     pub fn start(&mut self, ctx: &Context, index: usize, prefix: Prefix, ranges: [String; 2]) {
@@ -71,10 +73,12 @@ impl Rehearsal {
 
     pub fn close(&mut self) {
         // Native solves cannot stop mid-call. Keep their slot until the reply drains.
+        self.check.close();
         self.screen = None;
     }
 
     fn poll(&mut self) {
+        self.check.poll();
         let Some(rx) = &self.job else { return };
         let result = match rx.try_recv() {
             Ok(result) => result,
@@ -109,7 +113,7 @@ impl Rehearsal {
                 if let Screen::Ready(question) = screen && question.comparing {
                     let (_, grade) = recorded(question.index);
                     let back = match grade {
-                        GradeView::Ready(g) => compare::show(ui, r, question, g),
+                        GradeView::Ready(g) => compare::show(ui, r, question, g, &mut self.check),
                         GradeView::Working => {
                             let status = "Grading the recorded action…";
                             let note = "Your grade will also appear in Review. Going back keeps the solve running.";
@@ -121,6 +125,7 @@ impl Rehearsal {
                         GradeView::Unavailable | GradeView::New => true,
                     };
                     if back {
+                        self.check.stop();
                         question.comparing = false;
                         ui.ctx().request_discard("Back to practice feedback");
                     }
@@ -157,6 +162,7 @@ impl Rehearsal {
             && let Screen::Ready(q) = screen
             && q.comparing
         {
+            self.check.stop();
             q.comparing = false;
             ctx.request_discard("Back to practice feedback");
         } else if modal.inner || dismiss {
