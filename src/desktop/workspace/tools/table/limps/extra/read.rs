@@ -1,11 +1,13 @@
 //! Read a paired price in words without turning it into a recommendation.
-use super::{Action, Comparison, bb, rate};
+mod samples;
+use super::{Action, Comparison, Prices, bb, rate};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 
 #[derive(Default)]
 pub(super) struct Guide {
     pub open: bool,
+    pub(super) samples: bool,
     selected: Option<usize>,
 }
 
@@ -51,7 +53,7 @@ impl Guide {
         pairs[*selected]
     }
 
-    pub fn show(&mut self, ui: &Ui, r: Rect, c: &Comparison, hand: usize) {
+    pub fn show(&mut self, ui: &Ui, r: Rect, c: &Comparison, hand: usize, prices: &mut Prices) {
         let original = &c.original;
         let actions = original.actions.as_slice();
         let at = |y| r.min + vec2(0., y);
@@ -70,6 +72,33 @@ impl Guide {
             Action::Check => "checking".to_owned(),
             _ => "calling".to_owned(),
         };
+        let back = r.with_min_y(r.bottom() - 35.);
+        if button(
+            ui,
+            back,
+            if self.samples {
+                "Back to guide"
+            } else {
+                "Compare samples"
+            },
+            None,
+        ) {
+            self.samples = !self.samples;
+            ui.ctx().request_discard("Compare price samples");
+        }
+        if self.samples {
+            let area = r.with_min_y(at(47.).y).with_max_y(back.top() - 6.);
+            let header = area.with_max_y(area.top() + 36.);
+            if let Some(quick) = prices.measure(
+                ui,
+                header,
+                area.with_min_y(header.bottom() + 8.),
+                original.node,
+            ) {
+                samples::show(ui, area, c, quick, hand, action, base);
+            }
+            return;
+        }
         let mut warning = None;
         let mut thin = false;
         let mut close = false;
@@ -175,11 +204,14 @@ impl Guide {
         );
         let note =
             format!("{test} SE is the standard error of the gap. It excludes training noise.");
-        heading(ui, at(263.), confidence, 15., GOLD);
-        paragraph(ui, r.with_min_y(at(283.).y), why, TEXT);
-        paragraph(ui, r.with_min_y(at(335.).y), &note, MUTED);
-        readout(ui, r.with_min_y(at(250.).y), "read estimates", || {
-            format!("{confidence} {why} {note}")
-        });
+        heading(ui, at(258.), confidence, 15., GOLD);
+        paragraph(ui, r.with_min_y(at(274.).y), why, TEXT);
+        paragraph(ui, r.with_min_y(at(319.).y), &note, MUTED);
+        readout(
+            ui,
+            r.with_min_y(at(250.).y).with_max_y(back.top() - 3.),
+            "read estimates",
+            || format!("{confidence} {why} {note}"),
+        );
     }
 }

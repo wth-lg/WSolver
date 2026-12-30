@@ -4,7 +4,8 @@ mod replies;
 mod test;
 use super::{
     Action, FULL, Profile, Screen, action_color, bb, class, color, example, methods,
-    prices::signed, raise_label, range, rate,
+    prices::{Prices, signed},
+    raise_label, range, rate,
 };
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -51,7 +52,15 @@ impl Extra {
         });
     }
 
-    pub fn show(&mut self, ui: &Ui, row: Rect, left: Rect, side: Rect, hand: &mut usize) {
+    pub fn show(
+        &mut self,
+        ui: &Ui,
+        row: Rect,
+        left: Rect,
+        side: Rect,
+        hand: &mut usize,
+        prices: &mut Prices,
+    ) {
         if self.test.open
             && let Screen::Ready(c) = &self.screen
         {
@@ -79,6 +88,11 @@ impl Extra {
             }
             self.focus = true;
             ui.ctx().request_discard("Step back through replies");
+            return;
+        }
+        if escape && self.guide.open && self.guide.samples {
+            self.guide.samples = false;
+            ui.ctx().request_discard("Return to hand explanation");
             return;
         }
         if escape && self.guide.open {
@@ -182,11 +196,18 @@ impl Extra {
         }
         .unwrap();
         range(ui, left, node, d, hand, std::mem::take(&mut self.focus));
-        details(ui, side, c, *hand, &mut self.guide);
+        details(ui, side, c, *hand, &mut self.guide, prices);
     }
 }
 
-fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guide) {
+fn details(
+    ui: &Ui,
+    side: Rect,
+    c: &Comparison,
+    h: usize,
+    guide: &mut read::Guide,
+    prices: &mut Prices,
+) {
     panel(ui, side);
     let r = side.shrink(18.);
     let at = |x, y| r.min + vec2(x, y);
@@ -211,6 +232,7 @@ fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guid
     };
     if button(ui, tab, action, Some(BLUE)) {
         guide.open = !guide.open;
+        guide.samples = false;
         ui.ctx().request_discard("Read this comparison");
     }
     if guide.open {
@@ -220,7 +242,7 @@ fn details(ui: &Ui, side: Rect, c: &Comparison, h: usize, guide: &mut read::Guid
             "explained hand",
             || format!("{hand}. Sample cards, {}. {stakes}.", card_names(&cards)),
         );
-        guide.show(ui, r.with_min_y(r.top() + 62.), c, h);
+        guide.show(ui, r.with_min_y(r.top() + 62.), c, h, prices);
         return;
     }
     let rows = [&base.classes[h], &c.retrained.classes[h]];

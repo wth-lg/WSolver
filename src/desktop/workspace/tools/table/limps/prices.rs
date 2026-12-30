@@ -5,8 +5,8 @@ use eframe::egui::*;
 use std::sync::Arc;
 use wsolver::table::sampled::six::{Chart, Sampling};
 
-#[derive(Default)]
 pub(super) struct Prices {
+    profile: Arc<Profile>,
     open: bool,
     pub(super) all: bool,
     node: Option<usize>,
@@ -19,14 +19,16 @@ impl Drop for Prices {
 }
 
 impl Prices {
-    pub(super) fn show(
-        &mut self,
-        ui: &Ui,
-        r: Rect,
-        p: &Arc<Profile>,
-        node: usize,
-        hand: usize,
-    ) -> bool {
+    pub(super) fn new(profile: &Arc<Profile>) -> Self {
+        Self {
+            profile: profile.clone(),
+            open: false,
+            all: false,
+            node: None,
+            screen: Screen::First,
+        }
+    }
+    pub(super) fn show(&mut self, ui: &Ui, r: Rect, node: usize, hand: usize) -> bool {
         let tab = rect(r.right() - 132., r.top(), 132., 36.);
         if button(
             ui,
@@ -51,6 +53,33 @@ impl Prices {
         let b = r.with_min_y(r.top() + 123.);
         let header = b.with_max_y(b.top() + 36.);
         let body = b.with_min_y(header.bottom() + 10.);
+        let mut all = self.all;
+        if let Some(c) = self.measure(ui, header, body, node) {
+            let w = (b.width() - 8.) / 2.;
+            for (i, name) in [format!("Hand   ·   {}", class(hand)), "Whole range".into()]
+                .iter()
+                .enumerate()
+            {
+                let tile = rect(b.left() + i as f32 * (w + 8.), b.top(), w, 36.);
+                if button(ui, tile, name, (all == (i == 1)).then_some(MINT)) {
+                    all = i == 1;
+                    ui.ctx().request_discard("Change EV scope");
+                }
+            }
+            draw(ui, body, c, if all { None } else { Some(hand) });
+        }
+        self.all = all;
+        true
+    }
+
+    // Both screens price the same profile. Cache one decision and load it only on demand.
+    pub(super) fn measure(
+        &mut self,
+        ui: &Ui,
+        header: Rect,
+        body: Rect,
+        node: usize,
+    ) -> Option<&Chart> {
         if self.node != Some(node) {
             self.screen.stop();
         }
@@ -61,10 +90,10 @@ impl Prices {
             "Measuring EV…",
             "Trying each move on fresh deals",
         ) {
-            return true;
+            return None;
         }
         if self.node != Some(node) {
-            let profile = p.clone();
+            let profile = self.profile.clone();
             self.node = Some(node);
             self.screen = Screen::launch(move |cancel| {
                 profile
@@ -72,19 +101,6 @@ impl Prices {
                     .ok_or("Measurement stopped.".into())
             });
             ui.ctx().request_discard("Measure this line");
-        } else if let Screen::Ready(c) = &self.screen {
-            let w = (b.width() - 8.) / 2.;
-            for (i, name) in [format!("Hand   ·   {}", class(hand)), "Whole range".into()]
-                .iter()
-                .enumerate()
-            {
-                let tile = rect(b.left() + i as f32 * (w + 8.), b.top(), w, 36.);
-                if button(ui, tile, name, (self.all == (i == 1)).then_some(MINT)) {
-                    self.all = i == 1;
-                    ui.ctx().request_discard("Change EV scope");
-                }
-            }
-            draw(ui, body, c, if self.all { None } else { Some(hand) });
         } else if let Screen::Error(e) = &self.screen {
             paragraph(ui, body, e, GOLD);
             readout(ui, body, "price error", || e.clone());
@@ -92,8 +108,10 @@ impl Prices {
                 self.node = None;
                 ui.ctx().request_repaint();
             }
+        } else if let Screen::Ready(c) = &self.screen {
+            return Some(c);
         }
-        true
+        None
     }
 }
 
