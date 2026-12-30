@@ -18,7 +18,7 @@ type Reply = Result<(Analysis, Option<study::Offer>), String>;
 #[derive(Default)]
 pub(super) struct Grader {
     pub(super) ranges: [String; 2],
-    pub(super) rehearsal: rehearsal::Rehearsal,
+    rehearsal: rehearsal::Rehearsal,
     result: Option<Reply>,
     later: later::Comparison,
     retry: Option<session::retry::Single>,
@@ -39,6 +39,33 @@ impl Grader {
         self.retired = true;
         self.retry = None;
         self.chooser = None;
+    }
+
+    // The active grade belongs to this editor. A replay step or range change
+    // invalidates it. Only expose it after the player reveals the recording.
+    pub(super) fn show_practice<'a>(
+        &'a mut self,
+        ctx: &Context,
+        current: impl FnOnce(usize) -> &'a Decision,
+    ) -> bool {
+        let result = &self.result;
+        let [oop, ip] = &self.ranges;
+        self.rehearsal.show(ctx, |index| {
+            let d = current(index);
+            let grade = result
+                .as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map(|(g, _)| g)
+                .filter(|g| {
+                    matches!(g.grade, Grade::Graded { .. })
+                        && Cursor::at(&g.decision) == Cursor::at(d)
+                        && g.decision.hero_cards == d.hero_cards
+                        && g.decision.board == d.board
+                        && g.spot["oop_range"].as_str() == Some(oop.as_str())
+                        && g.spot["ip_range"].as_str() == Some(ip.as_str())
+                });
+            (&d.observed, grade)
+        })
     }
 
     pub fn overlay(&mut self, ctx: &Context, records: &[Record], selected: usize) -> bool {

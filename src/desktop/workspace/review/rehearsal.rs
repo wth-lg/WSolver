@@ -1,7 +1,9 @@
 //! A fresh single choice. Only explicit reveal asks Review for the recorded action.
+mod compare;
+
 use super::{session::retry, *};
 use history::{
-    analysis::{self, ActionValue},
+    analysis::{self, ActionValue, Analysis},
     review::{Observed, Prefix},
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -24,6 +26,7 @@ struct Question {
     actions: Vec<ActionValue>,
     picked: Option<usize>,
     revealed: bool,
+    comparing: bool,
 }
 
 impl Rehearsal {
@@ -49,6 +52,7 @@ impl Rehearsal {
                     actions,
                     picked: None,
                     revealed: false,
+                    comparing: false,
                 });
                 let _ = tx.send(result);
                 ctx.request_repaint();
@@ -81,7 +85,7 @@ impl Rehearsal {
     pub fn show<'a>(
         &mut self,
         ctx: &Context,
-        recorded: impl FnOnce(usize) -> &'a Observed,
+        recorded: impl FnOnce(usize) -> (&'a Observed, Option<&'a Analysis>),
     ) -> bool {
         self.poll();
         let Some(screen) = &mut self.screen else {
@@ -93,6 +97,14 @@ impl Rehearsal {
             .backdrop_color(BG)
             .show(ctx, |ui| {
                 let (_, r) = ui.allocate_space(vec2(800., 540.));
+                if let Screen::Ready(question) = screen && question.comparing {
+                    let (_, grade) = recorded(question.index);
+                    if grade.is_none_or(|g| compare::show(ui, r, question, g)) {
+                        question.comparing = false;
+                        ui.ctx().request_discard("Back to practice feedback");
+                    }
+                    return false;
+                }
                 let p = r.min;
                 heading(ui, p + vec2(0., 17.), "Practice decision", 23., TEXT);
                 label(ui, p + vec2(222., 18.), "Fresh solve   ·   Native   ·   No rake", 15., MINT);
@@ -119,7 +131,14 @@ impl Rehearsal {
                 }
                 false
             });
-        if modal.inner || modal.should_close() {
+        let dismiss = modal.should_close();
+        if dismiss
+            && let Screen::Ready(q) = screen
+            && q.comparing
+        {
+            q.comparing = false;
+            ctx.request_discard("Back to practice feedback");
+        } else if modal.inner || dismiss {
             self.close();
             ctx.request_discard("Return to Review");
         }
@@ -127,8 +146,21 @@ impl Rehearsal {
     }
 }
 
+fn price_gap(value: f32) -> String {
+    if value > 0. && value < 0.001 {
+        "<0.001 bb".into()
+    } else {
+        format!("{value:.3} bb")
+    }
+}
+
 impl Question {
-    fn show<'a>(&mut self, ui: &mut Ui, r: Rect, recorded: impl FnOnce(usize) -> &'a Observed) {
+    fn show<'a>(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        recorded: impl FnOnce(usize) -> (&'a Observed, Option<&'a Analysis>),
+    ) {
         let p = r.min;
         let d = &self.prefix;
         retry::scene::show(ui, p + vec2(0., 54.), d);
@@ -165,14 +197,7 @@ impl Question {
             .enumerate()
             .max_by(|(_, a), (_, b)| a.ev_bb.total_cmp(&b.ev_bb))
             .unwrap();
-        let loss = |i: usize| {
-            let value = best.ev_bb - actions[i].ev_bb;
-            if value > 0. && value < 0.001 {
-                "<0.001 bb".into()
-            } else {
-                format!("{value:.3} bb")
-            }
-        };
+        let loss = |i: usize| price_gap(best.ev_bb - actions[i].ev_bb);
         heading(
             ui,
             area.min + vec2(0., 19.),
@@ -204,7 +229,7 @@ impl Question {
         );
         let mut original = None;
         if self.revealed {
-            let step = recorded(self.index);
+            let (step, grade) = recorded(self.index);
             if step.fits(d.big_blind_cents) && step.seat == d.hero_seat() {
                 original = actions
                     .iter()
@@ -213,7 +238,7 @@ impl Question {
             if let Some(i) = original {
                 readout(
                     ui,
-                    rect(footer.x, footer.y, r.width(), 62.),
+                    rect(footer.x, footer.y, 586., 62.),
                     "recorded price",
                     || format!("Recorded. {}. EV loss in this model. {}.", name(i), loss(i)),
                 );
@@ -239,10 +264,10 @@ impl Question {
                         step.amount_bb * d.big_blind_cents as f64
                     )
                 };
-                let info = "Outside this menu. There’s no comparable loss here. Grade decision uses recorded sizes.";
+                let info = "Outside this menu. There’s no comparable loss here.";
                 readout(
                     ui,
-                    rect(footer.x, footer.y, r.width(), 62.),
+                    rect(footer.x, footer.y, 586., 62.),
                     "recorded price",
                     || format!("Recorded. {recorded}. {info}"),
                 );
@@ -254,6 +279,23 @@ impl Question {
                     TEXT,
                 );
                 label(ui, footer + vec2(0., 48.), info, 14., GOLD);
+            }
+            if grade.is_some() {
+                if button(
+                    ui,
+                    rect(r.right() - 192., p.y + 492., 192., 42.),
+                    "Compare models",
+                    Some(BLUE),
+                ) && !repeating(ui)
+                {
+                    self.comparing = true;
+                    ui.ctx().request_discard("Compare practice and grade");
+                }
+            } else {
+                let tip = "For a comparison, grade this decision in Review first.";
+                let space = rect(r.right() - 205., p.y + 488., 205., 50.);
+                paragraph(ui, space, tip, MUTED);
+                readout(ui, space, "grade first", || tip.into());
             }
         } else {
             let message = "Different sizes and raise limits can change EVs from a prior grade.";
