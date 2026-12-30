@@ -1,7 +1,7 @@
 //! Look at the same decision over every compatible next card.
 mod grid;
 use super::*;
-use wsolver::three::physical::StreetReport;
+use wsolver::three::physical::{HandFilter, StreetReport};
 
 pub(super) fn name(visible: usize) -> &'static str {
     if visible == 3 {
@@ -20,6 +20,8 @@ pub(super) enum Exit {
 pub(super) struct Report {
     pub(super) before: Step,
     pub(super) dealt: Option<Card>,
+    filter: Option<filter::Selection>,
+    edit: Option<filter::Draft>,
     job: Option<Job<StreetReport>>,
     error: Option<String>,
     data: Option<StreetReport>,
@@ -45,7 +47,7 @@ impl Report {
         };
         let before = Step {
             id,
-            board: board.clone(),
+            board,
             label: step.label.clone(),
         };
         let moves = node
@@ -53,29 +55,71 @@ impl Report {
             .map(|(a, c)| decision::name(a, node, c))
             .collect::<Vec<_>>();
         let action = usize::from(moves.len() > 1);
-        let solved = Arc::clone(result);
-        let job = Job::start(ui.ctx().clone(), move |cancel, _| {
-            solved
-                .profile
-                .next_actions(id, &board, solved.workers, budget, cancel)
-        });
-        let (job, error) = match job {
-            Ok(j) => (Some(j), None),
-            Err(e) => (None, Some(e)),
-        };
-        Self {
+        let mut report = Self {
             before,
             dealt,
-            job,
-            error,
+            filter: None,
+            edit: None,
+            job: None,
+            error: None,
             data: None,
             moves,
             action,
             selected: dealt.or(selected),
+        };
+        report.refresh(ui, result, budget);
+        report
+    }
+
+    fn refresh(&mut self, ui: &Ui, result: &Arc<Solution>, budget: usize) {
+        self.error = None;
+        self.data = None;
+        let (id, board) = (self.before.id, self.before.board.clone());
+        let solved = Arc::clone(result);
+        let observed = self.filter.clone();
+        match Job::start(ui.ctx().clone(), move |cancel, _| {
+            let filter = observed.as_ref().map(|f| HandFilter {
+                seat: f.draft.seat,
+                hands: &f.hands,
+            });
+            solved
+                .profile
+                .filtered_actions(id, &board, filter, solved.workers, budget, cancel)
+        }) {
+            Ok(j) => self.job = Some(j),
+            Err(e) => self.error = Some(e),
         }
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, r: Rect) -> Exit {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        result: &Arc<Solution>,
+        budget: usize,
+    ) -> Exit {
+        if let Some(draft) = &mut self.edit {
+            let cards = result.profile.game().cards();
+            if let Some(exit) = draft.show(ui, r, &self.before, cards, self.filter.is_some(), false)
+            {
+                self.edit = None;
+                match exit {
+                    filter::Exit::Cancel => {
+                        ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Filter hands")))
+                    }
+                    choice => {
+                        self.filter = if let filter::Exit::Apply(f) = choice {
+                            Some(f)
+                        } else {
+                            None
+                        };
+                        self.refresh(ui, result, budget);
+                    }
+                }
+                ui.ctx().request_discard("Return to the card comparison");
+            }
+            return Exit::Stay;
+        }
         let step = &self.before;
         let back = if self.dealt.is_some() {
             "Back to hand"
@@ -134,6 +178,35 @@ impl Report {
             }
             return Exit::Close;
         }
+        if self.job.is_none()
+            && button(
+                ui,
+                rect(r.right() - 281., y + 2., 133., 39.),
+                "Filter hands",
+                self.filter.as_ref().map(|_| GOLD),
+            )
+        {
+            self.edit = Some(self.filter.as_ref().map_or_else(
+                || filter::Draft {
+                    seat: self.data.as_ref().map_or(0, |d| d.seat),
+                    ..Default::default()
+                },
+                |f| f.draft.clone(),
+            ));
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("Hands to observe")));
+            ui.ctx().request_discard("Choose private cards to observe");
+            return Exit::Stay;
+        }
+        if let Some(f) = &self.filter {
+            let text = f.label();
+            right(ui, pos2(r.right(), y + 55.), &text, 14., GOLD);
+            readout(
+                ui,
+                rect(r.right() - 313., y + 42., 313., 26.),
+                "street filter",
+                || format!("Filtered hands. {text}"),
+            );
+        }
         let Some(data) = &self.data else {
             let text = self
                 .error
@@ -143,6 +216,13 @@ impl Report {
             readout(ui, r, "collecting cards", || text.to_string());
             return Exit::Stay;
         };
+        if data.rows.is_empty() {
+            let info =
+                "No deal fits these hands and this board. Try a different hand or show all hands.";
+            paragraph(ui, rect(x, y + 92., r.width(), 84.), info, MUTED);
+            readout(ui, r, "no cards", || info.to_owned());
+            return Exit::Stay;
+        }
         let subtitle = format!(
             "Seat {} to act  ·  {} possible cards",
             data.seat + 1,
