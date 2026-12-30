@@ -65,7 +65,9 @@ fn compare(study: &Study, bet: u32, stop: &AtomicBool) -> Result<Vec<Row>, Strin
 #[derive(Default)]
 pub(super) struct Panel {
     runs: Screen<Vec<Row>>,
-    active: bool,
+    pub(super) active: bool,
+    pub(super) apply: Option<Rule>,
+    pub(super) failure: Option<String>,
     selected: usize,
     bet: u32,
 }
@@ -77,6 +79,7 @@ impl Drop for Panel {
 impl Panel {
     pub(super) fn open(&mut self, study: &Arc<Study>, bet: u32) {
         self.active = true;
+        self.failure = None;
         self.bet = bet;
         if !matches!(self.runs, Screen::Ready(_)) {
             self.selected = METHODS.iter().position(|r| *r == study.rule()).unwrap();
@@ -125,7 +128,36 @@ impl Panel {
                 let a = area.with_max_x(area.left() + area.width() * 0.585);
                 let b = area.with_min_x(a.right() + 12.);
                 list(ui, a, rows, &mut self.selected, hand);
-                detail(ui, b, &rows[self.selected], board, hand);
+                let pick = &rows[self.selected];
+                let scope = "A smaller gain means the fitted change helped less on this test. The replies can miss better moves. SE measures test noise only.";
+                detail(
+                    ui,
+                    b,
+                    pick,
+                    board,
+                    hand,
+                    self.failure.as_deref().unwrap_or(scope),
+                );
+                let same = pick.rule == study.rule();
+                let label = if same {
+                    "View current hand".into()
+                } else {
+                    format!("Use {}", name(pick.rule))
+                };
+                if button(
+                    ui,
+                    b.shrink(19.).with_min_y(b.bottom() - 63.),
+                    &label,
+                    Some(MINT),
+                ) {
+                    self.failure = None;
+                    if same {
+                        self.active = false;
+                        ui.ctx().request_discard("View current training");
+                    } else {
+                        self.apply = Some(pick.rule);
+                    }
+                }
             }
             Screen::Error(error) => {
                 panel(ui, area);
@@ -198,7 +230,7 @@ fn list(ui: &Ui, r: Rect, rows: &[Row], selected: &mut usize, hand: [u8; 2]) {
     readout(ui, below, "what to compare", || hint.into());
 }
 
-fn detail(ui: &Ui, r: Rect, data: &Row, board: [u8; 3], hand: [u8; 2]) {
+fn detail(ui: &Ui, r: Rect, data: &Row, board: [u8; 3], hand: [u8; 2], scope: &str) {
     panel(ui, r);
     let b = r.shrink(19.);
     let at = |y| b.min + vec2(0., y);
@@ -232,7 +264,6 @@ fn detail(ui: &Ui, r: Rect, data: &Row, board: [u8; 3], hand: [u8; 2]) {
         &warning,
         if t.fallback > 0 { GOLD } else { MUTED },
     );
-    let scope = "A smaller gain means the fitted change helped less on this test. The replies can miss better moves. SE measures test noise only.";
     paragraph(ui, b.with_min_y(at(307.).y), scope, MUTED);
     readout(ui, b, "compared method", || {
         format!(

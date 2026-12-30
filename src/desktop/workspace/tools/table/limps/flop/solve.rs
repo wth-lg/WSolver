@@ -10,7 +10,7 @@ use chop_solver::equity::combo_index;
 use eframe::egui::*;
 use std::sync::{Arc, atomic::AtomicBool};
 use wsolver::table::sampled::six::{
-    Sampling,
+    Rule, Sampling,
     flop::{Prices, Study},
 };
 
@@ -26,6 +26,7 @@ pub(super) struct ResultView {
 }
 
 struct Selection {
+    study: Arc<Study>,
     cards: [u8; 2],
     prices: [Prices; 2],
 }
@@ -65,7 +66,21 @@ pub(super) fn train(
     })
 }
 
+impl Selection {
+    fn price(study: Arc<Study>, cards: [u8; 2], stop: &AtomicBool) -> Result<Self, String> {
+        let id = combo_index(cards[0], cards[1]) as u16;
+        let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
+        Ok(Self {
+            study,
+            cards,
+            prices,
+        })
+    }
+}
 impl ResultView {
+    pub(super) fn rule(&self) -> Rule {
+        self.study.rule()
+    }
     pub(super) fn show(
         &mut self,
         ui: &Ui,
@@ -74,20 +89,37 @@ impl ResultView {
         side: Rect,
         board: [u8; 3],
     ) -> bool {
-        if self.pending.running(
-            ui,
-            row,
-            left.union(side),
-            "Checking these suits…",
-            "Using the same trained strategy with this hand held fixed",
-        ) {
+        let (title, detail) = if self.compare.active {
+            (
+                "Loading another method…",
+                "Training the selected rule and checking the same cards again",
+            )
+        } else {
+            (
+                "Checking these suits…",
+                "Using the same trained strategy with this hand held fixed",
+            )
+        };
+        if self
+            .pending
+            .running(ui, row, left.union(side), title, detail)
+        {
             return false;
         }
         match std::mem::take(&mut self.pending) {
             Screen::Ready(result) => {
+                if self.rule() != result.study.rule() {
+                    self.replies = replies::Panel::default();
+                    self.range = range::Panel::default();
+                    self.compare.active = false;
+                }
+                self.study = result.study;
                 self.hand = result.cards;
                 self.prices = result.prices;
                 self.range.close();
+            }
+            Screen::Error(message) if self.compare.active => {
+                self.compare.failure = Some(message);
             }
             Screen::Error(message) => {
                 self.range.failure = Some(message);
@@ -98,6 +130,19 @@ impl ResultView {
             .compare
             .show(ui, row, left.union(side), board, self.hand, &self.study)
         {
+            if let Some(rule) = self.compare.apply.take() {
+                let previous = self.study.clone();
+                let cards = self.hand;
+                let bet = self.bet;
+                self.pending = Screen::launch(move |stop| {
+                    let plan = Arc::new(previous.plan().start().plan(&[bet], &[])?);
+                    let trained = plan
+                        .train(previous.options(), rule, previous.sampling(), stop)?
+                        .ok_or("Training stopped.")?;
+                    Selection::price(Arc::new(trained), cards, stop)
+                });
+                ui.ctx().request_discard("Apply the selected CFR method");
+            }
             return false;
         }
         if self
@@ -109,11 +154,7 @@ impl ResultView {
         if self.range.show(ui, row, left, side, board, &self.study) {
             if let Some(cards) = self.range.take_request() {
                 let study = self.study.clone();
-                self.pending = Screen::launch(move |stop| {
-                    let id = combo_index(cards[0], cards[1]) as u16;
-                    let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
-                    Ok(Selection { cards, prices })
-                });
+                self.pending = Screen::launch(move |stop| Selection::price(study, cards, stop));
                 ui.ctx().request_discard("Price this exact pair");
             }
             return false;
