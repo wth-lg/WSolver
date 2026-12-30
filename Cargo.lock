@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "wsolver"
-version = "0.77.0"
+version = "0.78.0"
 dependencies = [
  "block2 0.6.2",
  "chop-solver",
