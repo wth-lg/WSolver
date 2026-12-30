@@ -92,13 +92,14 @@ fn train(totals: Totals, previous: Option<&Lesson>) -> Screen<Lesson> {
             .train_rule(totals.options(), rule, stop)?
             .ok_or("Training stopped.")?;
         profile.tree().replay(&line)?;
+        let profile = Arc::new(profile);
         Ok(Lesson {
             totals,
             line,
             hand,
             grid,
-            profile: Arc::new(profile),
-            prices: prices::Prices::default(),
+            prices: prices::Prices::new(&profile),
+            profile,
             methods: methods::Comparison::default(),
             extra: extra::Extra::default(),
         })
@@ -268,7 +269,9 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
     if let Screen::Ready(study) = screen {
         if study.extra.open {
             let before = study.hand;
-            study.extra.show(ui, row, left, right, &mut study.hand);
+            study
+                .extra
+                .show(ui, row, left, right, &mut study.hand, &mut study.prices);
             if study.hand != before {
                 study.prices.all = false;
             }
@@ -277,7 +280,7 @@ pub(super) fn show(ui: &mut Ui, body: Rect, gap: f32, app: &mut Panel) {
         let before = study.profile.rule();
         if study.methods.show(ui, row, left, right, &mut study.profile) {
             if before != study.profile.rule() {
-                study.prices = prices::Prices::default();
+                study.prices = prices::Prices::new(&study.profile);
                 study.extra = extra::Extra::default();
             }
             return;
@@ -450,10 +453,7 @@ impl Lesson {
         if self.hand != previous_hand {
             self.prices.all = false;
         }
-        if self
-            .prices
-            .show(ui, r, &self.profile, node.index(), self.hand)
-        {
+        if self.prices.show(ui, r, node.index(), self.hand) {
             return;
         }
         let cards = example(self.hand);
