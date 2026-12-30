@@ -6,11 +6,44 @@ mod play;
 mod results;
 
 pub(super) struct Round {
-    pub drill: Drill,
     pub(super) prices: Prices,
+    pub(super) mixed: Session,
+    spots: std::collections::BTreeMap<usize, Session>,
+    pub(super) active: Option<usize>,
+}
+
+impl Round {
+    fn current(&self) -> &Session {
+        match self.active {
+            Some(node) => &self.spots[&node],
+            None => &self.mixed,
+        }
+    }
+
+    fn current_mut(&mut self) -> &mut Session {
+        match self.active {
+            Some(node) => self.spots.get_mut(&node).unwrap(),
+            None => &mut self.mixed,
+        }
+    }
+}
+
+pub(super) struct Session {
+    pub(super) drill: Drill,
     pub(super) started: bool,
     retry: bool,
     message: Option<&'static str>,
+}
+
+impl Session {
+    fn new(drill: Drill) -> Self {
+        Self {
+            drill,
+            started: false,
+            retry: false,
+            message: None,
+        }
+    }
 }
 
 enum Turn {
@@ -23,6 +56,36 @@ enum Turn {
 }
 
 impl Study {
+    pub(super) fn try_spot(&mut self, ui: &Ui, row: Rect) -> bool {
+        let Screen::Ready(r) = &mut self.practice else {
+            return false;
+        };
+        let b = rect(row.right() - 485., row.top(), 159., row.height());
+        let node = self.node;
+        let label = match r.spots.get(&node) {
+            Some(s) if s.drill.current().is_none() => "Spot results",
+            Some(_) => "Resume spot",
+            None if r.mixed.drill.count_at(node) > 0 => "Try this spot",
+            None => {
+                heading(ui, b.left_center(), "No hands passed", 16., MUTED);
+                readout(ui, b, "no practice", || {
+                    "No hands passed both runs at this spot.".into()
+                });
+                return false;
+            }
+        };
+        if !button(ui, b, label, Some(MINT)) {
+            return false;
+        }
+        if let std::collections::btree_map::Entry::Vacant(e) = r.spots.entry(node) {
+            let Ok(drill) = r.mixed.drill.at_decision(node, self.selected, 184) else {
+                return false;
+            };
+            e.insert(Session::new(drill));
+        }
+        r.active = Some(node);
+        true
+    }
     pub fn start_drill(&mut self) {
         if matches!(self.practice, Screen::Running(_) | Screen::Ready(_)) {
             return;
@@ -45,11 +108,10 @@ impl Study {
             // Start with a reproducible tour of six lines. Later rounds use fresh shuffle keys.
             let drill = first.drill(&second, 184)?;
             Ok(Round {
-                drill,
                 prices: second,
-                started: false,
-                retry: false,
-                message: None,
+                mixed: Session::new(drill),
+                spots: Default::default(),
+                active: None,
             })
         });
     }
@@ -98,8 +160,15 @@ impl Study {
             }
             return false;
         };
+        let r = r.current();
         let turn = if let Some(q) = r.drill.current() {
-            let label = if r.retry { "Retry" } else { "Practice" };
+            let label = if r.retry {
+                "Retry"
+            } else if r.drill.decision().is_some() {
+                "Spot"
+            } else {
+                "Practice"
+            };
             let position = r.drill.position();
             let title = format!(
                 "{label}    ·    Hand {} of {}",
@@ -133,6 +202,7 @@ impl Study {
         let Screen::Ready(r) = &mut self.practice else {
             unreachable!()
         };
+        let r = r.current_mut();
         r.started = true;
         match turn {
             Turn::Stay => return false,

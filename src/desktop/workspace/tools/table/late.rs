@@ -163,6 +163,10 @@ impl Lesson {
                 self.page = Page::Chart;
                 self.focus = true;
                 ui.ctx().request_discard("Return to the selected hand");
+            } else if study.try_spot(ui, row) {
+                self.page = Page::Drill;
+                self.focus = true;
+                ui.ctx().request_discard("Practice this decision");
             }
             return;
         }
@@ -324,13 +328,16 @@ impl Lesson {
                 ui,
                 rect(area.right() - 144., area.top() + 12., 125., 33.),
                 match &study.practice {
-                    Screen::Ready(r) if r.drill.current().is_none() => "Drill results",
-                    Screen::Ready(r) if r.started => "Resume drill",
+                    Screen::Ready(r) if r.mixed.drill.current().is_none() => "Drill results",
+                    Screen::Ready(r) if r.mixed.started => "Resume drill",
                     _ => "Try 6 hands",
                 },
                 Some(MINT),
             ) {
                 study.start_drill();
+                if let Screen::Ready(r) = &mut study.practice {
+                    r.active = None;
+                }
                 self.page = Page::Drill;
                 self.focus = true;
                 ui.ctx().request_discard("Start practice");
