@@ -1,8 +1,10 @@
 //! Compare subsets of the active player's bets or raises at one decision.
 //! This holds the ranges reaching it and all later play fixed. Each hand
 //! picks its own best remaining action. Values are in solver ticks.
+mod menu;
 use super::{Analysis, Card};
 use crate::table::Action;
+pub use menu::Menu;
 
 /// The hand with the largest individual drop, before scaling by its share.
 #[derive(Clone, Copy, Debug)]
