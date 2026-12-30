@@ -1,7 +1,7 @@
 //! Compare a learned frequency with two separate checks on new deals.
 mod range;
 use super::super::methods::{grouped, name};
-use super::{FULL, Flop, bb, ledger};
+use super::{FULL, Flop, Screen, bb, ledger};
 use crate::desktop::paint::*;
 use chop_solver::equity::combo_index;
 use eframe::egui::*;
@@ -15,8 +15,20 @@ pub(super) struct ResultView {
     study: Arc<Study>,
     prices: [Prices; 2],
     bet: u32,
-    hand: [u8; 2],
+    pub(super) hand: [u8; 2],
+    pending: Screen<Selection>,
     range: range::Panel,
+}
+
+struct Selection {
+    cards: [u8; 2],
+    prices: [Prices; 2],
+}
+
+impl Drop for ResultView {
+    fn drop(&mut self) {
+        self.pending.stop();
+    }
 }
 
 pub(super) fn train(f: Flop, hand: [u8; 2], stop: &AtomicBool) -> Result<ResultView, String> {
@@ -36,6 +48,7 @@ pub(super) fn train(f: Flop, hand: [u8; 2], stop: &AtomicBool) -> Result<ResultV
         prices,
         bet,
         hand,
+        pending: Screen::First,
         range: range::Panel::default(),
     })
 }
@@ -49,7 +62,36 @@ impl ResultView {
         side: Rect,
         board: [u8; 3],
     ) -> bool {
-        if self.range.show(ui, row, left, side, board, self.bet) {
+        if self.pending.running(
+            ui,
+            row,
+            left.union(side),
+            "Checking these suits…",
+            "Using the same trained strategy with this hand held fixed",
+        ) {
+            return false;
+        }
+        match std::mem::take(&mut self.pending) {
+            Screen::Ready(result) => {
+                self.hand = result.cards;
+                self.prices = result.prices;
+                self.range.close();
+            }
+            Screen::Error(message) => {
+                self.range.failure = Some(message);
+            }
+            _ => {}
+        }
+        if self.range.show(ui, row, left, side, board, &self.study) {
+            if let Some(cards) = self.range.take_request() {
+                let study = self.study.clone();
+                self.pending = Screen::launch(move |stop| {
+                    let id = combo_index(cards[0], cards[1]) as u16;
+                    let prices = study.price_twice(0, id, stop)?.ok_or("Pricing stopped.")?;
+                    Ok(Selection { cards, prices })
+                });
+                ui.ctx().request_discard("Price this exact pair");
+            }
             return false;
         }
         let f = self.study.plan().start();
@@ -71,7 +113,7 @@ impl ResultView {
             "Range grid",
             Some(BLUE),
         ) {
-            self.range.open(&self.study, self.hand);
+            self.range.open(&self.study, self.hand, self.bet);
             ui.ctx()
                 .request_discard("Price the range with all six seats");
             return false;

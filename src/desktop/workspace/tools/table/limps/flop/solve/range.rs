@@ -1,4 +1,5 @@
 //! Price the whole range once. Changing the selection just reads a row.
+mod hands;
 use super::super::super::{Grid, Screen, rate};
 use super::{FULL, Prices, Study, bb, grouped};
 use crate::desktop::{
@@ -13,8 +14,12 @@ use wsolver::table::sampled::chart::Row;
 pub(super) struct Panel {
     prices: Screen<Prices>,
     selected: usize,
+    bet: u32,
     visible: bool,
     focus: bool,
+    specific: bool,
+    request: Option<[u8; 2]>,
+    pub(super) failure: Option<String>,
 }
 
 impl Drop for Panel {
@@ -24,10 +29,19 @@ impl Drop for Panel {
 }
 
 impl Panel {
-    pub(super) fn open(&mut self, study: &Arc<Study>, hand: [u8; 2]) {
+    pub(super) fn close(&mut self) {
+        self.visible = false;
+    }
+    pub(super) fn take_request(&mut self) -> Option<[u8; 2]> {
+        self.request.take()
+    }
+    pub(super) fn open(&mut self, study: &Arc<Study>, hand: [u8; 2], bet: u32) {
+        self.bet = bet;
         self.selected = class_index(hand);
         self.visible = true;
         self.focus = true;
+        self.specific = false;
+        self.failure = None;
         if !matches!(self.prices, Screen::Ready(_)) {
             let study = study.clone();
             self.prices = Screen::launch(move |stop| {
@@ -45,7 +59,7 @@ impl Panel {
         left: Rect,
         side: Rect,
         board: [u8; 3],
-        bet: u32,
+        study: &Study,
     ) -> bool {
         if !self.visible {
             return false;
@@ -73,6 +87,21 @@ impl Panel {
             }
             return true;
         };
+        if button(
+            ui,
+            rect(row.right() - 298., row.top(), 148., row.height()),
+            if self.specific {
+                "See averages"
+            } else {
+                "Choose suits"
+            },
+            Some(BLUE),
+        ) {
+            self.specific = !self.specific;
+            self.focus = true;
+            self.failure = None;
+            ui.ctx().request_discard("Change hand detail");
+        }
         let title = format!(
             "{} range   ·   {} fresh deals",
             FULL[prices.actor],
@@ -84,7 +113,7 @@ impl Panel {
         });
         panel(ui, left);
         let b = left.shrink(17.);
-        let wager = format!("Bet {} bb", bb(bet));
+        let wager = format!("Bet {} bb", bb(self.bet));
         heading(ui, b.min + vec2(0., 11.), "Check", 16., MINT);
         right(ui, b.right_top() + vec2(0., 11.), &wager, 16., GOLD);
         let grid = Grid {
@@ -92,6 +121,7 @@ impl Panel {
             focus: std::mem::take(&mut self.focus),
             pool: None,
         };
+        let previous = self.selected;
         grid.draw(
             ui,
             b.with_min_y(b.top() + 36.).with_max_y(b.bottom() - 49.),
@@ -119,6 +149,20 @@ impl Panel {
         readout(ui, b.with_max_y(b.top() + 58.), "range board", || {
             format!("Flop {}. {hand}. {kind}.", card_names(&board))
         });
+        if self.specific {
+            if self.selected != previous {
+                self.failure = None;
+            }
+            self.request = hands::choose(
+                ui,
+                b.with_min_y(b.top() + 72.),
+                prices,
+                study,
+                self.selected,
+                self.failure.as_deref(),
+            );
+            return true;
+        }
         let h = ((b.height() - 123.) * 0.5).clamp(150., 207.);
         summary(
             ui,
