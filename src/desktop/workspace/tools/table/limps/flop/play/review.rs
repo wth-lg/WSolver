@@ -10,6 +10,7 @@ use wsolver::table::sampled::six::flop::{Assessment, Grade, PriceSource};
 
 pub(super) struct Report {
     analysis: Screen<ResultView>,
+    from_drill: bool,
     selected: usize,
     hand: [u8; 2],
     streets: Vec<Round>,
@@ -19,7 +20,7 @@ struct Round {
     board: Vec<u8>,
     moves: Vec<Assessment>,
 }
-pub(super) fn open(h: &Practice, flop: [u8; 3]) -> Screen<Report> {
+pub(super) fn open(h: &Practice, flop: [u8; 3], from_drill: bool) -> Screen<Report> {
     let hero = h.hero();
     let entered_after = h.entered_after();
     let [a, b] = h.cards(hero).unwrap();
@@ -30,6 +31,11 @@ pub(super) fn open(h: &Practice, flop: [u8; 3]) -> Screen<Report> {
         .collect::<Vec<_>>();
     Screen::launch(move |stop| {
         let mut streets = vec![];
+        let source = if from_drill {
+            PriceSource::Line
+        } else {
+            PriceSource::Street
+        };
         for (street, (study, line)) in records.into_iter().enumerate() {
             let mut moves = vec![];
             let board = [&flop[..], &study.plan().start().community()[3..]].concat();
@@ -38,7 +44,7 @@ pub(super) fn open(h: &Practice, flop: [u8; 3]) -> Screen<Report> {
                 if actor == hero && (street > 0 || i >= entered_after) {
                     moves.push(
                         study
-                            .assess(n.index(), id, chosen, PriceSource::Street, stop)?
+                            .assess(n.index(), id, chosen, source, stop)?
                             .ok_or("Review stopped.")?,
                     );
                 }
@@ -56,6 +62,7 @@ pub(super) fn open(h: &Practice, flop: [u8; 3]) -> Screen<Report> {
             return Err("Complete the deal before reviewing your moves.".into());
         }
         Ok(Report {
+            from_drill,
             analysis: Screen::First,
             selected: 0,
             hand: [a, b],
@@ -239,12 +246,14 @@ impl Report {
             );
         }
         let method = name(r.study.rule());
-        if button(
-            ui,
-            rect(row.right() - 297., row.top(), 149., row.height()),
-            ["Study flop", "Study turn", "Study river"][r.board.len() - 3],
-            Some(BLUE),
-        ) {
+        if !self.from_drill
+            && button(
+                ui,
+                rect(row.right() - 297., row.top(), 149., row.height()),
+                ["Study flop", "Study turn", "Study river"][r.board.len() - 3],
+                Some(BLUE),
+            )
+        {
             let study = Arc::clone(&r.study);
             let pair = self.hand;
             self.analysis = Screen::launch(move |stop| ResultView::opening(study, pair, stop));

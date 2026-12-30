@@ -1,4 +1,4 @@
-//! Play from the first seat. Reveal the selected strategy only after the hand.
+//! Play from the first seat or continue an answered drill.
 mod deal;
 mod showdown;
 pub(super) mod spot;
@@ -20,6 +20,7 @@ pub(super) struct Game {
     result: Option<usize>,
     log: Option<timeline::Log>,
     round: u32,
+    from_drill: bool,
     next: Screen<Next>,
     more: Screen<Practice>,
     review: Screen<review::Report>,
@@ -59,6 +60,7 @@ impl Game {
         Self {
             hand,
             round,
+            from_drill: false,
             result: None,
             log: None,
             next: Screen::First,
@@ -67,8 +69,23 @@ impl Game {
             review: Screen::First,
         }
     }
+    fn from_answer(hand: &Practice, choice: Action) -> Self {
+        let mut g = Self::new(hand.clone(), 1);
+        g.from_drill = true;
+        g.error = g
+            .hand
+            .play_to_river(true)
+            .and_then(|_| g.play(choice))
+            .err();
+        g
+    }
+
     fn play(&mut self, a: Action) -> Result<(), &'static str> {
         self.hand.choose(a)?;
+        self.replies()
+    }
+
+    fn replies(&mut self) -> Result<(), &'static str> {
         while self
             .hand
             .node()
@@ -102,6 +119,7 @@ impl Game {
             && let Screen::Ready(next) = std::mem::take(&mut self.more)
         {
             self.hand = *next;
+            self.error = self.replies().err();
         }
         if self.next.running(
             ui,
@@ -178,7 +196,11 @@ impl Game {
         } else {
             "Flop practice"
         };
-        let round = format!("{caption}   ·   Deal {}", self.round);
+        let round = if self.from_drill {
+            "Playing this deal".into()
+        } else {
+            format!("{caption}   ·   Deal {}", self.round)
+        };
         if self.hand.past().next().is_none()
             && self.hand.history().is_empty()
             && self.hand.node().actor().is_some()
@@ -189,8 +211,16 @@ impl Game {
         readout(ui, row.with_max_x(row.left() + 363.), "flop round", || {
             round.clone()
         });
-        if button(ui, row.with_min_x(row.right() - 140.), "Flop setup", None)
-            || key(ui, Key::Escape)
+        if button(
+            ui,
+            row.with_min_x(row.right() - 140.),
+            if self.from_drill {
+                "Back to drill"
+            } else {
+                "Flop setup"
+            },
+            None,
+        ) || key(ui, Key::Escape)
         {
             return Page::Setup;
         }
@@ -273,6 +303,32 @@ impl Game {
                 if fallback { GOLD } else { MUTED },
             );
             spoken.push_str(note);
+            if self.from_drill {
+                let hint = if let Screen::Error(msg) = &self.review {
+                    msg.as_str()
+                } else {
+                    "This is one outcome. Your score compares both moves across many other deals."
+                };
+                paragraph(
+                    ui,
+                    b.with_min_y(buttons.top() - 92.)
+                        .with_max_y(buttons.top() - 7.),
+                    hint,
+                    MUTED,
+                );
+                spoken.push_str(&format!(" {hint}"));
+                readout(
+                    ui,
+                    b.with_max_y(buttons.top() - 4.),
+                    "practice outcome",
+                    || spoken.clone(),
+                );
+                if button(ui, buttons, "Review my moves", Some(MINT)) {
+                    self.review = review::open(h, board, true);
+                    ui.ctx().request_discard("Review moves since entry");
+                }
+                return Page::Play;
+            }
             let next = buttons.translate(vec2(0., -58.));
             let hint = next.translate(vec2(0., -51.));
             let (msg, ink) = match (&self.review, &self.next) {
@@ -323,7 +379,7 @@ impl Game {
                 Some(MINT),
             ) {
                 self.next = Screen::First;
-                self.review = review::open(h, board);
+                self.review = review::open(h, board, false);
                 ui.ctx().request_discard("Review my decisions");
             }
         } else {
