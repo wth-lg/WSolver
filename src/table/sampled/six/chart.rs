@@ -17,6 +17,11 @@ pub enum Sampling {
     /// Likely combinations for the selected line. Weights correct for
     /// the different proposal, including removal of folded cards.
     Focused,
+    /// As focused, but for a repeat decision mix the acting player's
+    /// earlier reach with uniform hands before collision rejection.
+    /// This improves coverage of unlikely classes at some cost to the
+    /// effective sample size of the whole range.
+    Balanced,
 }
 
 /// Held-out prices under a frozen six-seat strategy. Every forced action
@@ -83,7 +88,10 @@ impl Profile {
         let walk = Walk::new(&plan, target);
         let focus = match sampling {
             Sampling::Uniform => None,
-            Sampling::Focused => Some(Focus::new(self, &walk, &mut sampler)?),
+            Sampling::Focused | Sampling::Balanced => {
+                let actor = (sampling == Sampling::Balanced).then_some(d.actor);
+                Some(Focus::new(self, &walk, &mut sampler, actor)?)
+            }
         };
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(o.threads)
