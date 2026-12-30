@@ -11,9 +11,10 @@ pub(super) struct Set {
     first: Vec<([u8; 2], Assessment)>,
     replay: bool,
     rounds: Vec<u32>,
+    schedule: Vec<u32>,
 }
 impl Set {
-    pub(super) fn resumed(ex: &Exercise, answers: &[Assessment]) -> Self {
+    pub(super) fn resumed(ex: &Exercise, answers: &[Assessment], repeat: bool) -> Self {
         let current = answers.len().min(SIZE - 1);
         Self {
             current,
@@ -31,6 +32,11 @@ impl Set {
                 .collect(),
             selected: (answers.len() == SIZE).then_some(current),
             replay: false,
+            schedule: if repeat {
+                ex.questions.iter().map(|q| q.round).collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -67,14 +73,19 @@ impl Set {
         let suffix = if self.replay { "   ·   Retry" } else { "" };
         format!("Practice here   ·   {} of {SIZE}{suffix}", self.current + 1)
     }
-    pub(super) fn next(&mut self) {
+    pub(super) fn next(&mut self, round: u32) -> u32 {
         self.current += 1;
         self.replay = false;
         if self.current == SIZE {
             self.current = 0;
             self.first.clear();
             self.rounds.clear();
+            self.schedule.clear();
         }
+        self.schedule
+            .get(self.current)
+            .copied()
+            .unwrap_or_else(|| round.wrapping_add(1))
     }
     pub(super) fn advance_label(&self) -> &'static str {
         if self.current + 1 == SIZE {
