@@ -1,5 +1,8 @@
 //! A single opening-street row at a frozen-policy checkpoint.
-use super::{Fixed, Layout, Method, Mode, Outcome, Output, Preflight, Progress, Trainer};
+use super::{
+    Fixed, Layout, Method, Mode, Outcome, Output, Preflight, Progress, Trainer, Trial,
+    with_prediction,
+};
 use chop_solver::{cards::Card, tree::Action};
 use std::sync::atomic::AtomicBool;
 
@@ -39,10 +42,10 @@ pub struct ContinuationAction {
 /// average strategy in both columns. This unilateral comparison makes no
 /// guarantee against an adapting opponent or for a replacement strategy.
 #[derive(Debug)]
-pub struct Continuation {
+pub struct Continuation<M = Method> {
     /// Check stop reason, iterations and root gap here before grading.
     pub outcome: Outcome,
-    pub method: Method,
+    pub method: M,
     pub storage: Mode,
     /// Index in `outcome.layout.tree().decisions()`.
     pub decision: usize,
@@ -119,11 +122,22 @@ impl Preflight {
         method: impl Into<Method>,
         selection: Selection<'_>,
     ) -> Result<usize, String> {
+        self.trial_continuation_bytes(Trial::Regular(method.into()), selection)
+    }
+
+    /// Quote [Trainer::run_trial_with_continuation] with the current
+    /// storage mode, prediction array if needed, and two rows for the
+    /// hand. Reject a delay longer than the available training horizon.
+    pub fn trial_continuation_bytes(
+        &self,
+        trial: Trial,
+        selection: Selection<'_>,
+    ) -> Result<usize, String> {
+        let spot = self.layout.tree().spot();
+        trial.check_horizon(spot.max_iterations)?;
         let row = selection.resolve(&self.layout)?;
-        Ok(self
-            .estimate(method)?
-            .training_bytes
-            .saturating_add(row.extra))
+        let size = self.sizing(spot.threads);
+        Ok(with_prediction(size.estimated_bytes, size.cells(), trial).saturating_add(row.extra))
     }
 }
 
@@ -136,14 +150,39 @@ impl Trainer {
     /// Free action paths can round to zero. The root gap is not a
     /// conditional error bound.
     pub fn run_with_continuation(
-        mut self,
+        self,
         method: impl Into<Method>,
         selection: Selection<'_>,
         cancel: &AtomicBool,
-        mut notify: impl FnMut(Progress),
+        notify: impl FnMut(Progress),
     ) -> Result<Continuation, String> {
+        self.price_hand(method.into(), selection, cancel, notify)
+    }
+
+    /// Like [Self::run_with_continuation], including the delayed
+    /// [Trial::Wop] average. Warmup counts toward the cap and deadline.
+    /// The first WOP-CFR price can be measured only at round 501.
+    pub fn run_trial_with_continuation(
+        self,
+        trial: Trial,
+        selection: Selection<'_>,
+        cancel: &AtomicBool,
+        notify: impl FnMut(Progress),
+    ) -> Result<Continuation<Trial>, String> {
+        self.price_hand(trial, selection, cancel, notify)
+    }
+
+    fn price_hand<M: Copy + Into<Trial>>(
+        mut self,
+        method: M,
+        selection: Selection<'_>,
+        cancel: &AtomicBool,
+        mut notify: impl FnMut(Progress),
+    ) -> Result<Continuation<M>, String> {
         self.clock.check(cancel)?;
-        let method = method.into();
+        method
+            .into()
+            .check_horizon(self.layout.tree().spot().max_iterations)?;
         let storage = self.storage_mode();
         let Resolved {
             decision,
