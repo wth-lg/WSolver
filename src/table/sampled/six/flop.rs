@@ -3,11 +3,13 @@
 //! model. Folded hands and all their earlier decisions still affect the deal.
 
 mod chance;
+mod checks;
 mod fit;
 mod plan;
 mod prices;
 mod reply;
 pub use chance::{Chance, Deal};
+pub use checks::Budgets;
 pub use fit::{Decision, Estimate, Study};
 pub use plan::Plan;
 pub use prices::Prices;
