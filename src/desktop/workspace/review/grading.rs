@@ -152,14 +152,7 @@ impl Grader {
             self.result = Some(Err(help.into()));
             return;
         }
-        let [oop_range, ip_range] = self.ranges.clone();
-        let assumptions = Assumptions {
-            oop_range,
-            ip_range,
-            target_exploitability: Some(0.1),
-            threads: Some(1),
-            max_iterations: Some(2000),
-        };
+        let assumptions = Assumptions::starter(self.ranges.clone());
         let (tx, rx) = mpsc::channel();
         self.job = Some(rx);
         self.retired = false;
