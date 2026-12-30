@@ -6,6 +6,15 @@ and choose **Solve study**. This is a three-player no-limit Hold’em cash
 game with a 10 big blind (bb) pot and no rake. Every player starts with
 two possible hands. You can change any of them.
 
+## Compare the same hand on two boards
+
+Choose **All-in lesson → Solve both** from the setup. The turn has
+48 possible rivers. On the flop, 1,176 final pairs can appear before
+accounting for the players’ cards. **Change hand** keeps the same two
+solutions. **See changes** shows which hands shove more often on each
+board. [Walk through both decisions](all-ins.md) or [compare the nine
+methods](all-ins.md#which-method-reached-the-goal-first).
+
 ## Try every hand on the river
 
 Choose **All hands** to give each player every legal two-card hand.

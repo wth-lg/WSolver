@@ -19,6 +19,12 @@ can resume it. The old and new apps share one save slot.
 
 ## Mac quick start
 
+**Would you shove more often with a straight?** Press **Command-K**,
+type `all-in lesson` and press **Return**. Choose **Solve both**. The
+turn finishes first. Choose **See changes** to explore the hands that
+shove more often or less often. [Read the prices and compare methods](docs/all-ins.md)
+for these two independent three-way games.
+
 **Who bets small most often, a straight, a pair or ace high?** Press
 **Command-K**, type `three-way study` and press **Return**. Choose
 **All hands**, pick one of the three hands and choose **Solve study**.
