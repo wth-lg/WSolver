@@ -1,6 +1,7 @@
 //! Play from the first seat. Reveal the selected strategy only after the hand.
 mod deal;
 mod showdown;
+mod streets;
 mod table;
 use deal::Next;
 mod review;
@@ -17,6 +18,7 @@ pub(super) struct Game {
     result: Option<usize>,
     round: u32,
     next: Screen<Next>,
+    more: Screen<Practice>,
     review: Screen<review::Report>,
     error: Option<&'static str>,
 }
@@ -46,6 +48,7 @@ impl Drop for Game {
     fn drop(&mut self) {
         self.review.stop();
         self.next.stop();
+        self.more.stop();
     }
 }
 impl Game {
@@ -55,6 +58,7 @@ impl Game {
             round,
             result: None,
             next: Screen::First,
+            more: Screen::First,
             error: None,
             review: Screen::First,
         }
@@ -81,6 +85,20 @@ impl Game {
         board: [u8; 3],
         study: &Arc<Study>,
     ) -> Page {
+        if self.more.running(
+            ui,
+            row,
+            left.union(side),
+            "Preparing the next street…",
+            "Keeping all six private hands. Training only from public actions and cards.",
+        ) {
+            return Page::Play;
+        }
+        if matches!(self.more, Screen::Ready(_))
+            && let Screen::Ready(next) = std::mem::take(&mut self.more)
+        {
+            self.hand = *next;
+        }
         if self.next.running(
             ui,
             row,
@@ -133,7 +151,18 @@ impl Game {
             ui.ctx().request_discard("Explain the payout");
             return Page::Play;
         }
-        let round = format!("Flop practice   ·   Deal {}", self.round);
+        let caption = if self.hand.playing_through() {
+            "Through the river"
+        } else {
+            "Flop practice"
+        };
+        let round = format!("{caption}   ·   Deal {}", self.round);
+        if self.hand.past().next().is_none()
+            && self.hand.history().is_empty()
+            && self.hand.node().actor().is_some()
+        {
+            streets::toggle(ui, row, &mut self.hand);
+        }
         heading(ui, row.left_center(), &round, 19., TEXT);
         readout(ui, row.with_max_x(row.left() + 363.), "flop round", || {
             round.clone()
@@ -157,7 +186,12 @@ impl Game {
         let title = if let Some(pay) = h.payments() {
             format!("Net {:+.1} bb", pay[hero] as f64 / 2.)
         } else {
-            "Your move".into()
+            if h.waiting() {
+                "Round complete"
+            } else {
+                "Your move"
+            }
+            .into()
         };
         heading(ui, at(24.) + vec2(133., 0.), &title, 24., TEXT);
         let seat = if let Some(pay) = h.payments() {
@@ -191,9 +225,22 @@ impl Game {
         if let Some(message) = self.error {
             paragraph(ui, b.with_min_y(at(205.).y), message, CORAL);
             spoken.push_str(message);
+        } else if h.waiting() {
+            let down = streets::ready(ui, b, h, &mut self.more, &mut spoken);
+            readout(ui, b.with_max_y(buttons.top() - 3.), "next card", || {
+                spoken.clone()
+            });
+            if down {
+                self.error = self.hand.check_down().err();
+                self.more = Screen::First;
+                ui.ctx().request_discard("Finish with no later bets");
+            }
+            return Page::Play;
         } else if let Some(fallback) = h.fallback() {
             let note = if fallback {
                 "An earlier move or reply used equal chances because it lacked samples. This hand is for illustration."
+            } else if n.live_mask() & (1 << hero) == 0 && n.live_mask().count_ones() > 1 {
+                "You folded. The other players finished this round and checked through to showdown. Net includes every chip you put in."
             } else {
                 "Net counts every chip you put in, including preflop. A win or loss on one deal tells you little about a decision."
             };
@@ -226,14 +273,23 @@ impl Game {
                 || keep
             {
                 self.review = Screen::First;
-                self.next = deal::launch(Arc::clone(study), self.round, keep.then_some(mine));
+                self.next = deal::launch(
+                    Arc::clone(study),
+                    self.round,
+                    keep.then_some(mine),
+                    h.playing_through(),
+                );
                 ui.ctx().request_discard("Deal another hand");
                 return Page::Play;
             }
             if button(
                 ui,
                 buttons.with_max_x(b.center().x - 4.),
-                "See opening prices",
+                if h.past().next().is_some() {
+                    "Flop prices"
+                } else {
+                    "See opening prices"
+                },
                 None,
             ) {
                 return Page::Solve;
@@ -251,7 +307,9 @@ impl Game {
         } else {
             let cost = n.bets().iter().copied().max().unwrap() - n.bets()[hero];
             let pot: u32 = n.committed().iter().sum();
-            let tip = if cost == 0 {
+            let tip = if cost == 0 && h.playing_through() {
+                streets::tip(n.board_len()).to_owned()
+            } else if cost == 0 {
                 "Check for free or bet. If everyone checks, see the last two cards. There are no raises or later bets.".to_string()
             } else {
                 format!(

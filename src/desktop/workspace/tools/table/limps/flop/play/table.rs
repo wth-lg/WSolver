@@ -10,7 +10,7 @@ pub(super) fn draw(ui: &Ui, r: Rect, h: &Practice, flop: [u8; 3]) {
     let live = n.live_mask();
     let net = h.payments();
     let title = match (net, live.count_ones()) {
-        (None, _) => "On the flop",
+        (None, _) => ["On the flop", "On the turn", "On the river"][n.board_len() - 3],
         (Some(_), 1) => "Won by a fold",
         _ => "Showdown",
     };
@@ -50,7 +50,11 @@ pub(super) fn draw(ui: &Ui, r: Rect, h: &Practice, flop: [u8; 3]) {
     p.text(
         c + vec2(0., w * 0.48 + 24.),
         Align2::CENTER_CENTER,
-        if net.is_some() { "Net by seat" } else { "Flop" },
+        if net.is_some() {
+            "Net by seat"
+        } else {
+            ["Flop", "Turn", "River"][n.board_len() - 3]
+        },
         bold(15.),
         MINT,
     );
