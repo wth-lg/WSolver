@@ -12,6 +12,7 @@
 use chop_solver::{cards::parse_board, range::parse_range, spot::Menu};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use serde::de::DeserializeOwned;
+use std::time::Instant;
 
 pub use chop_solver::{
     preflop::{PreflopSolution, PreflopSpot},
@@ -190,39 +191,88 @@ pub fn solve(spot: Spot) -> Result<Solution, String> {
 /// Return the preflight tree estimate alongside the trained strategy.
 pub fn solve_with_estimate(mut spot: Spot) -> Result<(Estimate, Solution), String> {
     pool(spot.threads, &mut spot.max_seconds)?.install(|| {
-        let estimate = size(&spot)?;
-        if !estimate.fits {
-            return Err(format!(
-                "tree exceeds the {} MiB budget or node limit ({} nodes, {:.3} MiB)",
-                spot.max_memory_mb, estimate.tree_nodes, estimate.total_mb
-            ));
-        }
-        if spot.lines.is_empty() {
-            spot.lines.push(vec![]);
-        }
-        let mut solution = chop_solver::solve::solve(&spot)?;
-        let check_only = if parse_board(&spot.board)?.len() == 5 {
-            // Only check, check, showdown has three nodes from a river start.
-            // A prior check leaves two. A prior bet can leave three (fold/call).
-            matches!((spot.after.len(), solution.tree_nodes), (0, 3) | (1, 2))
-        } else {
-            forced_runout(&spot)
-        };
-        if check_only {
-            // No alternative action means exactly zero gain. The native f32
-            // payoffs can fail to sum to the pot. Reject residuals as large as
-            // one Study display unit (0.001% pot), regardless of the target.
-            let gap = solution.exploitability_pct;
-            if !gap.is_finite() || gap.abs() >= 0.001 {
-                return Err("The measured gap is inconsistent with a forced checkdown. Check for tiny weights or nearly blocked ranges.".into());
-            }
-            solution.exploitability_pct = 0.;
-            solution.stopped = Stop::Target;
-        } else {
-            check_metric(solution.exploitability_pct)?;
-        }
-        Ok((estimate, solution))
+        let estimate = fitted(&spot)?;
+        train(spot).map(|solution| (estimate, solution))
     })
+}
+
+/// A validated spot and its private workers. The estimate is for this exact
+/// input. The strategy arrays are only allocated when training starts.
+pub struct PreparedSolve {
+    spot: Spot,
+    workers: ThreadPool,
+    estimate: Estimate,
+}
+
+impl PreparedSolve {
+    /// Check limits and size the tree once, before scheduling it alongside other solves.
+    pub fn new(mut spot: Spot) -> Result<Self, String> {
+        let workers = pool(spot.threads, &mut spot.max_seconds)?;
+        let estimate = workers.install(|| fitted(&spot))?;
+        Ok(Self {
+            spot,
+            workers,
+            estimate,
+        })
+    }
+
+    pub fn estimate(&self) -> &Estimate {
+        &self.estimate
+    }
+
+    /// Return None if the shared deadline has passed before starting the solve.
+    /// The spot's own time limit still applies. Setup, one iteration and the
+    /// final evaluation can run past either limit.
+    pub fn solve_before(self, deadline: Instant) -> Result<Option<Solution>, String> {
+        let mut spot = self.spot;
+        self.workers.install(move || {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            spot.max_seconds = Some(spot.max_seconds.unwrap_or(60.).min(left.as_secs_f64()));
+            train(spot).map(Some)
+        })
+    }
+}
+
+fn fitted(spot: &Spot) -> Result<Estimate, String> {
+    let estimate = size(spot)?;
+    if !estimate.fits {
+        return Err(format!(
+            "tree exceeds the {} MiB budget or node limit ({} nodes, {:.3} MiB)",
+            spot.max_memory_mb, estimate.tree_nodes, estimate.total_mb
+        ));
+    }
+    Ok(estimate)
+}
+
+fn train(mut spot: Spot) -> Result<Solution, String> {
+    if spot.lines.is_empty() {
+        spot.lines.push(vec![]);
+    }
+    let mut solution = chop_solver::solve::solve(&spot)?;
+    let check_only = if parse_board(&spot.board)?.len() == 5 {
+        // Only check, check, showdown has three nodes from a river start.
+        // A prior check leaves two. A prior bet can leave three (fold/call).
+        matches!((spot.after.len(), solution.tree_nodes), (0, 3) | (1, 2))
+    } else {
+        forced_runout(&spot)
+    };
+    if check_only {
+        // No alternative action means exactly zero gain. The native f32
+        // payoffs can fail to sum to the pot. Reject residuals as large as
+        // one Study display unit (0.001% pot), regardless of the target.
+        let gap = solution.exploitability_pct;
+        if !gap.is_finite() || gap.abs() >= 0.001 {
+            return Err("The measured gap is inconsistent with a forced checkdown. Check for tiny weights or nearly blocked ranges.".into());
+        }
+        solution.exploitability_pct = 0.;
+        solution.stopped = Stop::Target;
+    } else {
+        check_metric(solution.exploitability_pct)?;
+    }
+    Ok(solution)
 }
 
 /// Heads-up open, shove or fold, then call or fold.
