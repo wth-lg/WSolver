@@ -9,7 +9,7 @@ pub(super) fn hand(h: &Practice) -> &'static str {
     describe(h.board(), pair).unwrap().label()
 }
 
-pub(super) fn show(ui: &Ui, side: Rect, h: &Practice, m: &Assessment, method: &str) {
+pub(super) fn show(ui: &Ui, side: Rect, h: &Practice, m: &Assessment, method: &str) -> bool {
     panel(ui, side);
     let b = side.shrink(20.);
     let top = |y| b.min + vec2(0., y);
@@ -96,13 +96,20 @@ pub(super) fn show(ui: &Ui, side: Rect, h: &Practice, m: &Assessment, method: &s
         );
         words.push_str(&format!(" {played}. {a}. {z}."));
     }
-    let note = if m.training < 100 {
-        "Press E to see how many deals informed the strategy and each estimate."
-    } else if h.board().len() == 5 {
-        "The strategy shows how often to play each move. Press E to inspect both estimates."
+    let note = if h.board().len() == 5 {
+        "Press E to inspect both estimates."
     } else {
-        "Estimates assume no more bets on later streets. Press E to inspect both estimates."
+        "Estimates assume no later bets. E shows both samples."
     };
-    paragraph(ui, b.with_min_y(b.bottom() - 61.), note, MUTED);
-    readout(ui, b, "decision lesson", || format!("{words} {note}"));
+    let btn = rect(b.right() - 141., b.bottom() - 50., 141., 50.);
+    paragraph(
+        ui,
+        b.with_min_y(btn.top() - 6.).with_max_x(btn.left() - 17.),
+        note,
+        MUTED,
+    );
+    readout(ui, b.with_max_y(btn.top() - 7.), "decision lesson", || {
+        format!("{words} {note} Play it out to follow the actual deal.")
+    });
+    button(ui, btn, "Play it out", Some(MINT)) || super::key(ui, Key::Enter)
 }

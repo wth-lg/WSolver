@@ -17,6 +17,7 @@ pub(in super::super) struct Drill {
     choosing: Option<pair::Picker>,
     set: session::Set,
     paused: Option<Saved>,
+    continuation: Option<Box<super::Game>>,
     log: Option<super::timeline::Log>,
     deal: Screen<Practice>,
     result: Screen<Assessment>,
@@ -46,6 +47,7 @@ impl Drill {
             line: line.to_vec(),
             paused: None,
             log: None,
+            continuation: None,
             round: 0,
             example,
             choosing: None,
@@ -73,6 +75,16 @@ impl Drill {
         board: [u8; 3],
         study: &Arc<Study>,
     ) -> bool {
+        if let Some(game) = &mut self.continuation {
+            if !matches!(
+                game.show(ui, row, left, side, board, study),
+                super::Page::Play
+            ) {
+                self.continuation = None;
+                ui.ctx().request_discard("Return to your original choice");
+            }
+            return false;
+        }
         if self.deal.running(
             ui,
             row,
@@ -243,7 +255,10 @@ impl Drill {
                     let index = self.set.selected().map_or(0, |(i, _)| i);
                     review::show_move(m, ui, side, index, name(study.rule()));
                 } else {
-                    lesson::show(ui, side, h, m, name(study.rule()));
+                    if lesson::show(ui, side, h, m, name(study.rule())) {
+                        self.continuation = Some(Box::new(super::Game::from_answer(h, m.chosen)));
+                        ui.ctx().request_discard("Play the sampled hand");
+                    }
                 }
             }
             Screen::Error(msg) => {
