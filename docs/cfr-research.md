@@ -98,6 +98,84 @@ brings the two shove frequencies much closer for one hand.
 In [eight repeated Mac trials](long-cfr.md), WOP-CFR beat Stock’s median
 time on two of the seven games where both always reached the target.
 
+### Can I switch methods when I reopen a study?
+
+Reopen a study with the method that trained it. To try a different method,
+keep the same setup and [save a second study](local-tools.md#keep-the-method-with-the-study).
+Here is why the choice matters. In our river example, PDCFR+ reached a
+gap below 0.001% of the starting pot in 40 rounds. On the turn, six
+other methods finished those rounds with a smaller gap than PDCFR+.
+Half led at round 10 on that turn. DCFR+ led at 20 and 40.
+
+| Method | River gap, 40 | Turn gap, 10 | Turn gap, 20 | Turn gap, 40 |
+| --- | ---: | ---: | ---: | ---: |
+| Stock | 0.757784% | 14.449226% | 4.308353% | 1.123624% |
+| HS-15 | 1.096126% | 11.626646% | 4.019212% | 1.182796% |
+| HS-30 | 2.887878% | 12.166525% | 4.634053% | 1.434755% |
+| CFR+ | 0.747457% | 15.653020% | 6.710112% | 2.576344% |
+| DCFR+ | 0.362779% | 15.617081% | 3.922324% | 0.995869% |
+| DCFR | 0.936074% | 18.177570% | 5.445647% | 1.379870% |
+| PCFR+ | 0.023789% | 12.851863% | 6.090884% | 2.377007% |
+| PDCFR+ | 0.000263% | 15.318719% | 7.639338% | 2.132545% |
+| Half | 0.016101% | 11.122558% | 5.298708% | 2.065569% |
+
+The [Rust example](../examples/live_rounds.rs) uses [one exact pair of
+queens](../examples/river.json) on the river and [two wider ranges](../examples/turn.json)
+on the turn. The Mac lesson uses all six pairs of queens. Expect small
+differences there. Both Rust games start with a 10 chip pot and 30
+behind, request suit sharing and run without rake or locks. Set the
+target to zero and keep the horizon at 40 from the start. To repeat
+from the source folder with Rust installed, run both commands.
+
+```sh
+cargo run --locked --release --example live_rounds -- 1
+cargo run --locked --release --example live_rounds -- 4
+```
+
+Each row saves at 10, drops the trainer and restores from memory.
+We check both seats' values and best replies, the opening policy and
+the reported combos after loading. Against an uninterrupted solve, we
+compare gaps at 10, 20 and 40 and repeat the policy and value checks
+at 40. All 432 restarts matched over 12 runs per thread setting.
+
+On our M3 Max, Stock took a median 36.39 ms for a fresh 40 rounds on
+the turn with one thread and 13.23 ms with four. The river has no new
+cards to split across workers. Its corresponding times were 47.2 and
+45.9 **microseconds**. The example reports wall time in microseconds.
+Here are selected turn medians converted to milliseconds with four threads.
+
+| Method | Setup and 1–10 | Encode | Restore | 11–40 | Fresh 1–40 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock | 3.99 | 1.21 | 2.04 | 9.84 | 13.23 |
+| DCFR+ | 3.95 | 1.09 | 2.02 | 9.74 | 13.75 |
+| PDCFR+ | 4.18 | 1.76 | 2.64 | 10.17 | 14.29 |
+
+We alternated which thread count ran first, discarded the first run
+per count for timing and took the median of the next 11 for each column.
+Restore includes rebuilding the tree and remeasuring the strategy.
+These times exclude disk I/O. Method order was fixed. First use and
+machine load can affect the timings. These two short comparisons say
+little about time to reach a target on a large flop.
+
+#### What the file keeps
+
+A strategy report suffices for practice. Continuing requires the history
+behind that strategy. [OpenSpiel](https://github.com/google-deepmind/open_spiel/blob/master/open_spiel/algorithms/cfr.h)
+stores regrets and accumulated policy separately. The [Rust postflop
+solver](https://github.com/b-inary/postflop-solver/blob/main/src/solver.rs)
+uses the iteration when weighting past data. WSolver keeps its own
+discount rules, the absolute round and the [HS horizon](https://arxiv.org/abs/2404.09097).
+Its [predictive methods](#what-does-compact-predict) also need a forecast
+for the next update. Recovering it from a normalized action mix would
+lose information.
+
+On this turn, the six standard methods used **1,566,880 bytes** for
+regrets and accumulated strategy. The three predictors used **2,350,320
+bytes**, 50% more for those arrays. Total process memory also includes
+the tree, card tables, reports and worker memory. The same-build stream
+added 88 bytes in each example. A named Mac study also stores the recipe
+and other file metadata. Keep the original app for older saves.
+
 ## What a small gap tells you
 
 The [recorded-hand experiment](hand-methods.md) prices the same

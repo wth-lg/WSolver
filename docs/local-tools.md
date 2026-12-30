@@ -2709,8 +2709,10 @@ opens finished reports you can study or practice.
 
 **Before updating**, keep the app that made your save. To
 resume 0.74 progress or an earlier run, use the exact build that saved
-it. Keep that app in its own Finder folder and unpack 0.75 elsewhere.
-Those older builds share one slot. WSolver 0.75 leaves it alone.
+it. Keep that app in its own Finder folder and unpack 0.76 elsewhere.
+Those older builds share one slot. WSolver 0.76 leaves it alone.
+Stock studies saved with 0.75 use the new slots too. Both versions
+share these slots. Open studies made with the other methods in 0.76.
 
 #### Save your first round
 
@@ -2743,7 +2745,7 @@ Name this one `Round twenty` and choose **Save on this Mac**. After
 the **Live study** shortcut on Home takes you back to Study.
 
 - To replace an earlier save, choose it instead of **Save as new**.
-  Check the old and new rounds, then choose **Replace save**. This
+  Check both methods and rounds, then choose **Replace save**. This
   permanently replaces the previous file. Later rounds are saved only
   when you ask. **Cancel save** keeps training open.
 - To remove a file, choose **Saved progress**, review that study and
@@ -2753,13 +2755,44 @@ the **Live study** shortcut on Home takes you back to Study.
   time. If a file is busy or unreadable, try the app that saved it.
   Another study can still be available.
 
+#### Keep the method with the study
+
+Start with **Stock**. When you want to compare how quickly another
+method learns, keep two saves. The name, board and method help you
+pick the right one. Each study resumes with its original method.
+
+1. After **End live**, choose **Library → Catch a bluff → Solve settings
+   → Compact solver → PDCFR+**. Leave the 0.03% target and 2,000 round
+   limit in place. Choose **Start live**.
+2. Choose **Refine live**. On this small river we measured a gap of
+   **0.001999%** at round 30. Choose **Save progress** and, if you
+   see other studies, **Save as new**. Name it `Predict the next move`.
+   Confirm **Save on this Mac**.
+3. Quit and open the app again. Choose **Home → Saved progress**.
+   Select that study if you see several. Check for **PDCFR+** and
+   **Round 30** before choosing **Replace Study**.
+4. Choose **Refine live → Continue** to try a smaller gap. Open
+   **Refine live** again. We measured **0.000263%** at round 40.
+   Your original save stays at 30 until you explicitly replace it.
+
+The gap measures the average amount each player could gain by changing
+to their best reply, as a share of the starting pot. A smaller gap gives
+you a closer approximation on this particular tree. [Compare a turn
+where a different method did better](cfr-research.md#can-i-switch-methods-when-i-reopen-a-study).
+
 #### When can I save?
 
-Choose **Study → Solve settings → Compact solver → Stock → Start live**
-from a full street setup without locks or rake. **Save progress** appears
-while paused or in **Refine live** at round 1 or a multiple of 10, with
-time left. The round limit stays editable. A regular **Solve spot** has
-no live trainer.
+Choose **Study → Solve settings → Compact solver**. Pick any of the
+nine methods, then choose **Start live** from a full street setup
+without locks or rake. **Save progress** appears while paused or in
+**Refine live** at round 1 or a multiple of 10 with time left.
+A regular **Solve spot** has no live trainer.
+
+Two methods, **HS-15** and **HS-30**, use the round limit to decide
+how to learn from the very first round. At the original limit, your
+study is marked **Inspect only**. You can save and inspect the strategy.
+To train longer, start a fresh run with a higher limit. The same label
+appears at 100,000 rounds or when the measured gap is zero.
 
 **File** shows disk usage. **Live estimate** shows solver memory for
 reopening. Our `Round one` save used 733 bytes on disk and estimated
@@ -5501,11 +5534,12 @@ cancel or deadline closes the session. [Saved solutions](#reopen-a-saved-solutio
 contain reports only.
 
 For private checkpoints in Rust, `postflop::Session::write_checkpoint`
-and `read_checkpoint` preserve an open Stock trainer on the same build.
+and `read_checkpoint` preserve any of the nine Compact methods on the same build.
 Use a full street start without rake, locks or root values. Keep the
 original spot and requested sharing mode with the stream. The navigation
 API supports round one and multiples of ten via
 `CompactSession::write_checkpoint` and `Tree::restore_compact_session`.
+See the [restart comparison](cfr-research.md#can-i-switch-methods-when-i-reopen-a-study).
 Use trusted local storage. The [Mac studies](#save-live-progress) use
 separate directories and versioned recipes with `navigation::local::save_study`,
 `preview_study` and `restore`. The app has no Rust checkpoint import command.
