@@ -107,6 +107,10 @@ enum Page {
     Overview,
     Check,
     Compare,
+    Answer {
+        node: usize,
+        selected: usize,
+    },
     Drill,
     Flop,
 }
@@ -149,17 +153,40 @@ impl Lesson {
         if self.page == Page::Drill
             && let Screen::Ready(study) = &mut self.result
         {
-            if study.drill(ui, row, area, gap, &mut self.focus) {
+            let page = Page::Answer {
+                node: study.node,
+                selected: study.selected,
+            };
+            if study.answer_link(ui, row, false) {
+                self.page = page;
+                self.focus = true;
+                ui.ctx().request_discard("Compare the practice answer");
+            } else if study.drill(ui, row, area, gap, &mut self.focus) {
                 self.page = Page::Chart;
                 self.focus = true;
                 ui.ctx().request_discard("Leave practice");
             }
             return;
         }
+        if let Page::Answer { node, selected } = self.page
+            && let Screen::Ready(study) = &mut self.result
+        {
+            if study.compare(ui, row, area, gap, &mut self.focus, "Back to hand") {
+                study.node = node;
+                study.selected = selected;
+                self.page = Page::Drill;
+                self.focus = true;
+                ui.ctx().request_discard("Return to feedback");
+            } else if study.answer_link(ui, row, true) {
+                self.focus = true;
+                ui.ctx().request_discard("Restore the practice comparison");
+            }
+            return;
+        }
         if self.page == Page::Compare
             && let Screen::Ready(study) = &mut self.result
         {
-            if study.compare(ui, row, area, gap, &mut self.focus) {
+            if study.compare(ui, row, area, gap, &mut self.focus, "Back to chart") {
                 self.page = Page::Chart;
                 self.focus = true;
                 ui.ctx().request_discard("Return to the selected hand");

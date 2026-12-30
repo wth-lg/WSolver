@@ -14,6 +14,7 @@ impl Study {
         area: Rect,
         gap: f32,
         focus: &mut bool,
+        back_label: &str,
     ) -> bool {
         let escape = can_focus(ui) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if escape && self.pair.take().is_some() {
@@ -34,14 +35,7 @@ impl Study {
             *focus = true;
             return false;
         }
-        if escape
-            || button(
-                ui,
-                row.with_min_x(row.right() - 146.),
-                "Back to chart",
-                None,
-            )
-        {
+        if escape || button(ui, row.with_min_x(row.right() - 146.), back_label, None) {
             return true;
         }
         let on = *focus && can_focus(ui) && !ui.input(|i| i.key_down(Key::Escape));
