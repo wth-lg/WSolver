@@ -332,6 +332,8 @@ After five calls, checking costs nothing. Raising to 2.5 bb costs
 another 1.5 bb. Try either move, then choose **Undo move**.
 Use **All 169 hands** to browse the range, **Compare EV** for fresh
 estimates and **Compare CFR** to test six methods on the same deals.
+Try **[Train here](docs/retraining.md)** with king-queen offsuit. Choose
+**Test both** to see which players could profit by changing their plans.
 This lesson has one raise size, no rake and no postflop bets.
 
 Open **Tools → Table → [Button & blinds](docs/button-and-blinds.md)**.

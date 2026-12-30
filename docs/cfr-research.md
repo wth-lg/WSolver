@@ -647,6 +647,64 @@ that branch improves play throughout the game. See the
 [multiplayer CFR analysis](https://arxiv.org/abs/1305.0034) and
 [Li and Huang's conditional result for multiplayer resolving](https://arxiv.org/abs/2611.25981).
 
+## Extra training at one decision
+
+[Train here](retraining.md) keeps the probabilities of the moves that
+led to a six-player decision. All players can learn again from there.
+The new regret and average tables start empty. We use the opening
+strategy to weight the private hands. Initializing regrets from a strategy
+would need a separate [warm start](https://www.cs.cmu.edu/~sandholm/warmStart.aaai16.withAppendixAndTypoFix.pdf).
+
+### Training weights
+
+As in [sampled regret minimization](https://poker.cs.ualberta.ca/publications/AAAI12-generalmccfr.pdf),
+the sampling rule matters. For every player who might act again we
+mix in **one eighth** uniform hands before rounding to tickets. Others
+keep the focused proposal. Reject the entire deal on a collision.
+Initialize each player's reach with their own *r/q*, including folds.
+To update a player, multiply the reaches of the **other** players,
+including their later actions. Divide batch sums by the number of
+attempts. The contribution of a rejected deal is zero.
+
+Why can we omit one ticket correction here? For a given hand class,
+that player's ticket weight is constant across actions, suits and
+batches. Scaling a whole regret row by that positive constant leaves
+regret matching unchanged. This also holds under clipping and the
+sign-dependent discounts we use. Average the strategies using the
+player's own probability of reaching each decision from the selected
+point. A player with zero chance of having taken an earlier action
+can still learn how they would respond with that hand. Check the
+original range before interpreting an off-path response.
+
+### What the test measures
+
+The opening uses attempts 0 through 491,519. Extra training starts at
+2,200,000 and runs 60 batches. At five calls each batch makes 32,768
+attempts. Skip 400,000 after training and price the two strategies on
+the same 1,048,576 new attempts. Earlier decisions can have many more
+possible replies, so the [preset](../src/table/sampled/six/study.rs)
+reduces these budgets. The [separate test](../src/table/sampled/six/challenge.rs)
+starts at 50,000,000 for this lesson and spends twice as many attempts
+on fitting as on scoring. The two strategies share each interval.
+
+Fit one alternative for each seat against the other five players for
+each strategy. Keep the original move distribution in rows with no
+fit evidence for that strategy. On fresh cards, weight by *all six*
+earlier reaches divided by their tickets, even for the player changing
+plans. Only the later decisions can change. Compute the paired error
+from the within-deal difference in the two gains. This measures fresh
+card noise conditional on those particular fits and training runs.
+
+A [two-player resolving guarantee](https://arxiv.org/abs/1705.02955)
+does not carry over to this six-player trial. Even in a constant-sum
+game, the [Li and Huang preprint](https://arxiv.org/abs/2611.25981)
+needs bounds on unrealized promised value, local solution error and
+opponents' gains relative to promised values. The
+[authors' code](https://github.com/lbn187/MultiPlayerSolver) illustrates
+their certificate. WSolver measures changes against specific fitted
+alternatives. The [one-call example](retraining.md#when-extra-training-exposes-a-problem)
+shows why the app preserves the original play.
+
 ## Training, search and reading an opponent
 
 [Sampling](https://proceedings.neurips.cc/paper_files/paper/2009/file/00411460f7c92d2124a67ea0f4cb5f85-Paper.pdf)
