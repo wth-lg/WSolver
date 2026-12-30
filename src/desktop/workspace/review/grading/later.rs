@@ -1,5 +1,6 @@
 //! Cache small hand reports only while this comparison is open.
 mod choose;
+mod pair;
 mod view;
 
 use super::*;
@@ -20,6 +21,7 @@ pub(super) struct Comparison {
     slots: Vec<Slot>,
     active: usize,
     choosing: bool,
+    first: Option<usize>,
 }
 
 impl Drop for Comparison {
@@ -37,6 +39,7 @@ impl Comparison {
         if let Some((cancel, _)) = &self.job {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.first = None;
         self.slots.clear();
         self.choosing = false;
     }

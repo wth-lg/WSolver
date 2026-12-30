@@ -23,7 +23,14 @@ fn hint(trial: Trial) -> &'static str {
 impl Comparison {
     pub(super) fn choose(&mut self, ui: &mut Ui, r: Rect, grade: &Analysis) -> Option<usize> {
         let p = r.min;
-        heading(ui, p + vec2(0., 17.), "Choose a method", 23., TEXT);
+        let title = self.first.map_or_else(
+            || "Choose a method".to_owned(),
+            |i| format!("Compare {} with another method", self.slots[i].method.title),
+        );
+        heading(ui, p + vec2(0., 17.), &title, 23., TEXT);
+        readout(ui, rect(p.x, p.y, 610., 34.), "method title", || {
+            title.clone()
+        });
         if button(
             ui,
             rect(r.right() - 152., p.y, 152., 34.),
@@ -31,6 +38,7 @@ impl Comparison {
             None,
         ) && !repeating(ui)
         {
+            self.first = None;
             self.choosing = false;
             ui.ctx().request_discard("Back to prices");
             return None;

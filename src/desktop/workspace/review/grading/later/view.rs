@@ -18,18 +18,24 @@ impl Comparison {
                 let (_, r) = ui.allocate_space(vec2(900., 550.));
                 if self.choosing {
                     if let Some(index) = self.choose(ui, r, grade) {
+                        if self.first == Some(index) { self.first = None; }
                         self.load(ctx, grade, index);
                     }
                     return false;
                 }
                 let p = r.min;
                 let slot = &self.slots[self.active];
+                if let Some(first) = self.first && matches!(slot.answer, Some(Ok(_))) {
+                    self.pair(ui, r, grade, first);
+                    return false;
+                }
                 heading(ui, p + vec2(0., 17.), "Compare later play", 23., TEXT);
                 let target = &grade.spot["target_exploitability"];
                 let context = format!("Compact {}   ·   No rake   ·   Target {target}% of pot", slot.method.title);
                 label(ui, p + vec2(229., 18.), &context, 14., MINT);
                 readout(ui, rect(p.x, p.y, 585., 36.), "later settings", || format!("Compare later play. {context}"));
                 if !running && button(ui, rect(r.right() - 312., p.y, 150., 34.), "Choose method", Some(MINT)) && !repeating(ui) {
+                    self.first = None;
                     self.choosing = true;
                     ctx.request_discard("Select a method");
                     return false;
@@ -56,7 +62,15 @@ impl Comparison {
                     Some(Ok(report)) => report.show(ui, area, d, slot.method.trial),
                 }
                 ui.painter().hline(r.x_range(), p.y + 480., Stroke::new(1., LINE));
-                label(ui, p + vec2(0., 502.), "This fresh solve compares both styles of later play. Your Native grade and Session scores stay unchanged.", 15., TEXT);
+                label(ui, p + vec2(0., 502.), "Your Native grade and session scores stay unchanged.", 15., TEXT);
+                if matches!(slot.answer, Some(Ok(_)))
+                    && button(ui, rect(r.right() - 181., p.y + 485., 181., 33.), "Compare methods", None)
+                    && !repeating(ui)
+                {
+                    self.first = Some(self.active);
+                    self.choosing = true;
+                    ctx.request_discard("Choose second method");
+                }
                 for (i, (role, key)) in [("OOP", "oop_range"), ("IP", "ip_range")].into_iter().enumerate() {
                     let range = grade.spot[key].as_str().unwrap_or_default();
                     let area = rect(p.x + i as f32 * 455., p.y + 518., 436., 24.);
@@ -67,8 +81,13 @@ impl Comparison {
             });
         if modal.inner || modal.should_close() {
             if self.choosing {
+                self.first = None;
                 self.choosing = false;
                 ctx.request_discard("Back to prices");
+            } else if let Some(first) = self.first
+                && !running
+            {
+                self.solo(ctx, first);
             } else {
                 self.close();
                 ctx.request_discard("Return to Native grade");
@@ -89,7 +108,7 @@ fn explanation(reason: &str) -> &str {
     }
 }
 
-fn amount(n: f64) -> String {
+pub(super) fn amount(n: f64) -> String {
     if n == 0. {
         "0.000".into()
     } else if n.abs() < 0.001 {
@@ -103,7 +122,7 @@ fn amount(n: f64) -> String {
     }
 }
 
-fn percent(pct: f64) -> String {
+pub(super) fn percent(pct: f64) -> String {
     if pct > 0. && pct < 0.00001 {
         "<0.00001%".into()
     } else {
