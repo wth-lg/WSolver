@@ -17,7 +17,9 @@ impl Row {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Page {
+    query: String,
     rows: Vec<Row>,
     impact: bool,
     first: usize,
@@ -26,11 +28,23 @@ pub(super) struct Page {
 
 impl Page {
     pub(super) fn new(c: &Comparison) -> Self {
+        let mut page = Self::default();
+        page.filter(c);
+        page
+    }
+
+    fn filter(&mut self, c: &Comparison) {
+        let search = (!self.query.is_empty()).then(|| fields::HandQuery::new(&self.query));
         let hands = c.trials().each_ref().map(|t| &t.analysis.decision.hands);
-        let rows = hands[0]
+        self.rows = hands[0]
             .iter()
             .enumerate()
             .filter_map(|(i, h)| {
+                if let Some(q) = &search
+                    && !q.matches(&h.cards.map(card_name).concat())
+                {
+                    return None;
+                }
                 Some(Row {
                     index: i,
                     cards: h.cards,
@@ -39,15 +53,50 @@ impl Page {
                 })
             })
             .collect();
-        let mut page = Self {
-            rows,
-            impact: false,
-            first: 0,
-            selected: None,
-        };
-        page.sort(false);
-        page
+        self.sort(self.impact);
     }
+
+    fn find(&mut self, ui: &mut Ui, r: Rect, c: &Comparison, reset: bool) {
+        let id = ui.make_persistent_id("find shared hands");
+        let active = ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        if active && ui.input_mut(|v| v.consume_key(Modifiers::COMMAND, Key::F)) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let open = active
+            && ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|v| v.consume_key(Modifiers::NONE, Key::Enter));
+        let input = r.with_max_x(r.right() - 82.);
+        let edit = ui.put(
+            input,
+            TextEdit::singleline(&mut self.query)
+                .id(id)
+                .char_limit(24)
+                .hint_text("Find QQ, AKs or QsQh   ·   Cmd F")
+                .align(Align2::LEFT_CENTER)
+                .margin(Margin::symmetric(8, 3))
+                .font(FontId::proportional(15.)),
+        );
+        ui.ctx().accesskit_node_builder(id, |n| {
+            n.set_label("Find a shared hand by rank, class or cards")
+        });
+        if edit.has_focus() {
+            outline(ui, input, 7, MINT);
+        }
+        let clear = button(ui, r.with_min_x(r.right() - 74.), "Clear", None) || reset;
+        if clear {
+            self.query.clear();
+            edit.request_focus();
+            ui.ctx().request_discard("Show all shared hands");
+        }
+        if clear || edit.changed() {
+            self.filter(c);
+        }
+        if open && !self.rows.is_empty() {
+            self.selected = Some(0);
+            focus(ui, "Back to hands");
+        }
+    }
+
     fn sort(&mut self, impact: bool) {
         self.first = 0;
         self.impact = impact;
@@ -62,7 +111,7 @@ impl Page {
             .sort_unstable_by(|x, y| score(y).total_cmp(&score(x)).then(x.cards.cmp(&y.cards)));
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, area: Rect, c: &Comparison, node: Node<'_>) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, area: Rect, c: &Comparison, node: Node<'_>) -> bool {
         panel(ui, area);
         let r = area.shrink(19.);
         if let Some(i) = self.selected {
@@ -84,12 +133,13 @@ impl Page {
         }
         let (x, y, w) = (r.left(), r.top(), r.width());
         let [a, b] = c.trials().each_ref().map(|t| t.name);
+        let reset = escape(ui);
         if button(
             ui,
             rect(r.right() - 137., y, 137., 38.),
             "Back to actions",
             None,
-        ) || escape(ui)
+        ) || (reset && self.query.is_empty())
         {
             return true;
         }
@@ -111,7 +161,7 @@ impl Page {
             card(ui, rect(x + 274. + i as f32 * 34., y, 28., 39.), card_id)
         }
         let note = format!(
-            "Play change shows how much this hand shifts between moves. Arrows give the change in bb for copying the other mix here. Impact weights {a} → {b} by the hand’s share in {a}. Select a hand to see each move."
+            "Select a hand to see each move. Arrows show the gain or loss in bb. Impact weights {a} → {b} by the hand’s share in {a}."
         );
         let ok = c.trials().iter().all(|v| v.stop == Stop::Target);
         let status = if ok {
@@ -119,11 +169,22 @@ impl Page {
         } else {
             "Check accuracy before using these changes"
         };
-        let hint = rect(x, y + 56., w, 43.);
+        let hint = rect(x, y + 56., w - 351., 43.);
         paragraph(ui, hint, &note, MUTED);
         readout(ui, hint, "shared hands", || {
             format!("{title}. Board {}. {note}", card_names(c.board()))
         });
+        self.find(ui, rect(r.right() - 338., y + 54., 338., 40.), c, reset);
+        if self.rows.is_empty() {
+            let title = "No shared hands match";
+            let tip = "Try a rank (Q), one card (Qs), a class (QQ, AKs or AKo) or two cards (QsQh). Both strategies must reach this decision with the hand, and the board can block cards.";
+            let t = r.with_min_y(y + 135.).shrink(16.);
+            ui.painter().rect_filled(t, 10, WELL);
+            heading(ui, t.min + vec2(20., 34.), title, 20., TEXT);
+            paragraph(ui, t.shrink(20.).with_min_y(t.top() + 65.), tip, MUTED);
+            readout(ui, t, "no shared matches", || format!("{title}. {tip}"));
+            return false;
+        }
         let start = y + 132.;
         let space = r.bottom() - start - 54.;
         let n = ((space / 46.) as usize).max(1);
@@ -131,8 +192,10 @@ impl Page {
         let last = count.saturating_sub(1) / n * n;
         self.first = (self.first / n * n).min(last);
         let pressed = |k| {
-            ui.memory(|m| m.allows_interaction(ui.layer_id()))
-                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
+            ui.memory(|m| {
+                m.allows_interaction(ui.layer_id())
+                    && !m.has_focus(ui.make_persistent_id("find shared hands"))
+            }) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
         };
         let bottom = r.bottom() - 38.;
         let prev = self.first > 0 && button(ui, rect(x, bottom, 124., 38.), "Previous page", None);

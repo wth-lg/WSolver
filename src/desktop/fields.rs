@@ -1,5 +1,7 @@
 //! Study and Equity keep the full draft, even when it is too large to draw.
+mod hand_query;
 mod weights;
+pub(super) use hand_query::HandQuery;
 
 use super::{
     editor::Editor,

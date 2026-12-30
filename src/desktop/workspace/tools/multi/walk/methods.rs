@@ -95,7 +95,14 @@ impl Page {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, r: Rect, gap: f32, step: &Step, node: Node<'_>) -> bool {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        gap: f32,
+        step: &Step,
+        node: Node<'_>,
+    ) -> bool {
         if let Stage::Running(job, _) = &self.stage
             && let Some(done) = job.poll()
         {
