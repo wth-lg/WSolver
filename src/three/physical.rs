@@ -23,6 +23,7 @@ pub mod study;
 mod sweep;
 pub use profile::{Decision, Hand, Info, Profile};
 pub use sweep::prices::{Analysis, Prices};
+pub use sweep::query::QueryCost;
 mod terminal;
 mod train;
 pub use game::{Dense, Game, GameCost, Storage};
