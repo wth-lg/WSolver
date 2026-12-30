@@ -61,6 +61,12 @@ impl Drill {
         ) {
             return false;
         }
+        if let (Screen::Ready(h), Screen::Ready(m)) = (&self.deal, &self.result) {
+            self.set.record(h.cards(h.hero()).unwrap(), **m);
+        }
+        if self.set.results(ui, row, left, side, study, board) {
+            return false;
+        }
         let title = self.set.caption();
         heading(ui, row.left_center(), &title, 18., TEXT);
         readout(
@@ -95,7 +101,6 @@ impl Drill {
         table::draw(ui, left, h, board);
         match &self.result {
             Screen::Ready(m) => {
-                self.set.record(**m);
                 if button(
                     ui,
                     rect(row.right() - 557., row.top(), 125., row.height()),
