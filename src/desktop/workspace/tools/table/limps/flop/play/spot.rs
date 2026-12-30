@@ -13,6 +13,13 @@ pub(in super::super) struct Drill {
     line: Vec<(usize, Action)>,
     round: u32,
     set: session::Set,
+    paused: Option<Saved>,
+    deal: Screen<Practice>,
+    result: Screen<Assessment>,
+    detail: bool,
+}
+
+struct Saved {
     deal: Screen<Practice>,
     result: Screen<Assessment>,
     detail: bool,
@@ -29,6 +36,7 @@ impl Drill {
     pub(in super::super) fn new(study: &Arc<Study>, line: &[(usize, Action)]) -> Self {
         Self {
             line: line.to_vec(),
+            paused: None,
             round: 0,
             set: session::Set::default(),
             deal: draw(study, line, 0),
@@ -61,13 +69,35 @@ impl Drill {
         ) {
             return false;
         }
-        if let (Screen::Ready(h), Screen::Ready(m)) = (&self.deal, &self.result) {
-            self.set.record(h.cards(h.hero()).unwrap(), **m);
+        let revisit = self.paused.is_some();
+        if !revisit {
+            if let (Screen::Ready(h), Screen::Ready(m)) = (&self.deal, &self.result) {
+                self.set.record(self.round, h.cards(h.hero()).unwrap(), **m);
+            }
+            if self.set.results(ui, row, left, side, study, board) {
+                if let Some((_, round)) = self.set.selected()
+                    && (button(
+                        ui,
+                        rect(row.right() - 309., row.top(), 149., row.height()),
+                        "Retry hand",
+                        Some(BLUE),
+                    ) || key(ui, Key::R))
+                {
+                    self.paused = Some(Saved {
+                        deal: std::mem::replace(&mut self.deal, draw(study, &self.line, round)),
+                        result: std::mem::take(&mut self.result),
+                        detail: std::mem::take(&mut self.detail),
+                    });
+                    ui.ctx().request_discard("Try the selected deal again");
+                }
+                return false;
+            }
         }
-        if self.set.results(ui, row, left, side, study, board) {
-            return false;
-        }
-        let title = self.set.caption();
+        let title = if revisit {
+            format!("Retry hand {}", self.set.selected().unwrap().0 + 1)
+        } else {
+            self.set.caption()
+        };
         heading(ui, row.left_center(), &title, 18., TEXT);
         readout(
             ui,
@@ -75,13 +105,26 @@ impl Drill {
             "practice line",
             || title.clone(),
         );
-        if button(ui, row.with_min_x(row.right() - 143.), "Back to line", None)
-            || key(ui, Key::Escape)
-        {
+        let back = if revisit {
+            "Back to results"
+        } else {
+            "Back to line"
+        };
+        if button(ui, row.with_min_x(row.right() - 143.), back, None) || key(ui, Key::Escape) {
+            if let Some(saved) = self.paused.take() {
+                self.deal = saved.deal;
+                self.result = saved.result;
+                self.detail = saved.detail;
+                ui.ctx().request_discard("Return to first choices");
+                return false;
+            }
             return true;
         }
         if let Screen::Error(msg) = &self.deal {
             failure(ui, left.union(side), msg);
+            if revisit {
+                return false;
+            }
             if button(
                 ui,
                 rect(row.right() - 305., row.top(), 154., row.height()),
@@ -101,16 +144,24 @@ impl Drill {
         table::draw(ui, left, h, board);
         match &self.result {
             Screen::Ready(m) => {
-                if button(
-                    ui,
-                    rect(row.right() - 557., row.top(), 125., row.height()),
-                    self.set.advance_label(),
-                    Some(MINT),
-                ) || key(ui, Key::N)
+                let advance = rect(row.right() - 557., row.top(), 125., row.height());
+                let miss = self.set.next_miss();
+                let label = if revisit {
+                    "Next miss"
+                } else {
+                    self.set.advance_label()
+                };
+                if (!revisit || miss.is_some())
+                    && (button(ui, advance, label, Some(MINT)) || key(ui, Key::N))
                 {
-                    self.set.next();
-                    self.round = self.round.wrapping_add(1);
-                    self.deal = draw(study, &self.line, self.round);
+                    let round = if let Some(i) = miss {
+                        self.set.miss(i)
+                    } else {
+                        self.set.next();
+                        self.round = self.round.wrapping_add(1);
+                        self.round
+                    };
+                    self.deal = draw(study, &self.line, round);
                     self.result = Screen::First;
                     self.detail = false;
                     ui.ctx().request_discard("Next question");
@@ -123,7 +174,9 @@ impl Drill {
                     None,
                 ) || key(ui, Key::R)
                 {
-                    self.set.retry();
+                    if !revisit {
+                        self.set.retry();
+                    }
                     self.result = Screen::First;
                     self.detail = false;
                     ui.ctx().request_discard("Retry the same hand");
@@ -145,7 +198,8 @@ impl Drill {
                     ui.ctx().request_discard("Change review detail");
                 }
                 if self.detail {
-                    review::show_move(m, ui, side, 0, name(study.rule()));
+                    let index = self.set.selected().map_or(0, |(i, _)| i);
+                    review::show_move(m, ui, side, index, name(study.rule()));
                 } else {
                     lesson::show(ui, side, h, m, name(study.rule()));
                 }
@@ -164,7 +218,12 @@ impl Drill {
                 }
             }
             _ => {
-                if let Some(choice) = ask(ui, side, h, study, self.set.tip()) {
+                let tip = if revisit {
+                    "Retry for practice. Your first answer stays on record."
+                } else {
+                    self.set.tip()
+                };
+                if let Some(choice) = ask(ui, side, h, study, tip) {
                     let [a, b] = h.cards(h.hero()).unwrap();
                     let id = combo_index(a, b) as u16;
                     let index = h.node().index();

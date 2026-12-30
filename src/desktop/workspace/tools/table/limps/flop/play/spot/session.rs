@@ -10,11 +10,13 @@ pub(super) struct Set {
     selected: Option<usize>,
     first: Vec<([u8; 2], Assessment)>,
     replay: bool,
+    rounds: Vec<u32>,
 }
 impl Set {
-    pub(super) fn record(&mut self, pair: [u8; 2], m: Assessment) {
+    pub(super) fn record(&mut self, round: u32, pair: [u8; 2], m: Assessment) {
         if self.first.len() == self.current {
             self.first.push((pair, m));
+            self.rounds.push(round);
         }
     }
     pub(super) fn retry(&mut self) {
@@ -30,6 +32,7 @@ impl Set {
         if self.current == SIZE {
             self.current = 0;
             self.first.clear();
+            self.rounds.clear();
         }
     }
     pub(super) fn advance_label(&self) -> &'static str {
@@ -49,6 +52,23 @@ impl Set {
 }
 
 impl Set {
+    pub(super) fn selected(&self) -> Option<(usize, u32)> {
+        self.selected.map(|i| (i, self.rounds[i]))
+    }
+
+    pub(super) fn next_miss(&self) -> Option<usize> {
+        let i = self.selected?;
+        let n = self.first.len();
+        (1..n)
+            .map(|j| (i + j) % n)
+            .find(|&k| self.first[k].1.grade() == Grade::Behind)
+    }
+
+    pub(super) fn miss(&mut self, i: usize) -> u32 {
+        self.selected = Some(i);
+        self.rounds[i]
+    }
+
     pub(super) fn results(
         &mut self,
         ui: &mut Ui,
