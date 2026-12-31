@@ -23,6 +23,15 @@ pub(in crate::table::external::board) struct Moments {
 }
 
 impl Moments {
+    /// Extend one observation by identical copies. A missing hand
+    /// stays missing. The centered sums are already all zero.
+    pub(super) fn repeat_first(&mut self, draws: u32) {
+        debug_assert!(self.count <= 1);
+        if self.count == 1 {
+            self.count = draws;
+        }
+    }
+
     pub(in crate::table::external::board) fn add(&mut self, x: &[f64]) {
         if x[0] <= 0. {
             return;
