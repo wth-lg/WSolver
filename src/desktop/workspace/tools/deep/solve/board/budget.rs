@@ -29,6 +29,8 @@ impl Budget {
         self.method.unwrap_or_else(|| match (stage, live) {
             (4, 2) if self.counts(live).0 >= 1024 => Algorithm::Stock,
             (4 | 5, 2) => Algorithm::Predictive(Predictive::Half),
+            (4, 3) if self.counts(live).0 >= 256 => Rule::Linear.into(),
+            (5, 3) if self.counts(live).0 >= 256 => Algorithm::Predictive(Predictive::Half),
             (4 | 5, 3) => Algorithm::Predictive(Predictive::PdcfrPlus),
             _ => Rule::Linear.into(),
         })
