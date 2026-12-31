@@ -16,14 +16,14 @@ pub struct Figure {
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
-pub(super) struct Moments {
+pub(in crate::table::external::board) struct Moments {
     mean: [f64; N],
     centered: [[f64; N]; N],
     count: u32,
 }
 
 impl Moments {
-    pub(super) fn add(&mut self, x: &[f64]) {
+    pub(in crate::table::external::board) fn add(&mut self, x: &[f64]) {
         if x[0] <= 0. {
             return;
         }
@@ -40,17 +40,22 @@ impl Moments {
             }
         }
     }
-    pub(super) fn mass(&self) -> f64 {
+    pub(in crate::table::external::board) fn mass(&self) -> f64 {
         self.mean[0] * f64::from(self.count)
     }
-    pub(super) fn effective(&self) -> f64 {
+    pub(in crate::table::external::board) fn effective(&self) -> f64 {
         if self.count == 0 {
             return 0.;
         }
         let n = f64::from(self.count);
         self.mass().powi(2) / (self.centered[0][0] + n * self.mean[0].powi(2))
     }
-    pub(super) fn estimate(&self, draws: u32, i: usize, subtract: Option<usize>) -> Option<Figure> {
+    pub(in crate::table::external::board) fn estimate(
+        &self,
+        draws: u32,
+        i: usize,
+        subtract: Option<usize>,
+    ) -> Option<Figure> {
         let j = subtract.unwrap_or(0);
         if self.count == 0 {
             return None;

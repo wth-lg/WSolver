@@ -5,7 +5,8 @@ mod moments;
 use super::{COMBOS, Fit, Prices, Quote, plan::STACK};
 use crate::table::Action;
 pub use moments::Figure;
-use moments::{K, Moments, N};
+pub(super) use moments::Moments;
+use moments::{K, N};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
