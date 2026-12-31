@@ -17,6 +17,7 @@ pub(super) enum Page {
     Review(Box<Study>),
     Error(String),
     End(usize),
+    Deal(super::next::Deal),
 }
 
 pub(super) struct Job {
@@ -31,7 +32,7 @@ impl Drop for Job {
     }
 }
 
-fn levels(live: usize) -> Vec<Level> {
+pub(super) fn levels(live: usize) -> Vec<Level> {
     let mut bets = vec![Size::Pot(5000)];
     if live <= 4 {
         bets.push(Size::Times(250));
@@ -52,7 +53,7 @@ impl Page {
         }
     }
 
-    fn run(board: Board, (batches, draws): (u32, u32)) -> Self {
+    pub(super) fn run(board: Board, (batches, draws): (u32, u32)) -> Self {
         Self::calculate(move |cancel, report| {
             let config = Config {
                 batches,
@@ -154,8 +155,14 @@ impl Preview {
             study.compare(ui, head, area, self.hand);
             return;
         }
+        if matches!(self.page, Page::Deal(_)) {
+            self.reveal(ui, head, area);
+            return;
+        }
         let back = if self.past.is_empty() {
             "Edit flop"
+        } else if self.on_first() {
+            "Edit card"
         } else {
             "Undo move"
         };
@@ -177,7 +184,17 @@ impl Preview {
                     ui.ctx().request_discard("Play a priced action");
                 }
             }
-            Page::End(index) => self.past.last().unwrap().end(ui, head, area, *index),
+            Page::End(index) => {
+                let index = *index;
+                if self.past.last().unwrap().end(ui, head, area, index) {
+                    self.page = Page::Deal(super::next::Deal {
+                        depth: self.past.len(),
+                        index,
+                        card: None,
+                    });
+                    ui.ctx().request_discard("Reveal one more card");
+                }
+            }
             _ => {}
         }
     }
