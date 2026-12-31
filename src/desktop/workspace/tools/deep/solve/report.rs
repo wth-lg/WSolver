@@ -1,3 +1,11 @@
+mod path;
+use super::Spot;
+#[derive(Clone, Copy)]
+pub(super) enum View {
+    Closed,
+    Summary,
+    Move(usize),
+}
 use super::{Answer, key, options, result::price};
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -20,7 +28,21 @@ fn metric(ui: &Ui, r: Rect, y: f32, name: &str, value: &str, color: Color32) {
     });
 }
 
-pub(super) fn show(ui: &Ui, head: Rect, area: Rect, a: &Answer) -> bool {
+pub(super) fn show(ui: &Ui, head: Rect, area: Rect, spot: &Spot, a: &Answer) -> View {
+    if let View::Move(i) = a.report {
+        return path::show(ui, head, area, spot, a, i);
+    }
+    if !spot.line.is_empty()
+        && (button(
+            ui,
+            rect(head.right() - 346., head.top(), 170., 36.),
+            "Earlier moves",
+            None,
+        ) || key(ui, Key::H))
+    {
+        ui.ctx().request_discard("Review earlier actions");
+        return View::Move(0);
+    }
     heading(ui, head.left_center(), "Solve report", 20., TEXT);
     if button(
         ui,
@@ -29,7 +51,8 @@ pub(super) fn show(ui: &Ui, head: Rect, area: Rect, a: &Answer) -> bool {
         Some(MINT),
     ) || key(ui, Key::Escape)
     {
-        return true;
+        ui.ctx().request_discard("Back to the selected hand");
+        return View::Closed;
     }
     let c = &a.check;
     let x = area.left() + area.width() * 0.47;
@@ -149,5 +172,5 @@ pub(super) fn show(ui: &Ui, head: Rect, area: Rect, a: &Answer) -> bool {
     paragraph(ui, foot.with_max_y(at(382.).y), &notes, MUTED);
     paragraph(ui, r.with_min_y(at(391.).y), limit, GOLD);
     readout(ui, foot, "test limits", || format!("{notes} {limit}"));
-    false
+    View::Summary
 }

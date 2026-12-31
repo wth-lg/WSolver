@@ -91,8 +91,8 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
     let rule = super::options::name(a.profile.options().rule);
     let title = format!(
         "{rule}   ·   {} solve{}",
-        a.fits,
-        if a.fits == 1 { "" } else { "s" }
+        a.stages.len(),
+        if a.stages.len() == 1 { "" } else { "s" }
     );
     heading(ui, inner.min + vec2(0., 10.), &title, 15., TEXT);
     let detail = format!(
