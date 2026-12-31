@@ -4,6 +4,7 @@ mod options;
 mod refine;
 mod report;
 mod result;
+mod share;
 use super::{Spot, amount, key, seat, title};
 use crate::desktop::paint::*;
 use chop_solver::{
@@ -67,9 +68,21 @@ enum Page {
 pub(super) struct Study {
     page: Page,
     prefs: options::Choices,
+    transfer: Option<share::Page>,
 }
 
 impl Study {
+    pub(super) fn setups(&mut self, ui: &Ui, b: Rect) -> bool {
+        if self.transfer.is_none()
+            && matches!(self.page, Page::Off | Page::Result(_) | Page::Error(_))
+            && button(ui, b, "Setups", Some(BLUE))
+        {
+            self.transfer = Some(share::Page::default());
+            ui.ctx().request_discard("Manage preflop setups");
+            return true;
+        }
+        false
+    }
     pub(super) fn configure(&mut self) {
         self.page = Page::Options(self.prefs);
     }
@@ -90,7 +103,19 @@ impl Study {
             Err(e) => Page::Error(e.to_string()),
         }
     }
-    pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, spot: &Spot) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, spot: &mut Spot) -> bool {
+        if let Some(t) = &mut self.transfer {
+            if let Some(out) = t.show(ui, head, area, spot, self.prefs) {
+                if let Some((next, prefs)) = out {
+                    *spot = next;
+                    self.page = Page::Off;
+                    self.prefs = prefs;
+                }
+                self.transfer = None;
+                ui.ctx().request_discard("Leave preflop setups");
+            }
+            return true;
+        }
         if let Page::Options(edit) = &mut self.page {
             if let Some(ok) = edit.show(ui, head, area, spot) {
                 if ok {

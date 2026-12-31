@@ -357,7 +357,15 @@ impl Tools {
                         Tool::SavedDrills => Some(("Call or fold?", Tool::CallDrill)),
                         _ => None,
                     };
-                    if let Some((caption, next)) = shortcut {
+                    if self.active == Tool::Deep {
+                        let play = open.translate(vec2(-open.width() - 7., 0.));
+                        if self.deep.get_or_insert_default().setups(ui, play) {
+                            return None;
+                        }
+                        if play.left() - r.left() >= 163. {
+                            label(ui, r.left_center(), status, font, MUTED);
+                        }
+                    } else if let Some((caption, next)) = shortcut {
                         let play = open.translate(vec2(-open.width() - 7., 0.));
                         if button(ui, play, caption, Some(BLUE)) {
                             self.select(next);

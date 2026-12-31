@@ -112,11 +112,14 @@ fn key(ui: &Ui, k: Key) -> bool {
 }
 
 impl Panel {
+    pub(super) fn setups(&mut self, ui: &Ui, b: Rect) -> bool {
+        self.editor.is_none() && self.study.setups(ui, b)
+    }
     pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("Deep preflop").max_rect(body));
         let head = body.with_max_y(body.top() + 36.);
         let area = body.with_min_y(head.bottom() + gap);
-        if self.study.show(ui, head, area, &self.spot) {
+        if self.study.show(ui, head, area, &mut self.spot) {
             return;
         }
         if let Some(editor) = &mut self.editor {
