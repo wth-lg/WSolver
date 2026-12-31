@@ -1,27 +1,38 @@
 use super::pending::Work;
 use super::*;
-use wsolver::table::external::board::Duel;
+use wsolver::table::external::board::{Checkup, Duel};
+mod sampled;
 
-pub(super) type Check = Work<Duel>;
+pub(super) enum ResultSet {
+    Exact(Duel),
+    Sample(Checkup),
+}
+
+pub(super) type Check = Work<ResultSet>;
 
 impl Study {
     pub(super) fn open_report(&mut self, ui: &Ui, head: Rect) -> bool {
-        let board = self.fit.policy().board();
-        if board.line().game().stacks.len() != 2 {
-            return false;
-        }
+        let exact = self.fit.policy().board().line().game().stacks.len() == 2;
         let go = rect(head.right() - 654., head.top(), 168., head.height());
         if !button(ui, go, "Strategy check", None) && !key(ui, Key::I) {
             return false;
         }
         self.checking = true;
         self.report.get_or_insert_with(|| {
+            let count = self.prices.draws.clamp(1024, 8192);
             let f = self.fit.clone();
             Work::start(move |stop| {
                 let cfg = f.plan().config();
-                f.policy()
-                    .heads_up(cfg.threads, cfg.max_memory_mb, stop)?
-                    .ok_or_else(|| "Check stopped.".into())
+                if exact {
+                    f.policy()
+                        .heads_up(cfg.threads, cfg.max_memory_mb, stop)?
+                        .map(ResultSet::Exact)
+                } else {
+                    // Beyond both price blocks. Each actor gets a search
+                    // and a disjoint test, including the last odd seat.
+                    f.checkup(262_144, count, stop)?.map(ResultSet::Sample)
+                }
+                .ok_or_else(|| "Check stopped.".into())
             })
         });
         ui.ctx().request_discard("Check the whole betting round");
@@ -31,7 +42,12 @@ impl Study {
     pub(super) fn check(&mut self, ui: &Ui, head: Rect, area: Rect) {
         heading(ui, head.left_center(), "Strategy check", 20., TEXT);
         let check = self.report.as_mut().unwrap();
-        let msg = "Checking both players against all compatible hands and runouts. The earlier ranges stay fixed.";
+        let seats = self.fit.policy().board().line().game().stacks.len();
+        let msg = if seats == 2 {
+            "Checking both players against all compatible hands and runouts. The earlier ranges stay fixed."
+        } else {
+            "Finding a change for each player and testing it on separate deals. Earlier actions and ranges stay fixed."
+        };
         if check.update(ui, head, area, msg, "Back to prices") {
             if !matches!(check, Work::Done(_)) {
                 self.report = None;
@@ -66,7 +82,11 @@ impl Study {
         readout(ui, b.with_max_y(b.top() + 40.), "strategy scope", || {
             format!("{top}. Board {}.", card_names(cards))
         });
-        duel(ui, b.with_min_y(b.top() + 62.), reading, pot);
+        let panel = b.with_min_y(b.top() + 62.);
+        match reading.as_ref() {
+            ResultSet::Exact(result) => duel(ui, panel, result, pot),
+            ResultSet::Sample(result) => sampled::show(ui, panel, result, seats),
+        }
     }
 }
 
