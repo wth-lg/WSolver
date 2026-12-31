@@ -2,11 +2,13 @@
 //! action history and state. No private cards or future boards are visible.
 
 mod profile;
+mod study;
 pub use profile::{
     Assignment, Challenge, Chart, Class, ClassPrice, Dealing, Deals, Decision, Direct, Draws,
     Estimate, Options, Payoff, Plan, Pricing, Profile, Progress, Reach, Refit, Route, Rule,
     Scenario, Schedule, Stage, Step, Values, train, train_with_progress,
 };
+pub use study::Study;
 mod trace;
 pub use trace::{Trace, Visit};
 
