@@ -57,7 +57,7 @@ impl Rule {
 
     // Sum of i^gamma for i=1..t. The final normalization cancels the
     // common factor of the recursive discounted realization average.
-    pub(super) fn mass(self, t: u32) -> f64 {
+    pub(in crate::table) fn mass(self, t: u32) -> f64 {
         let n = f64::from(t);
         match self {
             Classic => n,
@@ -67,7 +67,7 @@ impl Rule {
         }
     }
 
-    pub(super) fn prefix_len(self, batches: u32) -> usize {
+    pub(in crate::table) fn prefix_len(self, batches: u32) -> usize {
         match self {
             Discount | DiscountPlus => batches as usize + 1,
             _ => 0,
@@ -80,25 +80,29 @@ fn positive_discount(n: f64) -> f64 {
     power / (power + 1.)
 }
 
-// Before adding batch t, multiply positive regrets from batch t-1 by
-// (t-1)^alpha / (1 + (t-1)^alpha). Across idle batches this scales all
-// positive regrets equally and keeps the local policy constant.
-pub(super) fn discounts(len: usize) -> Vec<f64> {
-    let mut prefix = vec![1.; len];
-    for t in 2..len {
-        let n = (t - 1) as f64;
-        prefix[t] = prefix[t - 1] * positive_discount(n);
+impl Rule {
+    // Before adding batch t, multiply positive regrets from batch t-1 by
+    // (t-1)^alpha / (1 + (t-1)^alpha). Across idle batches this scales all
+    // positive regrets equally and keeps the local policy constant.
+    pub(in crate::table) fn discounts(self, batches: u32) -> Vec<f64> {
+        let len = self.prefix_len(batches);
+        let mut prefix = vec![1.; len];
+        for t in 2..len {
+            let n = (t - 1) as f64;
+            prefix[t] = prefix[t - 1] * positive_discount(n);
+        }
+        prefix
     }
-    prefix
-}
 
-pub(super) fn discount(regret: &mut [f64; 3], prefix: &[f64], last: u32, t: u32) {
-    if prefix.is_empty() || last == 0 {
-        return;
-    }
-    let positive = prefix[t as usize] / prefix[last as usize];
-    let negative = 0.5_f64.powi((t - last) as i32);
-    for r in regret {
-        *r *= if *r >= 0. { positive } else { negative };
+    // The caller clips once after combining the entire next batch.
+    pub(in crate::table) fn discount(regret: &mut [f64], prefix: &[f64], last: u32, t: u32) {
+        if prefix.is_empty() || last == 0 {
+            return;
+        }
+        let positive = prefix[t as usize] / prefix[last as usize];
+        let negative = 0.5_f64.powi((t - last) as i32);
+        for r in regret {
+            *r *= if *r >= 0. { positive } else { negative };
+        }
     }
 }

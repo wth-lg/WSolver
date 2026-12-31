@@ -214,7 +214,7 @@ pub fn train_rule(rule: Rule, o: Options, cancel: &AtomicBool) -> Result<Option<
         .stack_size(STACK)
         .build()
         .map_err(|e| e.to_string())?;
-    let prefix = rule::discounts(prefix_len);
+    let prefix = rule.discounts(o.batches);
     let (layout, mut grouped) = Layout::new(&plan);
     let mut ledger = vec![Ledger::default(); plan.rows];
     let mut touched = vec![0; plan.rows];

@@ -4,8 +4,7 @@
 //! group, including moves before the flop.
 
 use super::{
-    AtomicBool, DECISIONS, Delta, FEATURES, Ledger, Ordering, Plan, Row, Rule, normalize, rule,
-    uniform,
+    AtomicBool, DECISIONS, Delta, FEATURES, Ledger, Ordering, Plan, Row, Rule, normalize, uniform,
 };
 use crate::table::heads_up::CLASSES;
 use rayon::prelude::*;
@@ -169,7 +168,7 @@ impl Layout {
                     let id = usize::from(item.row);
                     let slot = &mut group.ledger[id];
                     if slot.stamp != t {
-                        rule::discount(&mut slot.regret, prefix, slot.stamp, t);
+                        Rule::discount(&mut slot.regret, prefix, slot.stamp, t);
                         let prev = plan.branches[i]
                             .prior
                             .map(|(p, a)| (usize::from(s.delta[p].row), a));
