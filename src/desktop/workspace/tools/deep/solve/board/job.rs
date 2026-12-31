@@ -8,6 +8,7 @@ use wsolver::table::{
 pub(super) struct Study {
     pub fit: Arc<Fit>,
     pub prices: Analysis,
+    pub comparison: Option<super::compare::Pair>,
 }
 
 pub(super) enum Page {
@@ -75,6 +76,7 @@ impl Page {
             Ok(Study {
                 fit: Arc::new(fit),
                 prices,
+                comparison: None,
             })
         });
         match result {
@@ -124,6 +126,12 @@ impl Preview {
             paragraph(ui, b.with_min_y(b.top() + 58.), note, TEXT);
             readout(ui, b, "board work", || format!("{what} {msg}. {note}"));
             ui.ctx().request_repaint_after(Duration::from_millis(35));
+            return;
+        }
+        if let Page::Review(study) = &mut self.page
+            && study.comparison.is_some()
+        {
+            study.compare(ui, head, area, self.hand);
             return;
         }
         if button(ui, head.with_min_x(head.right() - 138.), "Edit flop", None)

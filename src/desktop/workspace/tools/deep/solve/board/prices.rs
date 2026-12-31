@@ -5,7 +5,7 @@ use super::super::{
 use super::*;
 use wsolver::table::streets::Node;
 
-fn name(node: Node<'_>, action: Move) -> String {
+pub(super) fn name(node: Node<'_>, action: Move) -> String {
     let actor = node.actor().unwrap();
     let before = node.bets();
     let child = node.play(actor, action).unwrap();
@@ -18,7 +18,7 @@ fn name(node: Node<'_>, action: Move) -> String {
 }
 
 impl Study {
-    pub(super) fn show(&self, ui: &Ui, head: Rect, area: Rect, hand: [Card; 2]) {
+    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, hand: [Card; 2]) {
         let fit = &self.fit;
         let board = fit.policy().board();
         let node = board.tree().node(self.prices.index).unwrap();
@@ -29,6 +29,11 @@ impl Study {
         let own = p.hand(combo_index(hand[0], hand[1]));
         let selected = own.unwrap_or(&p.range);
         heading(ui, head.left_center(), "Flop prices", 20., TEXT);
+        let compare = rect(head.right() - 318., head.top(), 170., head.height());
+        if button(ui, compare, "Compare moves", Some(BLUE)) || key(ui, Key::C) {
+            self.comparison = Some(super::compare::Pair::new(selected));
+            ui.ctx().request_discard("Compare a pair of moves");
+        }
         let mid = area.left() + area.width() * 0.36;
         let left = area.with_max_x(mid - 6.);
         let right_box = area.with_min_x(mid + 6.);
