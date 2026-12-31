@@ -1,3 +1,4 @@
+mod status;
 use super::super::{Answer, AtomicBool, Spot, measure, options::Choices, share};
 use super::*;
 use crate::desktop::fields::document;
@@ -9,6 +10,7 @@ type Restored = (Spot, Choices, Box<Answer>);
 pub(in super::super) struct Open {
     text: String,
     shelf: saved::Shelf,
+    progress: status::Tracker,
     review: Option<Result<Input, String>>,
     work: Option<pending::Work<Option<Restored>>>,
 }
@@ -45,14 +47,21 @@ impl Input {
         })
     }
 
-    fn rebuild(self, stop: &AtomicBool) -> Result<Option<Restored>, String> {
+    fn rebuild(
+        self,
+        stop: &AtomicBool,
+        progress: &status::Tracker,
+    ) -> Result<Option<Restored>, String> {
         let Self {
             data,
             spot,
             prefs,
             budgets,
         } = self;
-        let mut a = measure(spot.clone(), data.preflop.schedule, stop, |_| {})?;
+        let mut a = measure(spot.clone(), data.preflop.schedule, stop, |msg| {
+            progress.preflop(msg)
+        })?;
+        progress.begin();
         let mut view = Preview::new(data.example, data.preflop.clone());
         view.selection = a
             .lines
@@ -61,8 +70,11 @@ impl Input {
             .ok_or("Check the closing move.")?;
         view.cards.copy_from_slice(&data.board[..3]);
         let streets = data
-            .rebuild(&a.profile, stop, |_, _| {})?
+            .rebuild(&a.profile, stop, |street, p| {
+                progress.street(&data, street, p.batches)
+            })?
             .ok_or("Stopped.")?;
+        let count = data.rounds.iter().map(|r| r.moves.len()).sum::<usize>() + 1;
         for (i, r) in streets.into_iter().enumerate() {
             view.budget = budgets[i];
             let live = r
@@ -76,6 +88,7 @@ impl Input {
             let draws = view.budget.counts(live).1;
             let (&last, prior) = r.path.split_last().ok_or("Missing decision.")?;
             for &index in prior {
+                progress.price(view.past.len() + 1, count);
                 view.past
                     .push(Study::price(r.fit.clone(), index, draws, stop)?);
             }
@@ -86,6 +99,7 @@ impl Input {
                     card: Some(card),
                 });
             } else {
+                progress.price(count, count);
                 view.page = Page::Review(Box::new(Study::price(r.fit, last, draws, stop)?));
             }
         }
@@ -114,8 +128,14 @@ impl Open {
             if let pending::Work::Done(out) = work {
                 return Some(out.take());
             }
-            let msg = "Solving the preflop line, fitting each street and checking prices. Cancel to keep the current study.";
-            if work.update(ui, head, b, msg, "Back to setup") {
+            let (area, msg) = if matches!(work, pending::Work::Active(..))
+                && let Some(Ok(line)) = &self.review
+            {
+                self.progress.show(ui, b, &line.data)
+            } else {
+                (b, String::new())
+            };
+            if work.update(ui, head, area, &msg, "Back to setup") {
                 self.work = None;
                 ui.ctx().request_discard("Review the setup");
             }
@@ -220,7 +240,11 @@ impl Open {
                 Some(MINT),
             ) {
                 let input = input.clone();
-                self.work = Some(pending::Work::start(move |stop| input.rebuild(stop)));
+                self.progress = status::Tracker::default();
+                let progress = self.progress.clone();
+                self.work = Some(pending::Work::start(move |stop| {
+                    input.rebuild(stop, &progress)
+                }));
                 ui.ctx().request_discard("Rebuild this study");
             }
         } else {
