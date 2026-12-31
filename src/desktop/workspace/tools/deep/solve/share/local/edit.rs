@@ -2,7 +2,7 @@ use super::{Book, key, named_input};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 
-pub(super) struct Editor {
+pub(crate) struct Editor {
     name: String,
     confirm: bool,
     error: Option<String>,
@@ -17,7 +17,14 @@ impl Editor {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, head: Rect, r: Rect, book: &mut Book, i: usize) -> bool {
+    pub fn show<T: super::book::Item>(
+        &mut self,
+        ui: &mut Ui,
+        head: Rect,
+        r: Rect,
+        book: &mut Book<T>,
+        i: usize,
+    ) -> bool {
         let at = |y| r.min + vec2(0., y);
         let band = |y, z| r.with_min_y(at(y).y).with_max_y(at(z).y);
         heading(ui, head.left_center(), "Manage a saved decision", 20., TEXT);
@@ -80,7 +87,7 @@ impl Editor {
             if named_input(
                 ui,
                 band(173., 215.),
-                "rename local preflop",
+                T::FILE.folder,
                 "New setup name",
                 &mut self.name,
                 false,

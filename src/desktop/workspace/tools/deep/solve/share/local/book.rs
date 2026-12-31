@@ -3,38 +3,47 @@ use crate::desktop::store::{private::ArchiveFile, valid_name};
 use serde::{Deserialize, Serialize};
 use wsolver::table::external::Study;
 
-pub(super) const MAX: usize = 24;
+pub(crate) const MAX: usize = 24;
 const CHANGED: &str = "Preflop setups changed in another window. Reload to see them.";
 const INVALID: &str = "These setups are damaged or from another version. The file was left alone.";
-const FILE: ArchiveFile = ArchiveFile {
-    folder: "Preflop setups",
-    name: "decisions.json",
-    changed: CHANGED,
-    limit: 256 * 1024,
-};
-
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Entry {
-    pub name: String,
-    pub study: Study,
+pub(crate) trait Item: Clone + PartialEq + Serialize + serde::de::DeserializeOwned {
+    const FILE: ArchiveFile;
+    fn check_setup(&self) -> Result<(), String>;
+}
+impl Item for Study {
+    const FILE: ArchiveFile = ArchiveFile {
+        folder: "Preflop setups",
+        name: "decisions.json",
+        changed: CHANGED,
+        limit: 256 * 1024,
+    };
+    fn check_setup(&self) -> Result<(), String> {
+        unpack(self.clone()).map(|_| ())
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Book {
+pub(crate) struct Entry<T> {
+    pub name: String,
+    pub study: T,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Book<T = Study> {
     version: u32,
     revision: u64,
-    pub entries: Vec<Entry>,
+    pub entries: Vec<Entry<T>>,
 }
 
 fn name_ok(name: &str) -> bool {
     valid_name(name) && name.chars().count() <= 32
 }
 
-impl Book {
+impl<T: Item> Book<T> {
     pub fn load() -> Result<Self, String> {
-        Self::read(FILE.read()?.as_deref())
+        Self::read(T::FILE.read()?.as_deref())
     }
 
     fn read(bytes: Option<&[u8]>) -> Result<Self, String> {
@@ -53,7 +62,7 @@ impl Book {
         for item in &file.entries {
             if !name_ok(&item.name)
                 || !names.insert(item.name.to_lowercase())
-                || unpack(item.study.clone()).is_err()
+                || item.study.check_setup().is_err()
             {
                 return Err(INVALID.into());
             }
@@ -63,7 +72,7 @@ impl Book {
 
     pub fn check(&self) -> Result<(), String> {
         if Self::load()? != *self {
-            return Err(CHANGED.into());
+            return Err(T::FILE.changed.into());
         }
         Ok(())
     }
@@ -96,7 +105,7 @@ impl Book {
         self.replace(next)
     }
 
-    pub fn save(&mut self, name: &str, study: Study) -> Result<(), String> {
+    pub fn save(&mut self, name: &str, study: T) -> Result<(), String> {
         self.validate_name(name, None)?;
         if self.entries.len() >= MAX {
             return Err(
@@ -104,7 +113,7 @@ impl Book {
                     .into(),
             );
         }
-        unpack(study.clone())?;
+        study.check_setup()?;
         let mut next = self.clone();
         next.entries.insert(
             0,
@@ -118,7 +127,7 @@ impl Book {
 
     fn replace(&mut self, mut next: Self) -> Result<(), String> {
         next.revision = next.revision.checked_add(1).ok_or(INVALID)?;
-        FILE.replace(&serde_json::to_vec(&next).map_err(|_| INVALID)?, |b| {
+        T::FILE.replace(&serde_json::to_vec(&next).map_err(|_| INVALID)?, |b| {
             Ok(Self::read(b)? == *self)
         })?;
         *self = next;

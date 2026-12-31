@@ -1,5 +1,5 @@
-mod book;
-mod edit;
+pub(crate) mod book;
+pub(crate) mod edit;
 use super::{Choices, Spot, amount, describe, key, name, setup};
 use crate::desktop::{fields::named_input, paint::*};
 use book::Book;
