@@ -132,27 +132,31 @@ impl<'a> Ranks<'a> {
         for &h in &self.hands {
             all.include(h, w[h.id as usize]);
         }
+        if !compare {
+            for &h in &self.hands {
+                let i = h.id as usize;
+                visit(
+                    i,
+                    h.rank,
+                    Opponents {
+                        total: all.except(h, w[i]),
+                        ..Default::default()
+                    },
+                );
+            }
+            return;
+        }
         let mut less = Sums::empty();
         for group in self.hands.chunk_by(|x, y| x.rank == y.rank) {
             let mut tied = Sums::empty();
-            if compare {
-                for &h in group {
-                    tied.include(h, w[h.id as usize]);
-                }
+            for &h in group {
+                tied.include(h, w[h.id as usize]);
             }
             for &h in group {
                 let i = h.id as usize;
                 let total = all.except(h, w[i]);
-                let weaker = if compare {
-                    less.except(h, 0.).min(total)
-                } else {
-                    0.
-                };
-                let tied = if compare {
-                    tied.except(h, w[i]).min(total - weaker)
-                } else {
-                    0.
-                };
+                let weaker = less.except(h, 0.).min(total);
+                let tied = tied.except(h, w[i]).min(total - weaker);
                 visit(
                     i,
                     h.rank,
@@ -163,10 +167,8 @@ impl<'a> Ranks<'a> {
                     },
                 );
             }
-            if compare {
-                for &h in group {
-                    less.include(h, w[h.id as usize]);
-                }
+            for &h in group {
+                less.include(h, w[h.id as usize]);
             }
         }
     }
