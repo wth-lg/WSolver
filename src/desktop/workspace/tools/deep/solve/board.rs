@@ -14,6 +14,7 @@ mod sizes;
 use budget::Budget;
 mod compare;
 mod drill;
+mod explain;
 mod history;
 mod pending;
 mod prices;
