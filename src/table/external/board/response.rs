@@ -80,10 +80,10 @@ impl Item {
         if self.mass == 0. {
             return;
         }
-        p.pass(&ranks, a, b, &mut self.delta, &mut self.work);
+        p.pass(&ranks, a, b, &mut self.delta, &mut self.work, None);
         self.net = w[a].iter().zip(&self.work).map(|(x, y)| x * y).sum();
         if both {
-            p.pass(&ranks, b, a, &mut self.delta, &mut self.work);
+            p.pass(&ranks, b, a, &mut self.delta, &mut self.work, None);
         }
     }
 }

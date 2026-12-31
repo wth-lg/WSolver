@@ -108,6 +108,7 @@ impl<'a> Quote<'a> {
             seat,
             opp,
             delta: &mut [],
+            visited: None,
         };
         for (j, (_, next)) in self.node.choices().enumerate() {
             let i = start(j + 1);
