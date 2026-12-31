@@ -86,11 +86,15 @@ impl Book {
         self.table.rows
     }
 
-    pub fn current(&self, h: History, class: u8, w: &mut [f64]) {
+    // Rows are append-only and every offset follows at least one key word.
+    // Zero means absent when the strategy was frozen at the start of a batch.
+    pub fn current(&self, h: History, class: u8, w: &mut [f64]) -> u32 {
         if let Ok(i) = self.table.find(Key::new(h, class)) {
             policy(&self.table.data[i + 2 + w.len()..], w);
+            i as u32
         } else {
             w.fill(1. / w.len() as f64);
+            0
         }
     }
 
@@ -105,7 +109,11 @@ impl Book {
         let root = self.rule.mass(t);
         for (j, v) in trace.visits().iter().enumerate() {
             let len = v.changes().len();
-            let i = self.table.index(Key::new(v.history, v.class), len)?;
+            let i = if v.known != 0 {
+                v.known as usize
+            } else {
+                self.table.index(Key::new(v.history, v.class), len)?
+            };
             ids[j] = i as u32;
             let data = &mut self.table.data;
             let last = (data[i] / STAMP) as u32;

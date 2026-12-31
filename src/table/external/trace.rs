@@ -18,6 +18,7 @@ pub struct Visit {
     pub class: u8,
     parent: u32,
     action: u8,
+    pub(super) known: u32,
     len: u8,
     change: [f64; ACTIONS],
 }
@@ -73,7 +74,17 @@ impl Trace {
         if deal.combos().len() != start.game.stacks.len() || player >= deal.combos().len() {
             return Err("Match the cards and the player to the table.");
         }
-        let result = self.append(start, deal, player, seed, &policy, &[]);
+        let result = self.append(
+            start,
+            deal,
+            player,
+            seed,
+            &|p, h, w| {
+                policy(p, h, w);
+                0
+            },
+            &[],
+        );
         if result.is_err() {
             self.visits.clear();
         }
@@ -94,7 +105,7 @@ impl Trace {
         deal: &Sample,
         player: usize,
         seed: u64,
-        policy: &impl Fn(Position<'_>, usize, &mut [f64]),
+        policy: &impl Fn(Position<'_>, usize, &mut [f64]) -> u32,
         tree: &[Branch<'_>],
     ) -> Result<f64, &'static str> {
         let mut classes = [0; MAX_SEATS];
@@ -166,7 +177,7 @@ struct Walk<'a, F> {
     trace: &'a mut Trace,
 }
 
-impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
+impl<F: Fn(Position<'_>, usize, &mut [f64]) -> u32> Walk<'_, F> {
     fn value<'p>(
         &mut self,
         b: Branch<'p>,
@@ -197,7 +208,7 @@ impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
         let len = next.len();
         let mut weights = [1.; ACTIONS];
         let weights = &mut weights[..len];
-        (self.policy)(pos, class as usize, weights);
+        let known = (self.policy)(pos, class as usize, weights);
         if weights.iter().any(|v| *v < 0. || !v.is_finite()) {
             return Err("Action weights must be finite and nonnegative.");
         }
@@ -217,6 +228,7 @@ impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
         }
         let mut change = [0.; ACTIONS];
         self.trace.visits.push(Visit {
+            known,
             history: pos.history(),
             class,
             parent,
