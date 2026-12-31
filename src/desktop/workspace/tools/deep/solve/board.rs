@@ -20,6 +20,7 @@ mod pending;
 mod prices;
 mod report;
 mod reprice;
+mod transfer;
 use super::{Card, Decision, Profile, amount, key, seat, title};
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -61,6 +62,8 @@ pub(super) fn starts(profile: &Profile, decision: &Decision) -> Vec<Start> {
 }
 
 pub(super) struct Preview {
+    source: wsolver::table::external::Study,
+    file: Option<transfer::Export>,
     pub(super) selection: usize,
     hand: [Card; 2],
     cards: [Card; 3],
@@ -74,7 +77,7 @@ pub(super) struct Preview {
 }
 
 impl Preview {
-    pub(super) fn new(hand: [Card; 2]) -> Self {
+    pub(super) fn new(hand: [Card; 2], source: wsolver::table::external::Study) -> Self {
         let mut cards = [43, 26, 4];
         for c in &mut cards {
             while hand.contains(c) {
@@ -82,6 +85,8 @@ impl Preview {
             }
         }
         Self {
+            source,
+            file: None,
             selection: 0,
             hand,
             cards,
@@ -96,6 +101,13 @@ impl Preview {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
+        if let Some(file) = &mut self.file {
+            if file.show(ui, head, area) {
+                self.file = None;
+                ui.ctx().request_discard("Return to history");
+            }
+            return true;
+        }
         let line = &lines[self.selection].line;
         let (live, stage) = match &self.page {
             Page::Deal(d) => {

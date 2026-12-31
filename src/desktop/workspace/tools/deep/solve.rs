@@ -163,10 +163,13 @@ impl Study {
                                 if let Some(i) = selection
                                     && spot.line.last() == Some(&action)
                                 {
-                                    let mut board = board::Preview::new(a.cards);
+                                    spot.line.pop();
+                                    let mut board = board::Preview::new(
+                                        a.cards,
+                                        share::setup(spot, self.prefs),
+                                    );
                                     board.selection = i;
                                     a.board = Some(board);
-                                    spot.line.pop();
                                 } else {
                                     self.page=Page::Error("This move did not leave a supported board study. Return to the hand and try another move.".into());
                                     ui.ctx().request_discard("Review the closing move");
@@ -327,7 +330,10 @@ impl Study {
                 if !a.lines.is_empty()
                     && (button(ui, next, "Choose flop", Some(MINT)) || key(ui, Key::F))
                 {
-                    a.board = Some(board::Preview::new(grid::data(a, a.selection).0));
+                    a.board = Some(board::Preview::new(
+                        grid::data(a, a.selection).0,
+                        share::setup(spot, self.prefs),
+                    ));
                     ui.ctx().request_discard("Choose a flop from this line");
                 }
             }
