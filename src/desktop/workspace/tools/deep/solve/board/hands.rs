@@ -163,7 +163,7 @@ impl Chart {
         if self.filtering {
             if let Some(choice) = self
                 .bands
-                .as_ref()
+                .as_mut()
                 .unwrap()
                 .show(ui, head, area, self.which)
             {
@@ -248,7 +248,7 @@ impl Chart {
         ) || key(ui, Key::F)
         {
             self.bands
-                .get_or_insert_with(|| bands::Bands::new(p, board.cards()));
+                .get_or_insert_with(|| bands::Bands::new(p, policy));
             self.filtering = true;
             ui.ctx().request_discard("View made hands and draws");
             return None;
