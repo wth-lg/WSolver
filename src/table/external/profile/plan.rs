@@ -67,13 +67,15 @@ impl Plan {
 
 /// A completed batch, reported by the coordinating thread. A visit
 /// counts one traverser's counterfactual update at one public position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Progress {
     pub batch: u32,
     /// Proposals, including any collisions on earlier fixed ranges.
     pub deals: u64,
     /// Disjoint assignments of all seats' cards.
     pub accepted: u64,
+    /// Effective count from the deal weights. Does not measure convergence.
+    pub effective: f64,
     pub rows: usize,
     pub visits: u64,
 }

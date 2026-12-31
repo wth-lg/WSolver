@@ -3,8 +3,8 @@
 
 mod profile;
 pub use profile::{
-    Assignment, Class, Deals, Decision, Direct, Draws, Options, Plan, Profile, Progress, Reach,
-    Rule, Step, train, train_with_progress,
+    Assignment, Class, Dealing, Deals, Decision, Direct, Draws, Options, Plan, Profile, Progress,
+    Reach, Rule, Step, train, train_with_progress,
 };
 mod trace;
 pub use trace::{Trace, Visit};
