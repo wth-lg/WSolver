@@ -10,6 +10,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+pub use update::Algorithm;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
@@ -149,9 +150,10 @@ pub fn train_at(
             }
         }
         let t = batch + 1;
-        policy.accumulate(&mut average, config.rule.average_weight(t));
+        let factors = config.rule.factors(t, config.batches)?;
+        policy.accumulate(&mut average, factors.keep, factors.add);
         if t < config.batches {
-            policy.update(config.rule, t, config.draws, &mut regret, &delta);
+            policy.update(factors, config.draws, &mut regret, &delta);
         }
         progress.batches = t;
         report(progress);

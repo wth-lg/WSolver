@@ -51,7 +51,7 @@ impl Policy {
             batches: 1,
             draws: threads,
             threads,
-            rule: Rule::Classic,
+            rule: Rule::Classic.into(),
             max_memory_mb,
         })?;
         let cancelled = || stop.load(Ordering::Relaxed);

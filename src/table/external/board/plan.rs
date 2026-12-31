@@ -2,8 +2,8 @@
 //! actor needs the same number of independent draws per batch. The
 //! final odd actor uses a different free seat as a partner only.
 
-use super::{Board, COMBOS};
-use crate::table::{external::Rule, streets::Node};
+use super::{Algorithm, Board, COMBOS};
+use crate::table::streets::Node;
 
 pub(super) const STACK: usize = 2 << 20;
 
@@ -12,7 +12,7 @@ pub struct Config {
     pub batches: u32,
     /// Independent draws per player in one frozen profile.
     pub draws: usize,
-    pub rule: Rule,
+    pub rule: Algorithm,
     pub threads: usize,
     /// Training payload and worker stacks. Excludes the existing
     /// board, system and allocator overhead.
