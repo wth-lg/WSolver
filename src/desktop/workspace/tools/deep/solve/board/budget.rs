@@ -1,7 +1,16 @@
 use super::*;
 
+use wsolver::table::external::{Rule, board::Algorithm};
+
+#[derive(Default, Clone, Copy)]
+pub(super) struct Budget {
+    depth: Depth,
+    pub method: Option<Algorithm>,
+    pub choosing: bool,
+}
+
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Budget {
+enum Depth {
     Preview,
     #[default]
     Standard,
@@ -9,6 +18,9 @@ pub(super) enum Budget {
 }
 
 impl Budget {
+    pub(super) fn current(self) -> Algorithm {
+        self.method.unwrap_or_else(|| Rule::Linear.into())
+    }
     pub(super) fn counts(self, live: usize) -> (u32, u32) {
         let base = match live {
             0..=2 => 1024,
@@ -17,15 +29,28 @@ impl Budget {
             5 => 64,
             _ => 32,
         };
-        let batches = match self {
-            Self::Preview => base / 8,
-            Self::Standard => base,
-            Self::Extended => base * 8,
+        let batches = match self.depth {
+            Depth::Preview => base / 8,
+            Depth::Standard => base,
+            Depth::Extended => base * 8,
         };
         (batches, (batches * 4).max(128))
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, live: usize) -> Option<bool> {
+        if self.choosing {
+            self.select(ui, head, area);
+            return None;
+        }
+        if button(
+            ui,
+            rect(head.right() - 452., head.top(), 152., head.height()),
+            "CFR method",
+            None,
+        ) {
+            self.choosing = true;
+            ui.ctx().request_discard("Select method");
+        }
         heading(ui, head.left_center(), "Board options", 19., TEXT);
         if button(
             ui,
@@ -56,18 +81,22 @@ impl Budget {
         );
         let w = (b.width() + 10.) / 3.;
         for (i, (value, title, description)) in [
-            (Self::Preview, "Quick preview", "Try out a board"),
-            (Self::Standard, "Standard", "Study one decision"),
-            (Self::Extended, "Extended", "Revisit a close result"),
+            (Depth::Preview, "Quick preview", "Try out a board"),
+            (Depth::Standard, "Standard", "Study one decision"),
+            (Depth::Extended, "Extended", "Revisit a close result"),
         ]
         .into_iter()
         .enumerate()
         {
             let x = b.left() + w * i as f32;
             let center = rect(x, b.top() + 44., w - 10., 44.);
-            let (n, price) = value.counts(live);
-            if button(ui, center, title, (*self == value).then_some(MINT)) {
-                *self = value;
+            let (n, price) = Self {
+                depth: value,
+                ..*self
+            }
+            .counts(live);
+            if button(ui, center, title, (self.depth == value).then_some(MINT)) {
+                self.depth = value;
                 ui.ctx().request_discard("Update counts");
             }
             let text = format!("{n} batches    ·    {price} pricing draws");
@@ -86,7 +115,7 @@ impl Budget {
                 || {
                     format!(
                         "{title}. {description}. {text}. Selected {}.",
-                        *self == value
+                        self.depth == value
                     )
                 },
             );
@@ -100,10 +129,13 @@ impl Budget {
         heading(ui, b.min + vec2(0., 10.), &detail, 17., MINT);
         let train = "Training changes how each player responds. With more players there are more possible moves, so the starting budget is smaller.";
         let eval = "After training, the solver holds those responses fixed and prices each move on new deals. A preview can put close moves in the wrong order.";
-        let footer = "Linear CFR    ·    Up to 8 workers    ·    512 MiB training limit";
+        let footer = format!(
+            "{}    ·    Up to 8 workers    ·    512 MiB training limit",
+            method::name(self.current())
+        );
         paragraph(ui, b.with_min_y(b.top() + 44.), train, TEXT);
         paragraph(ui, b.with_min_y(b.top() + 100.), eval, TEXT);
-        label(ui, b.left_bottom() - vec2(0., 16.), footer, 14., MUTED);
+        label(ui, b.left_bottom() - vec2(0., 16.), &footer, 14., MUTED);
         readout(ui, b, "study depth", || {
             format!("{detail}. {train} {eval} {footer}.")
         });

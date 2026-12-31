@@ -185,7 +185,8 @@ impl Study {
         }
         let count = fit.plan().config().batches;
         let method = format!(
-            "Linear CFR    ·    {count} batches    ·    {} pricing draws",
+            "{}    ·    {count} batches    ·    {} pricing draws",
+            method::name(fit.plan().config().rule),
             p.draws
         );
         heading(ui, r.left_bottom() - vec2(0., 108.), &method, 15., MINT);
