@@ -170,6 +170,9 @@ impl Preview {
         {
             if let Some(choice) = path.show(ui, head, area) {
                 match choice {
+                    history::Choice::Practice => {
+                        self.series = Some(super::mixed::Session::replay(study))
+                    }
                     history::Choice::Export => {
                         self.file = Some(transfer::Export::new(
                             &self.source,
