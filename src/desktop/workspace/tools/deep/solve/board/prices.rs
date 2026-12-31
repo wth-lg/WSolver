@@ -43,7 +43,7 @@ impl Study {
         area: Rect,
         hand: [Card; 2],
     ) -> Option<usize> {
-        if self.open_report(ui, head) {
+        if self.open_drill(ui, head) || self.open_report(ui, head) {
             return None;
         }
         let mut next = None;

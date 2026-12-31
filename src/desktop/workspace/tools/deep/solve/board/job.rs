@@ -6,6 +6,8 @@ pub(super) struct Study {
     pub fit: Arc<Fit>,
     pub prices: Analysis,
     pub hands: Option<super::hands::Chart>,
+    pub drill: Option<super::drill::Round>,
+    pub set: u32,
     pub checking: bool,
     pub report: Option<super::report::Check>,
     pub comparison: Option<super::compare::Pair>,
@@ -87,6 +89,8 @@ impl Study {
         Ok(Self {
             fit,
             prices,
+            drill: None,
+            set: 0,
             checking: false,
             report: None,
             comparison: None,
@@ -131,6 +135,12 @@ impl Preview {
             paragraph(ui, b.with_min_y(b.top() + 58.), note, TEXT);
             readout(ui, b, "board work", || format!("{what} {msg}. {note}"));
             ui.ctx().request_repaint_after(Duration::from_millis(35));
+            return;
+        }
+        if let Page::Review(study) = &mut self.page
+            && study.drill.is_some()
+        {
+            study.practice(ui, head, area);
             return;
         }
         if let Page::Review(study) = &mut self.page
