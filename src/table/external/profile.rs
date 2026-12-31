@@ -18,7 +18,7 @@ pub use route::{Refit, Route, Schedule, Stage};
 mod plan;
 use super::{
     History, Position, Trace, Visit,
-    trace::{ACTIONS, Branch},
+    trace::{ACTIONS, Branch, Hands},
 };
 pub use crate::table::late::Rule;
 use crate::table::{
@@ -309,6 +309,7 @@ fn run(
                         let proposal = start + j as u64;
                         let (deal, scale) = batch.get(j, o.seed, proposal)?;
                         w.add(scale);
+                        let deal = Hands::new(&deal);
                         let first = trace.visits().len();
                         for player in 0..seats {
                             if root.state.active & (1 << player) == 0 {

@@ -76,7 +76,7 @@ impl Trace {
         }
         let result = self.append(
             start,
-            deal,
+            &Hands::new(deal),
             player,
             seed,
             &|p, h, w| {
@@ -102,20 +102,16 @@ impl Trace {
     pub(super) fn append(
         &mut self,
         start: Position<'_>,
-        deal: &Sample,
+        deal: &Hands<'_>,
         player: usize,
         seed: u64,
         policy: &impl Fn(Position<'_>, usize, &mut [f64]) -> u32,
         tree: &[Branch<'_>],
     ) -> Result<f64, &'static str> {
-        let mut classes = [0; MAX_SEATS];
-        for (h, &id) in classes.iter_mut().zip(deal.combos()) {
-            *h = class_index(id as usize).unwrap() as u8;
-        }
         Walk {
             player,
-            ranks: deal.ranks(),
-            classes,
+            ranks: deal.ranks,
+            classes: deal.classes,
             policy,
             random: Random(seed),
             trace: self,
@@ -126,6 +122,26 @@ impl Trace {
             ROOT,
             0,
         )
+    }
+}
+
+// The deal is shared across all traversals. The policy still sees only
+// the acting seat's own class at each decision.
+pub(super) struct Hands<'a> {
+    classes: [u8; MAX_SEATS],
+    ranks: &'a [u8],
+}
+
+impl<'a> Hands<'a> {
+    pub(super) fn new(deal: &'a Sample) -> Self {
+        let mut classes = [0; MAX_SEATS];
+        for (h, &id) in classes.iter_mut().zip(deal.combos()) {
+            *h = class_index(id as usize).unwrap() as u8;
+        }
+        Self {
+            classes,
+            ranks: deal.ranks(),
+        }
     }
 }
 
