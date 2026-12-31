@@ -1,5 +1,8 @@
 //! Compare one change of action, keeping everybody's later average
 //! strategy fixed. The same private hands and board back all choices.
+mod estimate;
+pub use estimate::{Estimate, Values};
+
 use super::{ACTIONS, Action, CLASSES, Decision, Direct, Position, Profile, Reach, action_seed};
 use crate::{
     play::Random,
