@@ -136,7 +136,7 @@ impl Policy {
             return Err("This board has no compatible hands.".into());
         }
         let mut choices = vec![0; self.board.tree.node_count() * COMBOS];
-        let gains = self.responses(&mut delta, &mut choices, true);
+        let gains = self.responses(&mut delta, &mut choices);
         let gain = [gains[0] / mass, gains[1] / mass];
         Ok(Some(Duel {
             runouts: runouts.len(),

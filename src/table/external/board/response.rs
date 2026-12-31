@@ -12,33 +12,51 @@ pub use heads::Duel;
 pub use held::{Checkup, Deviation};
 
 impl Policy {
-    fn responses(&self, delta: &mut [f64], choices: &mut [u8], select: bool) -> [f64; MAX_SEATS] {
+    fn responses(&self, delta: &mut [f64], choices: &mut [u8]) -> [f64; MAX_SEATS] {
+        self.gains(delta, u16::MAX, |index, h, values| {
+            let mut best = values[h];
+            let mut pick = 0;
+            for (j, group) in values.as_chunks::<COMBOS>().0.iter().enumerate().skip(1) {
+                if group[h] > best {
+                    best = group[h];
+                    pick = j;
+                }
+            }
+            choices[index] = pick as u8;
+            best
+        })
+    }
+
+    // Selection is complete. Each worker can propagate the chosen
+    // values for its assigned seats without writing to shared state.
+    fn measure(&self, delta: &mut [f64], choices: &[u8], mask: u16) -> [f64; MAX_SEATS] {
+        self.gains(delta, mask, |index, h, values| {
+            values[usize::from(choices[index]) * COMBOS + h]
+        })
+    }
+
+    fn gains(
+        &self,
+        delta: &mut [f64],
+        mask: u16,
+        mut value: impl FnMut(usize, usize, &[f64]) -> f64,
+    ) -> [f64; MAX_SEATS] {
         let mut gain = [0.; MAX_SEATS];
         let tree = &self.board.tree;
         for i in (0..tree.node_count()).rev() {
             let node = tree.node(i).unwrap();
             let Some(s) = node.actor() else { continue };
+            if mask & (1 << s) == 0 {
+                continue;
+            }
             let mut prev = i;
             while prev != 0 && tree.node(self.parent(prev)).unwrap().actor() != Some(s) {
                 prev = self.parent(prev);
             }
             let k = node.choices().len();
             let first = start(node.choices().next().unwrap().1.index());
-            let pick = &mut choices[i * COMBOS..(i + 1) * COMBOS];
-            // Children occupy consecutive columns, in action order.
-            for (h, index) in pick.iter_mut().enumerate() {
-                let mut j = usize::from(*index);
-                let mut best = delta[first + j * COMBOS + h];
-                if select {
-                    for a in 0..k {
-                        let x = delta[first + a * COMBOS + h];
-                        if x > best {
-                            best = x;
-                            j = a;
-                        }
-                    }
-                    *index = j as u8;
-                }
+            for h in 0..COMBOS {
+                let best = value(i * COMBOS + h, h, &delta[first..first + k * COMBOS]);
                 if prev == 0 {
                     gain[s] += best * self.board.line.weights[s][h];
                 } else {
@@ -55,6 +73,7 @@ struct Item {
     work: Vec<f64>,
     mass: f64,
     net: f64,
+    gain: [f64; MAX_SEATS],
 }
 
 impl Item {
@@ -65,6 +84,7 @@ impl Item {
             work: zeros(len)?,
             mass: 0.,
             net: 0.,
+            gain: [0.; MAX_SEATS],
         })
     }
 
