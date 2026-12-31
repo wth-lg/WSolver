@@ -43,6 +43,9 @@ impl Study {
         area: Rect,
         hand: [Card; 2],
     ) -> Option<usize> {
+        if self.open_report(ui, head) {
+            return None;
+        }
         let mut next = None;
         let fit = &self.fit;
         let board = fit.policy().board();
