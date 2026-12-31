@@ -4,6 +4,8 @@ use wsolver::table::external::{Study as Preflop, board::BoardStudy};
 pub(super) struct Export {
     input: Result<(BoardStudy, String), String>,
     copied: bool,
+    name: String,
+    notice: Option<Result<(), String>>,
 }
 
 impl Export {
@@ -22,10 +24,12 @@ impl Export {
         Self {
             input,
             copied: false,
+            name: String::new(),
+            notice: None,
         }
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect) -> bool {
         heading(ui, head.left_center(), "Board setup", 20., TEXT);
         if button(
             ui,
@@ -53,16 +57,36 @@ impl Export {
         };
         summary(ui, left.shrink(22.), study);
         heading(ui, at(12.), "Keep this decision", 19., TEXT);
-        let note = "The text includes the full betting line, stack sizes, board, example hand and solve options. It leaves out other players’ cards and calculated prices.";
-        paragraph(ui, b.with_min_y(at(52.).y), note, TEXT);
-        let why = "Keep a copy in a note on your Mac. A fresh solve is required to recover prices.";
-        paragraph(ui, b.with_min_y(at(175.).y), why, MUTED);
-        if button(
+        let note = "Save the full betting line, board, example hand and solve settings. Reopen from Deep preflop, then Setups and Open board.";
+        let band = |y, z| b.with_min_y(at(y).y).with_max_y(at(z).y);
+        paragraph(ui, band(43., 133.), note, TEXT);
+        label(ui, at(146.), "Name    ·    Up to 32 characters", 15., MUTED);
+        if crate::desktop::fields::named_input(
             ui,
-            b.with_min_y(b.bottom() - 45.),
-            "Copy board setup",
-            Some(MINT),
+            band(164., 204.),
+            "local board name",
+            "Board setup name",
+            &mut self.name,
+            false,
         ) {
+            self.notice = None;
+        }
+        if button(ui, band(214., 256.), "Save on this Mac", Some(MINT)) {
+            self.notice = Some(saved::save(&self.name, text));
+        }
+        let (why, ink) = match &self.notice {
+            None => (
+                "A fresh solve is required to recover prices. No hidden cards are included.",
+                MUTED,
+            ),
+            Some(Ok(())) => (
+                "Saved on this Mac. The setup stays available after you quit.",
+                MINT,
+            ),
+            Some(Err(e)) => (e.as_str(), CORAL),
+        };
+        paragraph(ui, band(275., b.height() - 96.), why, ink);
+        if button(ui, b.with_min_y(b.bottom() - 45.), "Copy board setup", None) {
             ui.ctx().copy_text(text.clone());
             self.copied = true;
         }

@@ -16,6 +16,7 @@ mod explain;
 mod history;
 mod open;
 mod prices;
+mod saved;
 mod transfer;
 pub(super) use open::Open;
 mod compare;
@@ -102,7 +103,7 @@ impl Preview {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
         if let Some(file) = &mut self.file {
             if file.show(ui, head, area) {
                 self.file = None;
