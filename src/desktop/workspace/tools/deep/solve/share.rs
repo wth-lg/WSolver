@@ -1,3 +1,4 @@
+mod local;
 use super::{
     Spot, amount, key,
     options::{Choices, name},
@@ -9,6 +10,7 @@ use wsolver::table::external::Study;
 
 #[derive(Default)]
 pub(super) struct Page {
+    saved: Option<local::Shelf>,
     text: String,
     copied: bool,
     error: Option<String>,
@@ -74,7 +76,27 @@ impl Page {
         spot: &Spot,
         prefs: Choices,
     ) -> Option<Option<(Spot, Choices)>> {
+        if let Some(saved) = &mut self.saved {
+            if let Some(item) = saved.show(ui, head, b, spot, prefs) {
+                if item.is_some() {
+                    return Some(item);
+                }
+                self.saved = None;
+                ui.ctx().request_discard("Review local preflop setup");
+            }
+            return None;
+        }
         heading(ui, head.left_center(), "Preflop setups", 20., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 327., head.top(), 166., head.height()),
+            "Saved setups",
+            Some(BLUE),
+        ) {
+            self.saved = Some(local::Shelf::new());
+            ui.ctx().request_discard("Manage local preflop setups");
+            return None;
+        }
         if button(ui, head.with_min_x(head.right() - 152.), "Back", None) || key(ui, Key::Escape) {
             return Some(None);
         }
