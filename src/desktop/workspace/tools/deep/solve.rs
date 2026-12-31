@@ -50,6 +50,7 @@ struct Answer {
 }
 
 struct Job {
+    close: Option<super::Move>,
     practice: bool,
     stop: Arc<AtomicBool>,
     message: Arc<Mutex<String>>,
@@ -97,7 +98,12 @@ impl Study {
     pub(super) fn configure(&mut self) {
         self.page = Page::Options(self.prefs);
     }
-    pub(super) fn start(&mut self, spot: Spot, practice: bool) {
+    pub(super) fn start(&mut self, mut spot: Spot, practice: bool) {
+        let close = if spot.pos().actor().is_none() {
+            spot.line.pop()
+        } else {
+            None
+        };
         let schedule = self.prefs.schedule(&spot);
         let stop = Arc::new(AtomicBool::new(false));
         let message = Arc::new(Mutex::new("Setting up the game".into()));
@@ -107,6 +113,7 @@ impl Study {
             .spawn(move || measure(spot, schedule, &cancel, |s| *status.lock().unwrap() = s))
         {
             Ok(thread) => Page::Busy(Job {
+                close,
                 practice,
                 thread: Some(thread),
                 stop,
@@ -151,6 +158,21 @@ impl Study {
                 } else {
                     match out {
                         Ok(mut a) => {
+                            if let Some(action) = job.close {
+                                let selection = a.lines.iter().position(|s| s.action == action);
+                                if let Some(i) = selection
+                                    && spot.line.last() == Some(&action)
+                                {
+                                    let mut board = board::Preview::new(a.cards);
+                                    board.selection = i;
+                                    a.board = Some(board);
+                                    spot.line.pop();
+                                } else {
+                                    self.page=Page::Error("This move did not leave a supported board study. Return to the hand and try another move.".into());
+                                    ui.ctx().request_discard("Review the closing move");
+                                    return true;
+                                }
+                            }
                             if job.practice {
                                 a.drill = Some(practice::Round::start(&mut a));
                             }

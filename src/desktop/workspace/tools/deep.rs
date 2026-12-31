@@ -182,7 +182,16 @@ impl Panel {
         let right = area.with_min_x(x + gap / 2.);
         let p = self.spot.pos();
         felt::show(ui, left, &self.spot, p);
-        if let Some(m) = decide(ui, right, &self.spot, p) {
+        let choice = decide(ui, right, &self.spot, p);
+        if can_continue(&self.spot, p) {
+            let go = right.shrink(20.).with_min_y(right.bottom() - 68.);
+            if button(ui, go, "Continue to flop", Some(MINT)) || key(ui, Key::F) {
+                self.study.start(self.spot.clone(), false);
+                ui.ctx().request_discard("Fit preflop and choose a board");
+                return;
+            }
+        }
+        if let Some(m) = choice {
             self.spot.line.push(m);
             ui.ctx().request_discard("Preflop move");
         } else if p.actor().is_some()
@@ -208,6 +217,19 @@ impl Panel {
         }
     }
 }
+fn can_continue(spot: &Spot, p: Position<'_>) -> bool {
+    p.actor().is_none()
+        && !spot.line.is_empty()
+        && p.bets()
+            .iter()
+            .enumerate()
+            .filter(|&(i, &v)| {
+                p.live_mask() & (1 << i) != 0 && v + spot.game.ante < spot.game.stacks[i]
+            })
+            .count()
+            >= 2
+}
+
 fn decide(ui: &Ui, area: Rect, spot: &Spot, p: Position<'_>) -> Option<Move> {
     panel(ui, area);
     let b = area.shrink(20.);
@@ -226,7 +248,12 @@ fn decide(ui: &Ui, area: Rect, spot: &Spot, p: Position<'_>) -> Option<Move> {
         heading(ui, loc(17.), &end, 21., TEXT);
         let size = format!("{} bb in play", amount(pots.total()));
         heading(ui, loc(62.), &size, 23., MINT);
-        let detail = if let Some((i, n)) = pots.uncalled {
+        let detail = if can_continue(spot, p) {
+            format!(
+                "{} players see the board. Fit the earlier moves on this Mac, then choose three cards for a new study.",
+                p.live_mask().count_ones()
+            )
+        } else if let Some((i, n)) = pots.uncalled {
             format!(
                 "{} takes back {} bb that nobody matched.",
                 seat(p.bets().len(), i),
@@ -239,7 +266,11 @@ fn decide(ui: &Ui, area: Rect, spot: &Spot, p: Position<'_>) -> Option<Move> {
             )
         };
         paragraph(ui, line(98., 67.), &detail, TEXT);
-        let help = "Choose Back one move or press ← to try another action.";
+        let help = if can_continue(spot, p) {
+            "This keeps the closing move you played. Choose Back one move to change it."
+        } else {
+            "Choose Back one move or press ← to try another action."
+        };
         paragraph(ui, line(180., 65.), help, MUTED);
         readout(ui, b, "preflop done", || {
             format!("{end}. {size}. {detail} {help}")
