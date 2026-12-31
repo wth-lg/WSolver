@@ -100,3 +100,15 @@ impl Profile {
         Ok(result)
     }
 }
+
+impl Profile {
+    pub(in crate::table::external) fn finish(
+        &self,
+        line: &[Action],
+    ) -> Result<Reach, &'static str> {
+        let (&last, earlier) = line.split_last().ok_or("Choose the last preflop action.")?;
+        let mut reach = self.reach(earlier)?;
+        reach.push(&self.decision(earlier)?, last)?;
+        Ok(reach)
+    }
+}
