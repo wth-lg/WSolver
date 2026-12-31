@@ -1,5 +1,6 @@
 mod details;
 mod grid;
+mod options;
 mod refine;
 mod result;
 use super::{Spot, amount, key, seat, title};
@@ -54,6 +55,7 @@ impl Drop for Job {
 enum Page {
     #[default]
     Off,
+    Options(options::Choices),
     Busy(Job),
     Result(Box<Answer>),
     Error(String),
@@ -61,16 +63,21 @@ enum Page {
 #[derive(Default)]
 pub(super) struct Study {
     page: Page,
+    prefs: options::Choices,
 }
 
 impl Study {
+    pub(super) fn configure(&mut self) {
+        self.page = Page::Options(self.prefs);
+    }
     pub(super) fn start(&mut self, spot: Spot) {
+        let schedule = self.prefs.schedule(&spot);
         let stop = Arc::new(AtomicBool::new(false));
         let message = Arc::new(Mutex::new("Setting up the game".into()));
         let (cancel, status) = (stop.clone(), message.clone());
         self.page = match Builder::new()
             .name("Preflop".into())
-            .spawn(move || measure(spot, &cancel, |s| *status.lock().unwrap() = s))
+            .spawn(move || measure(spot, schedule, &cancel, |s| *status.lock().unwrap() = s))
         {
             Ok(thread) => Page::Busy(Job {
                 thread: Some(thread),
@@ -81,6 +88,16 @@ impl Study {
         }
     }
     pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, spot: &Spot) -> bool {
+        if let Page::Options(edit) = &mut self.page {
+            if let Some(ok) = edit.show(ui, head, area, spot) {
+                if ok {
+                    self.prefs = *edit;
+                }
+                self.page = Page::Off;
+                ui.ctx().request_discard("Review preflop game");
+            }
+            return true;
+        }
         if let Page::Busy(job) = &mut self.page {
             if job.thread.as_ref().unwrap().is_finished() {
                 let out = job
@@ -203,19 +220,13 @@ impl Study {
     }
 }
 
-fn measure(spot: Spot, stop: &AtomicBool, report: impl Fn(String)) -> Result<Answer, String> {
+fn measure(
+    spot: Spot,
+    settings: Schedule,
+    stop: &AtomicBool,
+    report: impl Fn(String),
+) -> Result<Answer, String> {
     let full = spot.line.len();
-    let settings = Schedule {
-        opening: Options {
-            threads: 8,
-            batches: 64,
-            max_memory_mb: 640,
-            ..Options::default()
-        },
-        refit: Refit::Thin,
-        reply_rule: Rule::Linear,
-        reply_batches: if full == 0 { 64 } else { 256 },
-    };
     let route = settings
         .solve(&spot.game, &spot.line, stop, |at, p| {
             if p.batch == 1 || p.batch % 4 == 0 {
@@ -238,7 +249,7 @@ fn measure(spot: Spot, stop: &AtomicBool, report: impl Fn(String)) -> Result<Ans
         .ok_or("Stopped.")?;
     let fit = route.reply;
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(8)
+        .num_threads(settings.opening.threads)
         .build()
         .map_err(|e| e.to_string())?;
     let price = fit.pricing(&[])?;

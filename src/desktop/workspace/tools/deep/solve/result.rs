@@ -88,11 +88,12 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
     let box_r = info.with_min_y(pos(271.).y);
     ui.painter().rect_filled(box_r, 10, WELL);
     let inner = box_r.shrink(13.);
-    let title = if a.fits == 1 {
-        "Linear CFR   ·   1 solve".to_string()
-    } else {
-        format!("Linear CFR   ·   {} solves", a.fits)
-    };
+    let rule = super::options::name(a.profile.options().rule);
+    let title = format!(
+        "{rule}   ·   {} solve{}",
+        a.fits,
+        if a.fits == 1 { "" } else { "s" }
+    );
     heading(ui, inner.min + vec2(0., 10.), &title, 15., TEXT);
     let detail = format!(
         "Unseen hands used equal choices for up to {:.3}% of an earlier move.\n\nPlayers check to showdown after preflop. No rake.",
