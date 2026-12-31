@@ -3,6 +3,7 @@
 //! The old fit assumed no further bets. These continuation values do
 //! not change that fit or guarantee safe subgame replacement.
 
+mod advance;
 mod report;
 pub use report::{Analysis, Figure, Reading};
 mod quote;
@@ -35,6 +36,7 @@ pub struct Line {
     game: Game,
     preflop: Reach,
     actions: Vec<(usize, Action)>,
+    rounds: Vec<usize>,
     weights: Vec<Vec<f64>>,
     seed: u64,
     next: u64,
@@ -77,6 +79,7 @@ impl Profile {
             game: game.clone(),
             preflop,
             actions,
+            rounds: Vec::new(),
             weights,
             seed: self.options().seed,
             next: self.next(),
@@ -112,6 +115,9 @@ impl Line {
         levels: Vec<Level>,
         limit: usize,
     ) -> Result<Board, &'static str> {
+        if !self.rounds.is_empty() {
+            return Err("Use the original preflop line to start a new flop.");
+        }
         if cards
             .iter()
             .enumerate()

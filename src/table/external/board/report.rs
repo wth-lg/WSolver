@@ -109,7 +109,9 @@ impl Fit {
         stop: &AtomicBool,
     ) -> Result<Option<Analysis>, String> {
         let start = self.plan().end().saturating_add(offset);
-        if !(1..=1_000_000).contains(&draws) || start.saturating_add(u64::from(draws)) > 1 << 31 {
+        if !(1..=1_000_000).contains(&draws)
+            || start.saturating_add(u64::from(draws)) > self.policy().board().proposals().end
+        {
             return Err("Use 1–1000000 fresh draws within the sampling stream.".into());
         }
         let cancelled = || stop.load(Ordering::Relaxed);
