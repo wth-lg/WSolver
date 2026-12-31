@@ -6,7 +6,7 @@ use chop_solver::equity::combo_cards;
 use wsolver::equity::features::{Category, Detail, describe};
 use wsolver::table::external::board::Analysis;
 
-const NAMES: [&str; 16] = [
+pub(super) const NAMES: [&str; 16] = [
     "All hands",
     "High card",
     "One pair",

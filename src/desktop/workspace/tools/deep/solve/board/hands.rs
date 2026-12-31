@@ -17,6 +17,12 @@ struct Row {
     hands: Vec<usize>,
 }
 
+pub(super) enum Change {
+    Back,
+    Pick,
+    Practice(super::drill::Group),
+}
+
 pub(super) struct Chart {
     bands: Option<bands::Bands>,
     filtering: bool,
@@ -159,7 +165,7 @@ impl Chart {
         hand: &mut [Card; 2],
         policy: &Policy,
         p: &Analysis,
-    ) -> Option<bool> {
+    ) -> Option<Change> {
         if self.filtering {
             if let Some(choice) = self
                 .bands
@@ -189,7 +195,7 @@ impl Chart {
         ) || key(ui, Key::Escape)
             || key(ui, Key::G)
         {
-            return Some(false);
+            return Some(Change::Back);
         }
         let mid = area.left() + area.width() * 0.535;
         let left = area.with_max_x(mid - 6.);
@@ -215,19 +221,42 @@ impl Chart {
         let total = format!("{} two-card hands", self.total);
         let key_text = legend(ui, g, &p.actions);
         let board = policy.board();
+        let dx = if self.which > 0 { 45. } else { 52. };
         for (i, &c) in board.cards().iter().enumerate() {
             card_badge(
                 ui,
                 rect(
-                    head.left() + 162. + i as f32 * 52.,
+                    head.left() + 162. + i as f32 * dx,
                     head.center().y - 14.,
-                    47.,
+                    dx - 5.,
                     28.,
                 ),
                 c,
             );
         }
-        right(ui, head.right_center() - vec2(356., 0.), &total, 14., MUTED);
+        if self.which == 0 {
+            right(ui, head.right_center() - vec2(356., 0.), &total, 14., MUTED);
+        } else {
+            let start = rect(head.right() - 504., head.top(), 164., head.height());
+            right(
+                ui,
+                start.left_center() - vec2(12., 0.),
+                format!("{} hands", self.total),
+                14.,
+                MUTED,
+            );
+            if self.total < 5 {
+                let note = "Need 5 to practice";
+                label(ui, start.left_center() + vec2(14., 0.), note, 14., MUTED);
+                readout(ui, start, "group size", || note.into());
+            } else if button(ui, start, "Practice group", None) || key(ui, Key::P) {
+                let ids = self.bands.as_ref().unwrap().ids(self.which);
+                return Some(Change::Practice(super::drill::Group::new(
+                    bands::NAMES[self.which],
+                    ids,
+                )));
+            }
+        }
         let row = &self.groups[self.class];
         let b = detail.shrink(18.);
         let at = |y| b.min + vec2(0., y);
@@ -357,7 +386,7 @@ impl Chart {
         let go = rect(head.right() - 330., head.top(), 160., head.height());
         if button(ui, go, "Use this hand", Some(MINT)) || key(ui, Key::Enter) {
             *hand = cards;
-            return Some(true);
+            return Some(Change::Pick);
         }
         None
     }
