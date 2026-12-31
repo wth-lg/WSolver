@@ -274,7 +274,7 @@ fn decide(ui: &Ui, area: Rect, spot: &Spot, p: Position<'_>) -> Option<Move> {
             return Some(a);
         }
     }
-    let t = "Pick a move to follow it. Raise amounts include chips already paid before the flop.";
+    let t = "Pick a move to follow it. Raise totals include your blind and exclude the ante.";
     let foot = line(b.height() - 54., 54.);
     paragraph(ui, foot, t, MUTED);
     readout(ui, foot, "use totals", || t.into());
