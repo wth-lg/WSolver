@@ -1,5 +1,10 @@
 # Facing a 4-bet with K♣ Q♦
 
+On Mac, open **Deep preflop** on Home. To answer five questions without
+seeing the prices, choose **Practice first** and [start the
+drill](#play-before-seeing-the-prices). To study K♣ Q♦ now, choose
+**Solve here**.
+
 You started with 100 big blinds. The first player raised to 2.5 bb, four
 players folded and you raised to 10 bb in the big blind. The first player
 raised again to 24 bb. There is 34.5 bb in the pot, including the small
@@ -23,6 +28,110 @@ The error on a difference also uses the covariance of the two payoffs.
 It does not cover the uncertainty of training or changing the game.
 The range column leaves 0.0027% for classes without a measured strategy.
 Displayed percentages round independently.
+
+## Play before seeing the prices
+
+1. From Home, choose **Deep preflop**. You can also use **Command-K** and
+   type `deep preflop`. Returning to the tool keeps the last table open.
+   For this exercise start on a fresh launch with the six-player default.
+2. Choose **Practice first** or press **P**. The first question shows
+   8♠ 5♠. The three numbered moves are Fold, Call 14 bb and Raise to 55 bb.
+   Make a choice before reading the frequencies. The public table stays
+   the same for all five hands.
+3. Try this sequence to see a range of results. Press **N** after each
+   move. You can click **Finish** after the last one.
+
+| Cards | Key | Your move | Other move | Check 1 | Check 2 |
+| --- | ---: | --- | --- | ---: | ---: |
+| 85s | 1 | Fold | Call | −0.9592 | −1.0214 |
+| KQo | 2 | Call | Fold | +3.9062 | +3.7871 |
+| AA | 3 | Raise | Call | +18.5782 | +18.8927 |
+| 44 | 2 | Call | Raise | +3.9100 | +3.6159 |
+| A8s | 3 | Raise | Call | −5.1012 | −5.1297 |
+
+These are **differences in big blinds**. A positive number means your move
+earned more in that check. Each check uses 32,768 deals. Both moves see
+identical cards within a check. Each new check uses a separate set of
+cards. The players keep the same strategies throughout.
+
+The summary shows **3 ahead and 2 behind**. Choose 85s or press **1**.
+Folding gave up about 1 bb relative to calling on both checks. The solver
+still folded this hand 8.92% of the time during the fit. A frequency
+describes the trained strategy. The comparison asks how much a change
+would earn against those players. Press **Escape** to return to the
+summary. **Retry these five** keeps the same deals. Change the first and
+last choices to calls to see five leads. **Deal five more** draws a
+different set. Leaving practice clears the answers.
+
+The **s** means the two ranks share a suit. **o** means different suits.
+There are 134 starting classes with enough training for this round. They
+account for 99.96% of the estimated range. More likely hands appear more
+often and a class cannot repeat within one round.
+
+**Ahead** means the choice beat every alternative by more than twice
+the estimated error of the difference in both checks. **Behind** means
+one alternative beat it that way both times. **Close** covers small or
+conflicting differences. **Limited** withholds a verdict for previews or
+weak evidence. For example, calling with AQs in a later round trailed
+raising by 0.0767 bb on one sample and led by 0.2015 bb on the other.
+No score here predicts the outcome of an actual hand.
+
+## Follow the prices on Mac
+
+**Back to prices** after practice or **Solve here** (**S**) at the
+starting table opens the K♣ Q♦ answer above. The **Hand** column applies
+to those cards. **Range** covers all hands that reach your seat. Try
+these in order.
+
+- **Compare prices** (**D**). Pick **Call 14 bb** as the reference. The
+  raise is 6.2079 bb lower. The error on that difference is 0.1176 bb.
+  Press **Escape** to go back.
+- **Solve report** (**I**). The three fits used 393,216 training deals
+  in total. On new deals, the proposed change to the whole range earned
+  0.0393 bb more, with an estimated error of 0.0128 bb. This is a
+  different question from the value of your call with K♣ Q♦.
+- **Earlier moves** (**H**). Follow the arrows to the raise to 24 bb.
+  Open **Inspect range** (**G**). The first player had already opened
+  with KQo 88.06% of the time. Raising again 8.43% of the time leaves
+  about 7.42% of the original KQo combinations by weight, before removing
+  other seats’ cards. Press **Escape** three times to return.
+- **All 169 hands** (**G**). Press **→** to move from KQo to QQ, then
+  **Return**. Most hands start with a 1,024-deal preview. **Refine
+  prices** (**R**) checks this hand on 65,536 new deals. The raise price
+  from here moves from +19.3676 to +20.1176 bb and its error falls from
+  1.6002 to 0.2004 bb. Training stays at 9,313 visits to QQ.
+- **Back to moves**. Try **Raise to 55 bb** followed by **Fold**.
+  The table shows 79.5 bb paid in, 31 bb returned to the big blind and
+  48.5 bb won. **Back one move** (**←**) reverses the last public action.
+
+## Change the game or save a setup
+
+**Table setup** (**T**) changes the seat count from two through nine.
+Under **Stacks & ante** enter big blinds in steps of 0.5. The ante comes
+out of each starting stack. **Raise sizes** uses totals for the round,
+including blinds and excluding antes. Apply the setup before solving.
+A short player can call for less. The game handles uncalled chips and
+side pots.
+
+In **Solve options** (**O**) start with **Auto**. A reply after earlier
+moves uses 256 batches. The opening budget depends on the table, menu
+and memory setting. A 64-batch first move is a preview. A wider tree may
+fill the budget. Try fewer sizes or more memory. **Earlier play** (**E**)
+can keep Linear CFR fixed while you compare the six reply methods.
+**First solve only** keeps the opening strategy for earlier moves.
+**Sparse moves** revisits poorly observed actions. **Every move** trains
+each earlier decision again before taking the next step.
+
+**Setups → Saved setups** keeps up to 24 named decisions on this Mac.
+Select a name to review the table, then **Use setup** to replace the
+current decision. **Manage** lets you rename it or confirm removal.
+For another Mac, choose **Copy setup** and paste the text into **Setups**
+there. The file holds the game, public moves and resolved solver settings.
+It omits private hands, answers and training progress. After loading, run
+a fresh calculation. The [live progress slots](local-tools.md#save-live-progress)
+belong to a different study tool.
+
+## Reproduce the example in Rust
 
 ```sh
 cargo run --locked --release --example preflop_focus -- hand 6 3 Kc Qd 8
