@@ -15,7 +15,7 @@ pub(super) fn show(
     spot: &Spot,
     a: &Answer,
     q: &mut Question,
-    last: bool,
+    next: &str,
 ) -> bool {
     let h = q.class;
     let cards = combo_cards(a.check.chart.hands[h].representative as usize);
@@ -140,10 +140,5 @@ pub(super) fn show(
     readout(ui, line(83., r.height() - 135.), "preflop feedback", || {
         format!("{detail} {hint}")
     });
-    button(
-        ui,
-        r.with_min_y(r.bottom() - 42.),
-        if last { "Finish" } else { "Next hand" },
-        Some(MINT),
-    ) || key(ui, Key::N)
+    button(ui, r.with_min_y(r.bottom() - 42.), next, Some(MINT)) || key(ui, Key::N)
 }
