@@ -60,7 +60,14 @@ impl Page {
                 ));
             })?
             .ok_or("Study stopped.")?;
-            report("Pricing choices with new deals".into());
+            report(
+                if fit.policy().board().exact_river() {
+                    "Pricing every legal hand pair"
+                } else {
+                    "Pricing choices with new deals"
+                }
+                .into(),
+            );
             let mut study = Study::price(Arc::new(fit), 0, draws, cancel)?;
             if practice {
                 report("Checking five practice hands before showing the prices".into());

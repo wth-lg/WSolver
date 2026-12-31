@@ -35,7 +35,8 @@ impl Pair {
 
 impl Study {
     pub(super) fn compare(&mut self, ui: &Ui, head: Rect, area: Rect, hand: [Card; 2]) {
-        if self.check_prices(ui, head, area, hand) {
+        let exact = self.fit.policy().board().exact_river();
+        if !exact && self.check_prices(ui, head, area, hand) {
             return;
         }
         heading(ui, head.left_center(), "Compare moves", 19., TEXT);
@@ -109,6 +110,8 @@ impl Study {
             "Compare what would happen if every hand here chose the same move, then returned to the trained strategy."
         } else if values.probability < prices::RARE {
             "This compares one rare hand. Switch to the range to see what the difference looks like for this player overall."
+        } else if exact {
+            "Both moves face every possible opposing hand, weighted by how often it reaches this decision."
         } else {
             "Both choices face the same deals. This helps separate the price difference from a lucky draw."
         };
@@ -182,16 +185,20 @@ impl Study {
         let headline = format!("{} vs {}", name(pair.a), name(pair.b));
         let difference = format!("{} bb", price(edge));
         let se = separation.error.map(|v| v / 2.);
-        let err = se.map_or("Too few deals for an error estimate".into(), |s| {
-            format!("Paired standard error    {s:.4} bb")
-        });
+        let err = if exact {
+            "All legal hand pairs    ·    No sampling error".to_string()
+        } else {
+            se.map_or("Too few deals for an error estimate".into(), |s| {
+                format!("Paired standard error    {s:.4} bb")
+            })
+        };
         let block = r.with_min_y(r.top() + 128.).with_max_y(r.top() + 269.);
         ui.painter().rect_filled(block, 12, rgb(17, 49, 53));
         let at = |y| block.min + vec2(18., y);
         heading(ui, at(26.), &headline, 16., TEXT);
         heading(ui, at(68.), &difference, 28., MINT);
         label(ui, at(111.), &err, 15., TEXT);
-        let close = se.is_none_or(|s| edge.abs() <= 2. * s) || values.effective() < 32.;
+        let close = !exact && (se.is_none_or(|s| edge.abs() <= 2. * s) || values.effective() < 32.);
         let h = if close {
             "These prices are hard to separate"
         } else {
@@ -202,9 +209,13 @@ impl Study {
         } else {
             "A positive gap favors the first move. The most frequent move during training can have a lower price on new deals."
         };
-        let detail = format!(
-            "{what} The error describes fresh deals only. More training can change both prices."
-        );
+        let detail = if exact {
+            "A positive gap favors the first move. We know the prices for the current strategies. More training or different starting ranges can change them.".into()
+        } else {
+            format!(
+                "{what} The error describes fresh deals only. More training can change both prices."
+            )
+        };
         heading(ui, at(178.), h, 17., TEXT);
         paragraph(
             ui,

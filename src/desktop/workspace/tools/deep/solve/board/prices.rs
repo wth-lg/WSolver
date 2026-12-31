@@ -149,7 +149,12 @@ impl Study {
             })
             .unwrap_or_default();
         let cost = format!("{} bb invested", amount(spent));
-        let stats = format!("{:.1} effective draws", selected.effective());
+        let exact = board.exact_river();
+        let stats = if exact {
+            "All legal hand pairs".to_string()
+        } else {
+            format!("{:.1} effective draws", selected.effective())
+        };
         let start = y + 56. + w * 1.4;
         heading(ui, at(start + 32.), &cost, 17., MINT);
         label(ui, at(start + 57.), &stats, 14., MUTED);
@@ -159,6 +164,8 @@ impl Study {
             "The example shows what this player could do with these cards. They do not belong to the previous player."
         } else if own.is_some() {
             "Frequencies show how often to play each move. Prices include what you already put in."
+        } else if exact {
+            "This hand has no weight in the current range. Showing the full range instead."
         } else {
             "No weight for this hand on the sampled deals. Showing the full range instead."
         };
@@ -293,10 +300,14 @@ impl Study {
             if workers == 1 { "" } else { "s" }
         );
         label(ui, r.left_bottom() - vec2(0., 18.), &work, 14., MUTED);
+        let coverage = if exact {
+            "Full river".into()
+        } else {
+            format!("{} pricing draws", p.draws)
+        };
         let method = format!(
-            "{}    ·    {count} batches    ·    {} pricing draws",
-            method::name(fit.plan().config().rule),
-            p.draws
+            "{}    ·    {count} batches    ·    {coverage}",
+            method::name(fit.plan().config().rule)
         );
         heading(ui, r.left_bottom() - vec2(0., 108.), &method, 15., MINT);
         let note = match board.cards().len() {
@@ -305,6 +316,9 @@ impl Study {
             }
             4 => {
                 "Earlier play stays fixed. Turn bets only, then check to showdown. No rake. Close prices can switch order on new deals."
+            }
+            _ if exact => {
+                "Only two players were dealt in. River prices cover every legal hand pair at these strategies. Earlier play stays fixed. No rake."
             }
             _ => {
                 "Earlier play stays fixed. River bets only. No rake. Close prices can switch order on new deals."
