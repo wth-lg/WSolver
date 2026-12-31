@@ -77,9 +77,22 @@ pub fn train(
     board: Arc<Board>,
     config: Config,
     stop: &AtomicBool,
+    report: impl FnMut(Progress),
+) -> Result<Option<Fit>, String> {
+    train_at(board, config, 0, stop, report)
+}
+
+/// As in [train], with an explicit proposal offset relative to the
+/// start of this street. Reusing an offset gives paired draws. Use
+/// disjoint blocks, including any evaluations, for independent trials.
+pub fn train_at(
+    board: Arc<Board>,
+    config: Config,
+    offset: u64,
+    stop: &AtomicBool,
     mut report: impl FnMut(Progress),
 ) -> Result<Option<Fit>, String> {
-    let plan = board.plan(config)?;
+    let plan = board.plan_at(config, offset)?;
     let cancelled = || stop.load(Ordering::Relaxed);
     if cancelled() {
         return Ok(None);
