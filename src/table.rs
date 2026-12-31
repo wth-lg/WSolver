@@ -150,6 +150,19 @@ impl State {
         limit: impl Fn(usize) -> u32,
     ) -> impl Iterator<Item = Self> + 'a {
         let n = game.stacks.len();
+        let cap = limit(seat);
+        self.actions(game, seat, menus, limit)
+            .map(move |action| self.play(n, seat, cap, action))
+    }
+
+    fn actions<'a>(
+        self,
+        game: &Game,
+        seat: usize,
+        menus: &'a [Menu],
+        limit: impl Fn(usize) -> u32,
+    ) -> impl Iterator<Item = Action> + 'a {
+        let n = game.stacks.len();
         let owed = self.price - self.bets[seat];
         let cap = limit(seat);
         // TDA reopening rule. Each seat faces the increase since its own
@@ -183,7 +196,6 @@ impl State {
             .into_iter()
             .chain(passive)
             .chain(raises.map(Action::RaiseTo))
-            .map(move |action| self.play(n, seat, cap, action))
     }
 
     fn play(mut self, n: usize, seat: usize, cap: u32, action: Action) -> Self {
