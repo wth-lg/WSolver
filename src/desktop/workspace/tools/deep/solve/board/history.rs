@@ -20,6 +20,7 @@ struct Round {
 
 pub(super) enum Choice {
     Export,
+    Practice,
     Back,
     Replay(usize),
 }
@@ -128,6 +129,18 @@ impl Path {
         ) || key(ui, Key::S)
         {
             return Some(Choice::Export);
+        }
+        if self.current == 1
+            && self.rounds.len() == 2
+            && self.selected.is_none()
+            && (button(
+                ui,
+                rect(head.right() - 521., head.top(), 175., head.height()),
+                "Five new flops",
+                None,
+            ) || key(ui, Key::J))
+        {
+            return Some(Choice::Practice);
         }
         let split = area.left() + area.width() * 0.255;
         let left = area.with_max_x(split - 6.);

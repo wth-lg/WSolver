@@ -5,8 +5,23 @@ use super::*;
 use std::sync::{Arc, Mutex};
 use wsolver::table::external::board::{FlopDrill, Mixed};
 
+#[derive(Clone)]
+enum Source {
+    Picker(Arc<Board>),
+    Line(Arc<wsolver::table::external::board::Fit>),
+}
+
+impl Source {
+    fn board(&self) -> &Board {
+        match self {
+            Self::Picker(b) => b,
+            Self::Line(f) => f.policy().board(),
+        }
+    }
+}
+
 pub(super) struct Session {
-    board: Arc<Board>,
+    source: Source,
     job: FlopDrill,
     work: Option<Work<Mixed>>,
     status: Arc<Mutex<String>>,
@@ -22,8 +37,23 @@ impl Session {
             config,
             draws: n.clamp(1024, 8192),
         };
+        Self::open(Source::Picker(Arc::new(board)), job)
+    }
+
+    pub(super) fn replay(study: &Study) -> Box<Self> {
+        let fit = Arc::clone(&study.fit);
+        let job = FlopDrill {
+            set: 0,
+            index: study.prices.index,
+            config: fit.plan().config(),
+            draws: study.prices.draws.clamp(1024, 8192),
+        };
+        Self::open(Source::Line(fit), job)
+    }
+
+    fn open(source: Source, job: FlopDrill) -> Box<Self> {
         Box::new(Self {
-            board: Arc::new(board),
+            source,
             job,
             work: None,
             status: Arc::default(),
@@ -35,11 +65,11 @@ impl Session {
         self.attempt = drill::Attempt::default();
         let status = Arc::clone(&self.status);
         *status.lock().unwrap() = "Dealing five flops from the preflop ranges…".to_string();
-        let board = Arc::clone(&self.board);
+        let source = self.source.clone();
         let job = self.job;
         self.work = Some(Work::start(move |stop| {
             let total = job.config.batches;
-            job.run(&board, stop, |i, p| {
+            job.run(source.board(), stop, |i, p| {
                 let step = if p.batches == total {
                     "Checking prices twice".to_string()
                 } else {
@@ -60,7 +90,10 @@ impl Session {
             "mixed drill",
             || title.clone(),
         );
-        let back = "Back to flop";
+        let back = match self.source {
+            Source::Picker(_) => "Back to flop",
+            Source::Line(_) => "Back to history",
+        };
         let Some(work) = &mut self.work else {
             if button(ui, head.with_min_x(head.right() - 196.), back, None) || key(ui, Key::Escape)
             {
@@ -81,7 +114,7 @@ impl Session {
         }
         if let Work::Done(set) = work {
             let view = drill::View {
-                board: &self.board,
+                board: self.source.board(),
                 index: self.job.index,
                 actions: &set.actions,
                 questions: &set.questions,
@@ -98,16 +131,41 @@ impl Session {
     }
 
     fn intro(&self, ui: &Ui, area: Rect) -> bool {
-        let node = self.board.tree().node(self.job.index).unwrap();
-        let n = self.board.line().game().stacks.len();
+        let board = self.source.board();
+        let node = board.tree().node(self.job.index).unwrap();
+        let n = board.line().game().stacks.len();
         let player = seat(n, node.actor().unwrap());
         let pot = amount(node.committed().iter().copied().map(u64::from).sum::<u64>());
         let count = node.live_mask().count_ones();
         let cfg = self.job.config;
         let title = "One decision, five flops";
         let who = format!("{player}    ·    Pot {pot} bb    ·    {count} live");
+        let first = if self.job.index == 0 {
+            (
+                "Keep the preflop line",
+                format!(
+                    "All {n} seats count, including folds. The cards on the previous screen do not carry over."
+                ),
+            )
+        } else {
+            let step = if let Ok(call) = node.play(node.actor().unwrap(), Move::Call) {
+                let s = node.actor().unwrap();
+                format!(
+                    "{} bb to call",
+                    amount(call.committed()[s] - node.committed()[s])
+                )
+            } else {
+                "Checking is free".to_string()
+            };
+            (
+                "Repeat this decision",
+                format!(
+                    "{step}. Deal from the preflop ranges, including folds. Replay the same flop moves on every board."
+                ),
+            )
+        };
         let notes=[
-            ("Keep the preflop line",format!("All {n} seats count, including folds. The cards on the previous screen do not carry over.")),
+            first,
             ("Choose one move per flop","Get a fresh board and a hand from your range each time. Only the flop allows bets. No rake.".into()),
             ("Check the difference",format!("{} batches per flop with {}. Compare each choice on two sets of {} deals. Close calls stay ungraded.",cfg.batches,method::name(cfg.rule),self.job.draws)),
         ];
