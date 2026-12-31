@@ -23,16 +23,20 @@ const RAISES: [(&str, Size); 6] = [
 
 #[derive(Clone, Copy)]
 pub(super) struct Menu {
-    bet: usize,
-    raise: usize,
+    bet: u16,
+    raise: u16,
+    multi: bool,
+    warning: Option<&'static str>,
     depth: Option<usize>,
 }
 
 impl Default for Menu {
     fn default() -> Self {
         Self {
-            bet: 2,
-            raise: 1,
+            bet: 4,
+            raise: 2,
+            multi: false,
+            warning: None,
             depth: None,
         }
     }
@@ -44,22 +48,42 @@ impl Menu {
     }
 
     pub(super) fn levels(self, live: usize) -> Vec<Level> {
-        let level = |s| Level {
-            common: vec![s],
+        let level = |items: &[(&str, Size)], mask: u16| Level {
+            common: items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &(_, s))| (mask & (1 << i) != 0).then_some(s))
+                .collect(),
             overrides: vec![],
         };
-        let mut menu = vec![level(BETS[self.bet].1)];
+        let mut menu = vec![level(&BETS, self.bet)];
         menu.extend(std::iter::repeat_n(
-            level(RAISES[self.raise].1),
+            level(&RAISES, self.raise),
             self.rounds(live),
         ));
         menu
     }
 
     pub(super) fn summary(self, live: usize) -> String {
-        let bet = BETS[self.bet].0;
-        let raise = RAISES[self.raise].0;
+        let list = |items: &[(&str, Size)], mask: u16| {
+            items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &(s, _))| (mask & (1 << i) != 0).then_some(s))
+                .collect::<Vec<_>>()
+                .join(" / ")
+        };
+        let bet = list(&BETS, self.bet);
+        let raise = list(&RAISES, self.raise);
         let depth = self.rounds(live);
+        if self.bet.count_ones() > 1 || self.raise.count_ones() > 1 {
+            let opening = format!("Bets {bet}");
+            return if depth == 0 {
+                format!("{opening}, no raises")
+            } else {
+                format!("{opening}. Raise sizes {raise}. Limit {depth}")
+            };
+        }
         if depth == 0 {
             format!("{bet} bet, no raises")
         } else if depth == 1 {
@@ -93,33 +117,65 @@ impl Budget {
             ui.ctx().request_discard("Review board sizes");
             return;
         }
+        let s = &mut self.sizes;
+        let toggle = if s.multi {
+            "Use one size"
+        } else {
+            "Combine sizes"
+        };
+        if button(
+            ui,
+            rect(head.right() - 512., head.top(), 168., head.height()),
+            toggle,
+            None,
+        ) {
+            s.multi = !s.multi;
+            s.warning = None;
+            if !s.multi {
+                s.bet &= s.bet.wrapping_neg();
+                s.raise &= s.raise.wrapping_neg();
+            }
+            ui.ctx().request_discard("Change how sizes are selected");
+        }
         panel(ui, area);
         let b = area.shrink(22.);
-        let select = |y, title: &str, labels: &[&str], current: usize| {
+        let mut select = |y, title: &str, labels: &[&str], current: u16, combine: bool| {
             heading(ui, b.min + vec2(0., y), title, 16., TEXT);
             let w = (b.width() + 8.) / labels.len() as f32;
             let mut chosen = current;
             for (i, &name) in labels.iter().enumerate() {
                 let cell = rect(b.left() + w * i as f32, b.top() + y + 23., w - 8., 41.);
-                if button(ui, cell, name, (current == i).then_some(BLUE)) {
-                    chosen = i;
+                if button(ui, cell, name, (current & (1 << i) != 0).then_some(BLUE)) {
+                    let mask = if combine { current ^ (1 << i) } else { 1 << i };
+                    let explicit = mask & ((1 << (labels.len() - 1)) - 1);
+                    s.warning = if mask == 0 {
+                        Some("Keep at least one size. Choose another before removing the last one.")
+                    } else if explicit.count_ones() > 4 {
+                        Some(
+                            "Select up to four sizes plus the all-in. Clear a size before adding another.",
+                        )
+                    } else {
+                        chosen = mask;
+                        None
+                    };
                     ui.ctx().request_discard("Edit sizing");
                 }
             }
             chosen
         };
-        let s = &mut self.sizes;
         s.bet = select(
             13.,
             "Opening bet as a share of the pot",
             &BETS.map(|v| v.0),
             s.bet,
+            s.multi,
         );
         s.raise = select(
             113.,
             "Raise to a multiple of the current bet, or choose another size",
             &RAISES.map(|v| v.0),
             s.raise,
+            s.multi,
         );
         let depth = select(
             213.,
@@ -131,18 +187,25 @@ impl Budget {
                 "Two raises",
                 "Three raises",
             ],
-            s.depth.map_or(0, |k| k + 1),
-        );
+            1 << s.depth.map_or(0, |k| k + 1),
+            false,
+        )
+        .trailing_zeros() as usize;
         s.depth = depth.checked_sub(1);
         let summary = s.summary(live);
         let description = "Automatic allows one raise with up to four live players. Larger tables start with no raises. Bets round to half a big blind and stop at the player’s stack. Only legal actions appear.";
-        let note = "These sizes stay in use on later streets until you edit them. Open Mac limits to check the tree.";
+        let note=s.warning.unwrap_or(if s.multi{"Choose up to four sizes and an all-in. Identical chip amounts merge. Check the tree in Mac limits."}else{"These sizes stay in use on later streets until you edit them. Check the tree in Mac limits."});
         let field = b.with_min_y(b.top() + 303.);
         ui.painter().rect_filled(field, 10, WELL);
         let p = field.shrink(17.);
         heading(ui, p.min + vec2(0., 8.), &summary, 17., MINT);
         paragraph(ui, p.with_min_y(p.top() + 30.), description, TEXT);
-        paragraph(ui, p.with_min_y(p.top() + 79.), note, MUTED);
+        paragraph(
+            ui,
+            p.with_min_y(p.top() + 79.),
+            note,
+            if s.warning.is_some() { CORAL } else { MUTED },
+        );
         readout(ui, field, "sizes", || {
             format!("{summary}. {description} {note}")
         });

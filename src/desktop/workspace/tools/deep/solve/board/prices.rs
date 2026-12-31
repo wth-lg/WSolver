@@ -107,17 +107,42 @@ impl Study {
         let top = if own.is_some() {
             "Choose a move to play"
         } else {
-            "Choose a move for the whole range"
+            "Play a range move"
         };
         heading(ui, r.min + vec2(0., 10.), top, 19., TEXT);
-        let boxes = r.with_min_y(r.top() + 44.).with_max_y(r.bottom() - 150.);
+        let compact = p.actions.len() > 3;
+        let boxes = if compact {
+            let y = r.top() + 52.;
+            let mut columns = "Move    ·    Hand    ·    Range    ·    Net bb    ·    From here bb";
+            if own.is_none() {
+                columns = "Move    ·    Use    ·    Range    ·    Net bb    ·    From here bb";
+            }
+            label(ui, pos2(r.left() + 12., y), "Move", 14., MUTED);
+            for (part, name) in [
+                (0.46, if own.is_none() { "Use" } else { "Hand" }),
+                (0.62, "Range"),
+                (0.79, "Net bb"),
+                (0.98, "From here bb"),
+            ] {
+                right(ui, pos2(r.left() + part * r.width(), y), name, 13., MUTED);
+            }
+            readout(
+                ui,
+                r.with_min_y(y - 12.).with_max_y(y + 12.),
+                "price columns",
+                || columns.into(),
+            );
+            r.with_min_y(r.top() + 74.).with_max_y(r.bottom() - 138.)
+        } else {
+            r.with_min_y(r.top() + 44.).with_max_y(r.bottom() - 150.)
+        };
         let h = ((boxes.height() + 10.) / p.actions.len() as f32).min(136.);
         for (i, &m) in p.actions.iter().enumerate() {
             let row = rect(
                 boxes.left(),
                 boxes.top() + h * i as f32,
                 boxes.width(),
-                h - 10.,
+                h - if compact { 5. } else { 10. },
             );
             let title = name(node, m);
             let action = hit(ui, row, ("board play", node.index(), i));
@@ -155,18 +180,33 @@ impl Study {
             let at = |x, y| pos2(row.left() + x, row.center().y + y);
             let x = row.width() - 16.;
             let key_label = format!("{}   {title}", i + 1);
-            heading(ui, at(16., -14.), &key_label, 16., TEXT);
-            heading(ui, at(row.width() * 0.39, -14.), &rate, 18., color);
-            right(ui, at(x, -14.), &net, 17., TEXT);
-            label(ui, at(16., 11.), &range, 14., MUTED);
-            right(ui, at(x, 11.), &now, 14., MUTED);
-            let track = rect(row.left() + 16., row.bottom() - 12., x - 16., 4.);
-            ui.painter().rect_filled(track, 2, rgb(49, 59, 74));
-            ui.painter().rect_filled(
-                track.with_max_x(track.left() + track.width() * selected.strategy()[i] as f32),
-                2,
-                color,
-            );
+            if compact {
+                let w = row.width();
+                heading(ui, at(12., 0.), &key_label, 14., TEXT);
+                right(ui, at(w * 0.46, 0.), &rate, 14., color);
+                right(ui, at(w * 0.62, 0.), &avg, 14., MUTED);
+                right(ui, at(w * 0.79, 0.), price(cost), 14., TEXT);
+                right(
+                    ui,
+                    at(w * 0.98, 0.),
+                    price(cost + f64::from(spent) / 2.),
+                    14.,
+                    TEXT,
+                );
+            } else {
+                heading(ui, at(16., -14.), &key_label, 16., TEXT);
+                heading(ui, at(row.width() * 0.39, -14.), &rate, 18., color);
+                right(ui, at(x, -14.), &net, 17., TEXT);
+                label(ui, at(16., 11.), &range, 14., MUTED);
+                right(ui, at(x, 11.), &now, 14., MUTED);
+                let track = rect(row.left() + 16., row.bottom() - 12., x - 16., 4.);
+                ui.painter().rect_filled(track, 2, rgb(49, 59, 74));
+                ui.painter().rect_filled(
+                    track.with_max_x(track.left() + track.width() * selected.strategy()[i] as f32),
+                    2,
+                    color,
+                );
+            }
             readout(ui, row, ("flop price", i), || {
                 format!("{title}. {rate}. {range}. Net {net}. {now}.")
             });
