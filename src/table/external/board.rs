@@ -3,6 +3,8 @@
 //! The old fit assumed no further bets. These continuation values do
 //! not change that fit or guarantee safe subgame replacement.
 
+mod walk;
+pub use walk::Change;
 mod policy;
 pub use policy::Policy;
 mod pay;
