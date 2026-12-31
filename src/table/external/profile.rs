@@ -1,6 +1,9 @@
 //! External-sampling CFR from the first move or a fixed line. One frozen
 //! profile per batch, with counterfactual changes for every player.
 //! No postflop bets, rake, or claim of multi-player convergence.
+mod feed;
+pub use feed::Dealing;
+use feed::{Feed, Weights};
 mod book;
 mod direct;
 pub use direct::{Assignment, Direct};
@@ -87,6 +90,7 @@ pub struct Profile {
     book: Book,
     fixed: Reach,
     accepted: u64,
+    effective: f64,
 }
 
 impl Profile {
@@ -109,6 +113,11 @@ impl Profile {
     }
     pub fn accepted(&self) -> u64 {
         self.accepted
+    }
+    /// Sum of squared-normalized deal weights, inverted. This is a
+    /// property of the random draws, not an accuracy bound on the strategy.
+    pub fn effective(&self) -> f64 {
+        self.effective
     }
 
     /// First proposal after this fit. Use the same seed for disjoint follow-ups.
@@ -183,7 +192,14 @@ pub fn train_with_progress(
     progress: impl FnMut(Progress),
 ) -> Result<Option<Profile>, String> {
     Position::new(game)?;
-    run(game, Reach::empty(game.stacks.len()), o, stop, progress)
+    run(
+        game,
+        Reach::empty(game.stacks.len()),
+        o,
+        Dealing::Reject,
+        stop,
+        progress,
+    )
 }
 
 impl Profile {
@@ -197,6 +213,18 @@ impl Profile {
         stop: &AtomicBool,
         progress: impl FnMut(Progress),
     ) -> Result<Option<Profile>, String> {
+        self.focus(line, o, Dealing::Reject, stop, progress)
+    }
+
+    /// Like [Self::train_from], with explicit control of the proposal law.
+    pub fn focus(
+        &self,
+        line: &[Action],
+        o: Options,
+        dealing: Dealing,
+        stop: &AtomicBool,
+        progress: impl FnMut(Progress),
+    ) -> Result<Option<Profile>, String> {
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -204,7 +232,7 @@ impl Profile {
             return Err("Use the same seed and fresh proposals after the earlier training.".into());
         }
         let fixed = self.reach(line)?;
-        run(&self.game, fixed, o, stop, progress)
+        run(&self.game, fixed, o, dealing, stop, progress)
     }
 }
 
@@ -219,6 +247,7 @@ fn run(
     game: &Game,
     fixed: Reach,
     o: Options,
+    dealing: Dealing,
     stop: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<Option<Profile>, String> {
@@ -245,12 +274,14 @@ fn run(
         .stack_size(STACK)
         .build()
         .map_err(|e| e.to_string())?;
-    let mut sampler = fixed.draws(o.seed, o.start)?;
+    let mut sampler = Feed::new(&fixed, o, dealing)?;
+    let mut weights = vec![Weights::default(); lanes];
     for t in 1..=o.batches {
-        let Some(batch) = sampler.next_batch(o.batch_size, &pool, stop)? else {
+        let Some(batch) = sampler.take(o.batch_size, &pool, stop)? else {
             return Ok(None);
         };
-        let size = batch.deals.len();
+        let size = batch.len();
+        let start = o.start + u64::from(t - 1) * o.batch_size as u64;
         accepted += size as u64;
         let play = |p: Position, h: usize, w: &mut [f64]| book.current(p.history(), h as u8, w);
         // Lane boundaries and reduction order are independent of worker count.
@@ -258,14 +289,17 @@ fn run(
         pool.install(|| {
             traces
                 .par_iter_mut()
+                .zip(&mut weights)
                 .enumerate()
-                .try_for_each(|(i, trace)| {
+                .try_for_each(|(i, (trace, w))| {
                     trace.visits.clear();
                     for j in i * size / lanes..(i + 1) * size / lanes {
                         if stop.load(Ordering::Relaxed) {
                             break;
                         }
-                        let proposal = batch.proposals.start + j as u64;
+                        let proposal = start + j as u64;
+                        let (deal, scale) = batch.get(j, o.seed, proposal)?;
+                        w.add(scale);
                         let first = trace.visits().len();
                         for player in 0..seats {
                             if root.state.active & (1 << player) == 0 {
@@ -273,14 +307,14 @@ fn run(
                             }
                             trace.append(
                                 root,
-                                &batch.deals[j],
+                                &deal,
                                 player,
                                 action_seed(o.seed, proposal, player),
                                 &play,
                             )?;
                         }
-                        if batch.weights[j] != 1. {
-                            trace.scale(first, batch.weights[j]);
+                        if scale != 1. {
+                            trace.scale(first, scale);
                         }
                     }
                     Ok::<_, &'static str>(())
@@ -298,6 +332,7 @@ fn run(
         progress(Progress {
             batch: t,
             accepted,
+            effective: Weights::effective(&weights, accepted),
             deals: u64::from(t) * o.batch_size as u64,
             rows: book.len(),
             visits,
@@ -317,5 +352,6 @@ fn run(
         book,
         fixed,
         accepted,
+        effective: Weights::effective(&weights, accepted),
     }))
 }
