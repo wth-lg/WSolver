@@ -10,6 +10,7 @@ pub(super) struct Budget {
     depth: Depth,
     pub method: Option<Algorithm>,
     pub choosing: bool,
+    pub called_flop: bool,
     pub sizing: bool,
     pub sizes: sizes::Menu,
     pub resources: bool,
@@ -27,7 +28,13 @@ enum Depth {
 impl Budget {
     pub(super) fn current(self, live: usize, stage: usize) -> Algorithm {
         self.method.unwrap_or_else(|| match (stage, live) {
-            (4, 2) if self.counts(live).0 >= 1024 => Algorithm::Stock,
+            (4, 2) if self.counts(live).0 >= 1024 => {
+                if self.called_flop {
+                    Rule::Linear.into()
+                } else {
+                    Algorithm::Stock
+                }
+            }
             (4 | 5, 2) => Algorithm::Predictive(Predictive::Half),
             (4, 3) if self.counts(live).0 >= 256 => Rule::Linear.into(),
             (5, 3) if self.counts(live).0 >= 256 => Algorithm::Predictive(Predictive::Half),
