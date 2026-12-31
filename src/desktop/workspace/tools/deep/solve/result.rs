@@ -104,6 +104,15 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
     let start = inside.min;
     let at = |ratio: f32, y: f32| start + vec2(ratio * inside.width(), y);
     heading(ui, at(0., 13.), "What is each move worth?", 19., TEXT);
+    if values.samples < 65536 && a.pending.is_none() {
+        right(ui, at(1., 13.), "Preview", 15., GOLD);
+        readout(
+            ui,
+            Rect::from_min_max(at(0.78, 0.), at(1., 29.)),
+            "preview hint",
+            || "Preview. Choose Refine prices for 65,536 new deals.".into(),
+        );
+    }
     let grid = [
         (0.371, "Hand"),
         (0.515, "Range"),

@@ -16,7 +16,10 @@ pub(super) fn data(a: &Answer, h: usize) -> ([Card; 2], &Values) {
         return (a.cards, &a.hand);
     }
     let row = &a.check.chart.hands[h];
-    (combo_cards(row.representative as usize), &row.values)
+    (
+        combo_cards(row.representative as usize),
+        a.refined[h].as_ref().unwrap_or(&row.values),
+    )
 }
 
 pub(super) fn show(
