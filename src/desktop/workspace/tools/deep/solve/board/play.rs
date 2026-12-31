@@ -2,6 +2,9 @@ use super::*;
 
 impl Preview {
     pub(super) fn undo(&mut self) -> Page {
+        if self.on_first() {
+            return Page::Deal(self.streets.pop().unwrap());
+        }
         self.past
             .pop()
             .map_or(Page::Pick, |s| Page::Review(Box::new(s)))
@@ -33,7 +36,7 @@ impl Preview {
 }
 
 impl Study {
-    pub(super) fn end(&self, ui: &Ui, head: Rect, area: Rect, index: usize) {
+    pub(super) fn end(&self, ui: &Ui, head: Rect, area: Rect, index: usize) -> bool {
         let policy = self.fit.policy();
         let board = policy.board();
         let n = board.line().game().stacks.len();
@@ -65,6 +68,7 @@ impl Study {
             );
         }
         let y = 68. + w * 1.4;
+        let river = board.cards().len() == 5;
         let note = if let Some((owner, excess)) = pots.uncalled {
             format!(
                 "{} gets {} bb back. This amount was never called.",
@@ -73,6 +77,8 @@ impl Study {
             )
         } else if ended {
             "No one else can win the hand.".into()
+        } else if river {
+            "Betting is over. The winning hand depends on the private cards at showdown.".into()
         } else {
             format!(
                 "{} players still in. This street’s prices assume the remaining cards come without more bets.",
@@ -118,5 +124,20 @@ impl Study {
         readout(ui, r, "recent betting", || {
             format!("How you got here. {}.", lines.join(". "))
         });
+        let stacks = &board.line().game().stacks;
+        let can_act = stacks
+            .iter()
+            .enumerate()
+            .filter(|&(s, &stack)| live & (1 << s) != 0 && node.committed()[s] < stack)
+            .count();
+        if ended || river || can_act < 2 {
+            return false;
+        }
+        let go = if board.cards().len() == 3 {
+            "Choose turn"
+        } else {
+            "Choose river"
+        };
+        button(ui, r.with_min_y(r.bottom() - 43.), go, Some(MINT)) || key(ui, Key::N)
     }
 }

@@ -3,6 +3,7 @@
 
 mod budget;
 mod job;
+mod next;
 mod picker;
 mod play;
 use budget::Budget;
@@ -48,6 +49,7 @@ pub(super) struct Preview {
     slot: usize,
     page: Page,
     past: Vec<Study>,
+    streets: Vec<next::Deal>,
     budget: Budget,
     edit: Option<Budget>,
 }
@@ -67,6 +69,7 @@ impl Preview {
             slot: 0,
             page: Page::Pick,
             past: Vec::new(),
+            streets: Vec::new(),
             budget: Budget::default(),
             edit: None,
         }

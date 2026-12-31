@@ -35,7 +35,12 @@ impl Study {
         let p = &self.prices;
         let own = p.hand(combo_index(hand[0], hand[1]));
         let selected = own.unwrap_or(&p.range);
-        heading(ui, head.left_center(), "Flop prices", 20., TEXT);
+        let title = match board.cards().len() {
+            3 => "Flop prices",
+            4 => "Turn prices",
+            _ => "River prices",
+        };
+        heading(ui, head.left_center(), title, 20., TEXT);
         let compare = rect(head.right() - 318., head.top(), 170., head.height());
         if button(ui, compare, "Compare moves", Some(BLUE)) || key(ui, Key::C) {
             self.comparison = Some(super::compare::Pair::new(selected));
@@ -184,7 +189,17 @@ impl Study {
             p.draws
         );
         heading(ui, r.left_bottom() - vec2(0., 108.), &method, 15., MINT);
-        let note = "Earlier play stays fixed. Flop bets only, then check to showdown. No rake. Close prices can switch order on new deals.";
+        let note = match board.cards().len() {
+            3 => {
+                "Earlier play stays fixed. Flop bets only, then check to showdown. No rake. Close prices can switch order on new deals."
+            }
+            4 => {
+                "Earlier play stays fixed. Turn bets only, then check to showdown. No rake. Close prices can switch order on new deals."
+            }
+            _ => {
+                "Earlier play stays fixed. River bets only. No rake. Close prices can switch order on new deals."
+            }
+        };
         paragraph(ui, r.with_min_y(r.bottom() - 82.), note, MUTED);
         readout(ui, r.with_min_y(r.bottom() - 130.), "flop rules", || {
             format!("{top} {method}. {note}")
