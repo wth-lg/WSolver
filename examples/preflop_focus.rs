@@ -3,6 +3,9 @@
 //! Run `cargo run --release --example preflop_focus -- quick`.
 //! `compare` uses ten seeds, `validate` six more at four budgets,
 //! and `draw` measures the earlier range sampler separately.
+//! `hand 6 3 Kc Qd 8` studies K♣ Q♦ with six seats after three raises.
+#[path = "preflop_focus/hand.rs"]
+mod hand;
 use wsolver::table::{
     Action, Game, Menu,
     external::{Dealing, Options, Rule, train},
@@ -39,6 +42,9 @@ use std::time::Instant;
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let (seeds, budgets): (&[u64], &[u32]) = match args.as_slice() {
+        [mode, seats, raises, c, d, workers] if mode == "hand" => {
+            return hand::run(seats, raises, c, d, workers);
+        }
         [] => (&[42], &[64]),
         [mode] if mode == "quick" => (&[42], &[64]),
         [mode] if mode == "compare" => (
@@ -52,7 +58,7 @@ fn main() -> Result<(), String> {
             &[16, 64, 256, 1024],
         ),
         [mode] if mode == "draw" => return draw(),
-        _ => return Err("Use quick, compare, validate or draw.".into()),
+        _ => return Err("Use quick, compare, validate, draw or hand 6 3 Kc Qd 8.".into()),
     };
 
     let pool = ThreadPoolBuilder::new().num_threads(8).build().unwrap();
