@@ -71,8 +71,11 @@ impl Board {
         }
         let tasks = config.draws * actors.len().div_ceil(2);
         let count = u64::from(config.batches) * tasks as u64;
-        let start = self.line.next;
-        if start.checked_add(count).is_none_or(|end| end > 1 << 31) {
+        let start = self.proposals().start;
+        if start
+            .checked_add(count)
+            .is_none_or(|end| end > self.proposals().end)
+        {
             return Err("Use fewer draws or batches to stay within the training stream.");
         }
         let bytes = self.policy_bytes();
