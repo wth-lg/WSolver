@@ -3,6 +3,8 @@
 //! earlier decision against bets from a later street.
 #[path = "linked_board/compare.rs"]
 mod compare;
+#[path = "linked_board/practice.rs"]
+mod practice;
 use chop_solver::{
     cards::{card_name, parse_board, parse_card},
     equity::combo_index,
@@ -26,7 +28,7 @@ use wsolver::{
     },
 };
 
-const USAGE: &str = "Use demo [workers], copy, or open FILE [workers]. Use - to read standard input. Or compare [series seats [board number]].";
+const USAGE: &str = "Use demo [workers], copy, open FILE [workers], compare, or practice [set [decision [FILE]]]. Use - to read standard input. Or compare [series seats [board number]].";
 
 fn example() -> Result<BoardStudy, String> {
     let preflop = Study {
@@ -183,6 +185,11 @@ fn main() -> Result<(), String> {
         && cmd == "compare"
     {
         return compare::run(rest);
+    }
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "practice"
+    {
+        return practice::run(rest);
     }
     let (mut study, rest) = match args.as_slice() {
         [cmd] if cmd == "copy" => {
