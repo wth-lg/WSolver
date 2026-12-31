@@ -1,6 +1,9 @@
 //! Preflop betting paths generated on demand. A position holds the public
 //! action history and state. No private cards or future boards are visible.
 
+mod trace;
+pub use trace::{Trace, Visit};
+
 use super::{Action, Game, MAX_RAISES, MAX_SEATS, Pots, Settlement, State};
 
 // One sentinel, three bits per action (up to seven children), with the
