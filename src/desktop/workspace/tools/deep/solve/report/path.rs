@@ -18,6 +18,21 @@ pub(super) fn show(ui: &Ui, head: Rect, area: Rect, spot: &Spot, a: &Answer, i: 
         ui.ctx().request_discard("Return to coverage");
         return View::Summary;
     }
+    if button(
+        ui,
+        rect(head.right() - 608., head.top(), 154., 36.),
+        "Inspect range",
+        None,
+    ) || key(ui, Key::G)
+    {
+        ui.ctx()
+            .request_discard("Inspect the earlier player’s choices");
+        return View::Range {
+            step: i,
+            hand: a.selection,
+            focus: true,
+        };
+    }
     let mut selected = i;
     if i > 0
         && (button(
