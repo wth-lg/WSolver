@@ -4,6 +4,7 @@
 mod budget;
 mod job;
 mod picker;
+mod play;
 use budget::Budget;
 mod compare;
 mod prices;
@@ -46,6 +47,7 @@ pub(super) struct Preview {
     cards: [Card; 3],
     slot: usize,
     page: Page,
+    past: Vec<Study>,
     budget: Budget,
     edit: Option<Budget>,
 }
@@ -64,6 +66,7 @@ impl Preview {
             cards,
             slot: 0,
             page: Page::Pick,
+            past: Vec::new(),
             budget: Budget::default(),
             edit: None,
         }

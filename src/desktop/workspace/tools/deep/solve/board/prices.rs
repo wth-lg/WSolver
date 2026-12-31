@@ -18,7 +18,14 @@ pub(super) fn name(node: Node<'_>, action: Move) -> String {
 }
 
 impl Study {
-    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, hand: [Card; 2]) {
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        head: Rect,
+        area: Rect,
+        hand: [Card; 2],
+    ) -> Option<usize> {
+        let mut next = None;
         let fit = &self.fit;
         let board = fit.policy().board();
         let node = board.tree().node(self.prices.index).unwrap();
@@ -76,7 +83,9 @@ impl Study {
         let start = y + 56. + w * 1.4;
         heading(ui, at(start + 32.), &cost, 17., MINT);
         label(ui, at(start + 57.), &stats, 14., MUTED);
-        let why = if own.is_some() {
+        let why = if own.is_some() && p.index != 0 {
+            "The example shows what this player could do with these cards. They do not belong to the previous player."
+        } else if own.is_some() {
             "Frequencies show how often to play each move. Prices include what you already put in."
         } else {
             "No weight for this hand on the sampled deals. Showing the full range instead."
@@ -91,9 +100,9 @@ impl Study {
         });
         let r = right_box.shrink(20.);
         let top = if own.is_some() {
-            "What is each move worth?"
+            "Choose a move to play"
         } else {
-            "Prices for the whole range"
+            "Choose a move for the whole range"
         };
         heading(ui, r.min + vec2(0., 10.), top, 19., TEXT);
         let boxes = r.with_min_y(r.top() + 44.).with_max_y(r.bottom() - 150.);
@@ -106,6 +115,23 @@ impl Study {
                 h - 10.,
             );
             let title = name(node, m);
+            let action = hit(ui, row, ("board play", node.index(), i));
+            let hot = action.has_focus() || action.hovered();
+            action.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Play {title}")));
+            let keys = [
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
+                Key::Num4,
+                Key::Num5,
+                Key::Num6,
+                Key::Num7,
+                Key::Num8,
+                Key::Num9,
+            ];
+            if action.clicked() || keys.get(i).is_some_and(|&k| key(ui, k)) {
+                next = Some(node.play(p.seat, m).unwrap().index());
+            }
             let rate = percent(selected.strategy()[i]);
             let avg = percent(p.range.strategy()[i]);
             let cost = selected.price(i).unwrap().ticks / 2.;
@@ -118,9 +144,13 @@ impl Study {
                 Move::RaiseTo(_) => CORAL,
             };
             ui.painter().rect_filled(row, 11, WELL);
+            if hot {
+                outline(ui, row, 11, color);
+            }
             let at = |x, y| pos2(row.left() + x, row.center().y + y);
             let x = row.width() - 16.;
-            heading(ui, at(16., -14.), &title, 17., TEXT);
+            let key_label = format!("{}   {title}", i + 1);
+            heading(ui, at(16., -14.), &key_label, 16., TEXT);
             heading(ui, at(row.width() * 0.39, -14.), &rate, 18., color);
             right(ui, at(x, -14.), &net, 17., TEXT);
             label(ui, at(16., 11.), &range, 14., MUTED);
@@ -136,6 +166,18 @@ impl Study {
                 format!("{title}. {rate}. {range}. Net {net}. {now}.")
             });
         }
+        let prior = fit.policy().actions(node.index()).unwrap();
+        if let Some(&(seat_id, m)) = prior.last() {
+            let who = seat(board.line().game().stacks.len(), seat_id);
+            let before = prior[..prior.len() - 1]
+                .iter()
+                .fold(board.tree().root(), |n, &(s, a)| n.play(s, a).unwrap());
+            let line = format!("{who}   ·   {}", name(before, m));
+            right(ui, r.right_top() + vec2(0., 10.), &line, 14., MUTED);
+            readout(ui, r.with_max_y(r.top() + 36.), "previous", || {
+                format!("Last move. {line}.")
+            });
+        }
         let count = fit.plan().config().batches;
         let method = format!(
             "Linear CFR    ·    {count} batches    ·    {} pricing draws",
@@ -147,5 +189,6 @@ impl Study {
         readout(ui, r.with_min_y(r.bottom() - 130.), "flop rules", || {
             format!("{top} {method}. {note}")
         });
+        next
     }
 }
