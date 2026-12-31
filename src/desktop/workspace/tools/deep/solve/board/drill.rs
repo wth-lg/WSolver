@@ -127,12 +127,16 @@ pub(super) struct View<'a> {
     pub board: &'a Board,
     pub index: usize,
     pub actions: &'a [Move],
-    pub questions: &'a [Question; 5],
-    pub flops: Option<&'a [[Card; 3]; 5]>,
+    pub questions: &'a [Question],
+    pub flops: Option<&'a [[Card; 3]]>,
     pub draws: u32,
 }
 
 impl Attempt {
+    pub(super) fn available(&self, count: usize) -> bool {
+        self.current < count && self.current < 5
+    }
+
     pub(super) fn leave_review(&mut self, ui: &Ui) -> bool {
         if self.reviewing.is_some() && key(ui, Key::Escape) {
             self.reviewing = None;
