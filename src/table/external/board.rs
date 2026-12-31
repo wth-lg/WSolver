@@ -6,7 +6,9 @@
 mod advance;
 mod response;
 pub use response::{Checkup, Deviation, Duel};
+mod practice;
 mod report;
+pub use practice::{Assessment, Exercise, Question};
 pub use report::{Analysis, Figure, Reading};
 mod quote;
 pub use quote::{Prices, Quote};
