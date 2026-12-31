@@ -8,20 +8,21 @@ type Restored = (Spot, Choices, Box<Answer>);
 #[derive(Default)]
 pub(in super::super) struct Open {
     text: String,
+    shelf: saved::Shelf,
     review: Option<Result<Input, String>>,
     work: Option<pending::Work<Option<Restored>>>,
 }
 
 #[derive(Clone)]
-struct Input {
-    data: BoardStudy,
+pub(super) struct Input {
+    pub(super) data: BoardStudy,
     spot: Spot,
     prefs: Choices,
     budgets: Vec<Budget>,
 }
 
 impl Input {
-    fn check(text: &str) -> Result<Self, String> {
+    pub(super) fn check(text: &str) -> Result<Self, String> {
         let data = BoardStudy::from_json(text.as_bytes()).map_err(|e| match e.as_str() {
             "action unavailable at this node" => {
                 "A saved move is unavailable. Check the bet sizes and earlier actions.".to_owned()
@@ -100,6 +101,14 @@ impl Open {
         head: Rect,
         b: Rect,
     ) -> Option<Option<Restored>> {
+        if let Some(Ok(line)) = &self.review
+            && self.shelf.editing()
+        {
+            if self.shelf.manage(ui, head, b, &line.data) {
+                self.review = None;
+            }
+            return None;
+        }
         heading(ui, head.left_center(), "Open board", 20., TEXT);
         if let Some(work) = &mut self.work {
             if let pending::Work::Done(out) = work {
@@ -158,12 +167,24 @@ impl Open {
             );
             paragraph(ui, input.with_max_y(input.bottom() - 57.), &detail, TEXT);
             readout(ui, input, "loaded line", || detail.clone());
+            let row = input.with_min_y(input.bottom() - 40.);
+            let local = self.shelf.selection(ui, row);
+            let back = if local {
+                row.with_max_x(row.center().x - 5.)
+            } else {
+                row
+            };
             if button(
                 ui,
-                input.with_min_y(input.bottom() - 40.),
-                "Use different text",
+                back,
+                if local {
+                    "All boards"
+                } else {
+                    "Use different text"
+                },
                 None,
             ) {
+                self.shelf.deselect();
                 self.review = None;
                 self.text.clear();
                 ui.ctx().request_discard("Paste another study");
@@ -203,16 +224,19 @@ impl Open {
                 ui.ctx().request_discard("Rebuild this study");
             }
         } else {
-            let (msg, ink) = if let Some(Err(e)) = &self.review {
-                (e.as_str(), CORAL)
-            } else {
-                (
-                    "From a flop, turn or river decision, choose Review line, then Board setup and Copy board setup. Paste that text here.",
-                    TEXT,
-                )
-            };
-            paragraph(ui, l, msg, ink);
-            readout(ui, l, "board preview", || msg.into());
+            if let Some(Err(e)) = &self.review {
+                paragraph(ui, l, e, CORAL);
+                readout(ui, l, "board preview", || e.clone());
+                if button(ui, l.with_min_y(l.bottom() - 44.), "Clear text", None) {
+                    self.text.clear();
+                    self.review = None;
+                    ui.ctx().request_discard("Clear the board setup");
+                }
+            } else if let Some(line) = self.shelf.show(ui, l) {
+                self.text.clear();
+                self.review = Some(Ok(line));
+                ui.ctx().request_discard("Review the saved board");
+            }
         }
         None
     }
