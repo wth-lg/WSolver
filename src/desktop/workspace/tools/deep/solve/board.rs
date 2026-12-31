@@ -1,10 +1,13 @@
 //! Pick a public board after one of the closing moves. Hand cards
 //! are a study selection and never narrow either player's range.
 
+mod job;
 mod picker;
+mod prices;
 use super::{Card, Decision, Profile, amount, key, seat, title};
 use crate::desktop::paint::*;
 use eframe::egui::*;
+use job::{Page, Study};
 use wsolver::table::{Action as Move, external::board::Line, streets::Level};
 
 pub(super) struct Start {
@@ -36,6 +39,7 @@ pub(super) struct Preview {
     hand: [Card; 2],
     cards: [Card; 3],
     slot: usize,
+    page: Page,
 }
 
 impl Preview {
@@ -51,10 +55,15 @@ impl Preview {
             hand,
             cards,
             slot: 0,
+            page: Page::Pick,
         }
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
+        if !matches!(self.page, Page::Pick) {
+            self.review(ui, head, area);
+            return true;
+        }
         heading(ui, head.left_center(), "Choose a flop", 20., TEXT);
         if button(
             ui,
@@ -124,6 +133,16 @@ impl Preview {
         readout(ui, desc, "linked ranges", || {
             format!("What carries over? {note}")
         });
+        let go = b.with_min_y(b.bottom() - 43.);
+        let about = "New solve    ·    Flop bets only    ·    No rake";
+        label(ui, go.min - vec2(0., 21.), about, 14., MUTED);
+        readout(ui, go.translate(vec2(0., -35.)), "flop model", || {
+            about.into()
+        });
+        if button(ui, go, "Solve flop", Some(MINT)) || key(ui, Key::S) {
+            self.page = Page::start(line, self.cards, masks);
+            ui.ctx().request_discard("Train flop actions");
+        }
         true
     }
 }
