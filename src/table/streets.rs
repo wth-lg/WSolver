@@ -134,7 +134,7 @@ enum Entry<'a> {
     Blinds,
     Board(Street, u32, Option<&'a Sizes>),
     AfterPreflop(&'a [(usize, Action)]),
-    StreetStart(Street, &'a [(usize, Action)]),
+    StreetStart(Street, &'a [(usize, Action)], Option<&'a Sizes>),
     Button,
 }
 
@@ -202,7 +202,12 @@ impl Tree {
         {
             return Err("choose a configured postflop street");
         }
-        Self::build(game, post, Entry::StreetStart(target, line), max_nodes)
+        Self::build(
+            game,
+            post,
+            Entry::StreetStart(target, line, None),
+            max_nodes,
+        )
     }
 
     fn build(
@@ -240,11 +245,18 @@ impl Tree {
         };
         let line: &[_] = match entry {
             Entry::Blinds | Entry::Board(..) => &[],
-            Entry::AfterPreflop(line) | Entry::StreetStart(_, line) => line,
+            Entry::AfterPreflop(line) | Entry::StreetStart(_, line, _) => line,
             Entry::Button => &button::FOLDS,
         };
+        let sizes = match entry {
+            Entry::Board(_, _, s) | Entry::StreetStart(_, _, s) => s,
+            _ => None,
+        };
+        // Resolution edits only the current menu. Lengths determine
+        // transitions, so all streets share a single scratch template.
+        let mut resolved = sizes.map(|_| post.clone()).unwrap_or_default();
         for &(seat, action) in line {
-            if let Entry::StreetStart(target, _) = entry {
+            if let Entry::StreetStart(target, ..) = entry {
                 if root.street >= target || root.round.actor.is_none() {
                     return Err("line goes past the requested street or end of betting");
                 }
@@ -254,12 +266,20 @@ impl Tree {
             if root.round.actor.map(usize::from) != Some(seat) {
                 return Err("seat is not next to act");
             }
+            let post = if let Some(sizes) = sizes
+                && root.street != Street::Preflop
+            {
+                sizes.resolve(&mut resolved, root, seat, starting_pot, game.stacks[seat]);
+                &resolved
+            } else {
+                post
+            };
             root = root
                 .children(game, post, seat)
                 .find(|child| child.round.incoming == Some(action))
                 .ok_or("action unavailable at this node")?;
         }
-        if let Entry::StreetStart(target, _) = entry
+        if let Entry::StreetStart(target, ..) = entry
             && (root.street != target || root.round.actor.is_none())
         {
             return Err("line does not reach the requested street");
@@ -272,20 +292,13 @@ impl Tree {
                 return Err("preflop line is incomplete");
             }
         }
-        // Only the current menu changes. The number of levels on each
-        // street determines the transitions and stays fixed across the tree.
-        let mut resolved = if matches!(entry, Entry::Board(_, _, Some(_))) {
-            post.clone()
-        } else {
-            Postflop::default()
-        };
         let mut nodes = vec![root];
         let mut index = 0;
         while index < nodes.len() {
             let position = nodes[index];
             if let Some(seat) = position.round.actor {
                 let flop;
-                let post = if let Entry::Board(_, _, Some(sizes)) = entry {
+                let post = if let Some(sizes) = sizes {
                     sizes.resolve(
                         &mut resolved,
                         position,

@@ -1,4 +1,4 @@
-use super::{MAX_RAISES, Menu, Position, Postflop, Start, Street, Tree};
+use super::{Action, Entry, Game, MAX_RAISES, Menu, Position, Postflop, Start, Street, Tree};
 use crate::table::{MAX_SEATS, MAX_SIZES};
 
 /// Each size resolves to a street total in ticks. Pot and multiple sizes
@@ -52,7 +52,42 @@ impl Tree {
     /// # Ok::<(), &'static str>(())
     /// ```
     pub fn with_sizes(start: Start, sizes: &Sizes, max_nodes: usize) -> Result<Self, &'static str> {
-        let seats = start.stacks.len();
+        let post = sizes.template(start.stacks.len())?;
+        Self::board(start, &post, Some(sizes), max_nodes)
+    }
+
+    /// Replay from the blinds to the first decision of a board street.
+    /// As in [Tree::at_street], all active streets before the target
+    /// must be complete. Resolve each size at the actual decision,
+    /// including any earlier raises. The node budget excludes the prefix.
+    /// This builds a public tree only. Condition the card distribution
+    /// on this history separately.
+    pub fn at_street_with_sizes(
+        game: &Game,
+        sizes: &Sizes,
+        line: &[(usize, Action)],
+        target: Street,
+        max_nodes: usize,
+    ) -> Result<Self, &'static str> {
+        let post = sizes.template(game.stacks.len())?;
+        if !post
+            .rounds()
+            .iter()
+            .any(|(s, m)| *s == target && !m.is_empty())
+        {
+            return Err("choose a configured postflop street");
+        }
+        Self::build(
+            game,
+            &post,
+            Entry::StreetStart(target, line, Some(sizes)),
+            max_nodes,
+        )
+    }
+}
+
+impl Sizes {
+    fn template(&self, seats: usize) -> Result<Postflop, &'static str> {
         if !(2..=MAX_SEATS).contains(&seats) {
             return Err("expected 2–9 seats at the table");
         }
@@ -73,12 +108,11 @@ impl Tree {
             }
             Ok(vec![Menu::default(); levels.len()])
         };
-        let post = Postflop {
-            flop: template(&sizes.flop)?,
-            turn: template(&sizes.turn)?,
-            river: template(&sizes.river)?,
-        };
-        Self::board(start, &post, Some(sizes), max_nodes)
+        Ok(Postflop {
+            flop: template(&self.flop)?,
+            turn: template(&self.turn)?,
+            river: template(&self.river)?,
+        })
     }
 }
 
