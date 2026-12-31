@@ -5,9 +5,11 @@
 //! picking a move. No hidden hand or future card indexes a choice.
 
 mod heads;
+mod held;
 use super::{COMBOS, Policy, policy::start};
 use crate::table::MAX_SEATS;
 pub use heads::Duel;
+pub use held::{Checkup, Deviation};
 
 impl Policy {
     fn responses(&self, delta: &mut [f64], choices: &mut [u8], select: bool) -> [f64; MAX_SEATS] {

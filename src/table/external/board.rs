@@ -5,7 +5,7 @@
 
 mod advance;
 mod response;
-pub use response::Duel;
+pub use response::{Checkup, Deviation, Duel};
 mod report;
 pub use report::{Analysis, Figure, Reading};
 mod quote;
