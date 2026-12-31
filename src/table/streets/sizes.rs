@@ -4,7 +4,7 @@ use crate::table::{MAX_SEATS, MAX_SIZES};
 /// Each size resolves to a street total in ticks. Pot and multiple sizes
 /// round to the nearest tick (halves up) and cap at the actor's full stack.
 /// The usual minimum bet, raise and reopening rules still apply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Size {
     /// A literal street total. Ignored when larger than the stack.
     To(u32),
@@ -19,7 +19,8 @@ pub enum Size {
 /// A betting level, starting with the opening bet. Up to four explicit
 /// sizes plus all-in per list. Each seat override replaces the whole list.
 /// An empty list offers only passive choices.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Level {
     pub common: Vec<Size>,
     pub overrides: Vec<(usize, Vec<Size>)>,

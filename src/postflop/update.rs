@@ -191,7 +191,7 @@ impl From<Predictive> for Method {
 /// The signal repeats immediate regret at this decision. A sequence-form
 /// loss prediction can instead use the current continuation policy.
 /// Measurements use the average of played policies before each update.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Predictive {
     /// Local PCFR+ with k = 1, λ = 1 and quadratic averaging.
     PcfrPlus,

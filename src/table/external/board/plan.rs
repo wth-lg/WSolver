@@ -7,7 +7,8 @@ use crate::table::streets::Node;
 
 pub(super) const STACK: usize = 2 << 20;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub batches: u32,
     /// Independent draws per player in one frozen profile.
@@ -45,6 +46,19 @@ fn depth(node: Node<'_>) -> usize {
         .unwrap_or(0)
 }
 
+impl Config {
+    pub(super) fn check_limits(self) -> Result<(), &'static str> {
+        if !(1..=100000).contains(&self.batches)
+            || !(1..=256).contains(&self.draws)
+            || !(1..=16).contains(&self.threads)
+            || !(8..=2048).contains(&self.max_memory_mb)
+        {
+            return Err("Use 1–100000 batches, 1–256 draws, 1–16 workers and 8–2048 MiB.");
+        }
+        Ok(())
+    }
+}
+
 impl Board {
     pub(super) fn scratch_len(&self) -> usize {
         (2 * depth(self.tree.root()) + 1) * COMBOS
@@ -57,13 +71,7 @@ impl Board {
     /// Reserve an explicit offset within this street's sampling interval.
     /// Keep earlier decisions and private ranges fixed across repetitions.
     pub fn plan_at(&self, config: Config, offset: u64) -> Result<Plan, &'static str> {
-        if !(1..=100000).contains(&config.batches)
-            || !(1..=256).contains(&config.draws)
-            || !(1..=16).contains(&config.threads)
-            || !(8..=2048).contains(&config.max_memory_mb)
-        {
-            return Err("Use 1–100000 batches, 1–256 draws, 1–16 workers and 8–2048 MiB.");
-        }
+        config.check_limits()?;
         let mut actors = Vec::new();
         for i in 0..self.tree.node_count() {
             if let Some(s) = self.tree.node(i).unwrap().actor()

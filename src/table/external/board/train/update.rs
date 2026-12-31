@@ -12,7 +12,7 @@ use crate::postflop::update::{Predictive, Regret, Schedule};
 /// All variants here use the same simultaneous traversal. Predictive
 /// variants repeat local immediate regret. They do not predict the
 /// entire continuation or alternate player updates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Algorithm {
     Base(Rule),
     Stock,
