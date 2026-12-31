@@ -17,8 +17,13 @@ impl Default for Limits {
 }
 
 impl Preview {
-    pub(super) fn trial(&self, line: &Line, live: usize) -> Result<Board, &'static str> {
-        let levels = job::levels(live);
+    pub(super) fn trial(
+        &self,
+        line: &Line,
+        live: usize,
+        request: Budget,
+    ) -> Result<Board, &'static str> {
+        let levels = request.sizes.levels(live);
         if let Page::Deal(d) = &self.page {
             let study = self.past.last().unwrap();
             study.fit.advance(

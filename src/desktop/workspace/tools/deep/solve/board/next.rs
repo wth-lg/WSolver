@@ -96,7 +96,7 @@ impl Preview {
         {
             let study = previous
                 .fit
-                .advance(deal.index, c, job::levels(live), 20000);
+                .advance(deal.index, c, self.budget.sizes.levels(live), 20000);
             self.streets.push(*deal);
             self.page = match study {
                 Ok(b) => Page::run(b, self.budget),
