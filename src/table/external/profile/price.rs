@@ -2,6 +2,8 @@
 //! strategy fixed. The same private hands and board back all choices.
 mod check;
 pub use check::Challenge;
+mod practice;
+pub use practice::{Review, Signal, TestedHand};
 mod chart;
 pub use chart::{Chart, ClassPrice};
 mod estimate;

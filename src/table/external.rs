@@ -5,8 +5,8 @@ mod profile;
 mod study;
 pub use profile::{
     Assignment, Challenge, Chart, Class, ClassPrice, Dealing, Deals, Decision, Direct, Draws,
-    Estimate, Options, Payoff, Plan, Pricing, Profile, Progress, Reach, Refit, Route, Rule,
-    Scenario, Schedule, Stage, Step, Values, train, train_with_progress,
+    Estimate, Options, Payoff, Plan, Pricing, Profile, Progress, Reach, Refit, Review, Route, Rule,
+    Scenario, Schedule, Signal, Stage, Step, TestedHand, Values, train, train_with_progress,
 };
 pub use study::Study;
 mod trace;

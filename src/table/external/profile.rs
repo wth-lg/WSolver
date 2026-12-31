@@ -12,7 +12,10 @@ pub use draw::{Deals, Draws};
 mod reach;
 pub use reach::{Reach, Step};
 mod price;
-pub use price::{Challenge, Chart, ClassPrice, Estimate, Payoff, Pricing, Scenario, Values};
+pub use price::{
+    Challenge, Chart, ClassPrice, Estimate, Payoff, Pricing, Review, Scenario, Signal, TestedHand,
+    Values,
+};
 mod route;
 pub use route::{Refit, Route, Schedule, Stage};
 mod plan;
