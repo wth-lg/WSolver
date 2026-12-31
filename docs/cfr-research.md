@@ -1,5 +1,12 @@
 # Which CFR research helps you study a hand?
 
+**If you face another raise before the flop,** [compare six sampled
+updates](preflop-focus.md). With the opening held fixed and 64 batches
+per reply, the smallest measured benefit of changing the current action
+came from Linear CFR in 60 of 60 cases. A fresh check of one move cannot
+measure the full equilibrium gap. Watch for missing earlier strategies,
+especially after several folds at a nine-seat table.
+
 **When the big blind and button reach the turn after four earlier folds,**
 [compare a river bet against a checkdown](two-streets.md). In this
 [six-seat example](two-streets.csv) DCFR+ had the smallest measured gap
