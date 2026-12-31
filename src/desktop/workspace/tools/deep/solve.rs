@@ -1,0 +1,216 @@
+mod result;
+use super::{Spot, amount, key, seat, title};
+use crate::desktop::paint::*;
+use chop_solver::{
+    cards::{Card, parse_card},
+    equity::combo_index,
+};
+use eframe::egui::*;
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{Builder, JoinHandle},
+    time::Duration,
+};
+use wsolver::table::{
+    external::{Challenge, Decision, Options, Refit, Rule, Schedule, Values},
+    heads_up::class_index,
+};
+
+struct Answer {
+    cards: [Card; 2],
+    row: usize,
+    decision: Decision,
+    check: Challenge,
+    hand: Values,
+    fits: usize,
+    fallback: f64,
+}
+
+struct Job {
+    stop: Arc<AtomicBool>,
+    message: Arc<Mutex<String>>,
+    thread: Option<JoinHandle<Result<Answer, String>>>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+enum Page {
+    #[default]
+    Off,
+    Busy(Job),
+    Result(Box<Answer>),
+    Error(String),
+}
+#[derive(Default)]
+pub(super) struct Study {
+    page: Page,
+}
+
+impl Study {
+    pub(super) fn start(&mut self, spot: Spot) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let message = Arc::new(Mutex::new("Setting up the game".into()));
+        let (cancel, status) = (stop.clone(), message.clone());
+        self.page = match Builder::new()
+            .name("Preflop".into())
+            .spawn(move || measure(spot, &cancel, |s| *status.lock().unwrap() = s))
+        {
+            Ok(thread) => Page::Busy(Job {
+                thread: Some(thread),
+                stop,
+                message,
+            }),
+            Err(e) => Page::Error(e.to_string()),
+        }
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, spot: &Spot) -> bool {
+        if let Page::Busy(job) = &mut self.page {
+            if job.thread.as_ref().unwrap().is_finished() {
+                let out = job
+                    .thread
+                    .take()
+                    .unwrap()
+                    .join()
+                    .unwrap_or_else(|_| Err("The preflop calculation stopped.".into()));
+                self.page = if job.stop.load(Ordering::Relaxed) {
+                    Page::Off
+                } else {
+                    match out {
+                        Ok(a) => Page::Result(Box::new(a)),
+                        Err(e) => Page::Error(e),
+                    }
+                };
+                ui.ctx().request_discard("Preflop work ended");
+                return true;
+            }
+            let msg = job.message.lock().unwrap().clone();
+            if button(ui, head.with_min_x(head.right() - 138.), "Cancel", None)
+                || key(ui, Key::Escape)
+            {
+                job.stop.store(true, Ordering::Relaxed);
+            }
+            let doing = if job.stop.load(Ordering::Relaxed) {
+                "Stopping…"
+            } else {
+                "Solving on this Mac…"
+            };
+            heading(ui, head.left_center(), doing, 19., TEXT);
+            panel(ui, area);
+            let inside = area.shrink(28.);
+            heading(ui, inside.min + vec2(0., 20.), &msg, 22., MINT);
+            let why = "Each fit keeps the earlier actions fixed. A move with little evidence can get a fresh fit before the final reply. All remaining players check through to showdown.";
+            paragraph(ui, inside.with_min_y(inside.top() + 59.), why, TEXT);
+            readout(ui, inside, "preflop work", || {
+                format!("{doing} {msg}. {why}")
+            });
+            ui.ctx().request_repaint_after(Duration::from_millis(38));
+            return true;
+        }
+        if matches!(self.page, Page::Off) {
+            return false;
+        }
+        if button(
+            ui,
+            head.with_min_x(head.right() - 159.),
+            "Back to moves",
+            None,
+        ) || key(ui, Key::Escape)
+        {
+            self.page = Page::Off;
+            ui.ctx().request_discard("Review public play");
+            return true;
+        }
+        match &self.page {
+            Page::Error(e) => {
+                heading(
+                    ui,
+                    head.left_center(),
+                    "Could not finish this reply",
+                    19.,
+                    TEXT,
+                );
+                paragraph(ui, area, e, CORAL);
+                readout(ui, area, "preflop error", || {
+                    format!("Could not finish this reply. {e}")
+                });
+            }
+            Page::Result(a) => result::show(ui, head, area, spot, a),
+            _ => {}
+        }
+        true
+    }
+}
+
+fn measure(spot: Spot, stop: &AtomicBool, report: impl Fn(String)) -> Result<Answer, String> {
+    let full = spot.line.len();
+    let settings = Schedule {
+        opening: Options {
+            threads: 8,
+            batches: 64,
+            max_memory_mb: 640,
+            ..Options::default()
+        },
+        refit: Refit::Thin,
+        reply_rule: Rule::Linear,
+        reply_batches: if full == 0 { 64 } else { 256 },
+    };
+    let route = settings
+        .solve(&spot.game, &spot.line, stop, |at, p| {
+            if p.batch == 1 || p.batch % 4 == 0 {
+                let name = if at == full {
+                    "Your reply"
+                } else {
+                    "Earlier play"
+                };
+                let count = if at == full {
+                    settings.reply_batches
+                } else {
+                    settings.opening.batches
+                };
+                report(format!(
+                    "{name}   ·   After {at} moves   ·   Batch {} of {count}",
+                    p.batch
+                ));
+            }
+        })?
+        .ok_or("Stopped.")?;
+    let fit = route.reply;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(8)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let price = fit.pricing(&[])?;
+    let cards = [parse_card("Kc")?, parse_card("Qd")?];
+    let id = combo_index(cards[0], cards[1]);
+    report("Checking all 169 starting hands on new deals".into());
+    let check = price
+        .challenge(fit.next(), 1024, 65536, &pool, stop)?
+        .ok_or("Stopped.")?;
+    report("Pricing the hand on another 65,536 deals".into());
+    let hand = price
+        .estimate(id as u16, check.test.end, 65536, &pool, stop)?
+        .ok_or("Stopped.")?;
+    let fallback = fit
+        .fixed()
+        .steps()
+        .iter()
+        .map(|s| s.fallback)
+        .fold(0., f64::max);
+    Ok(Answer {
+        cards,
+        row: class_index(id).unwrap(),
+        decision: price.decision().clone(),
+        check,
+        hand,
+        fits: route.stages.len(),
+        fallback,
+    })
+}

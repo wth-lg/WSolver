@@ -1,5 +1,6 @@
 //! A public preflop line. Cards have no place in the betting cursor.
 mod felt;
+mod solve;
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::{Action as Move, Game, Menu, external::Position};
@@ -47,12 +48,14 @@ impl Spot {
 
 pub(super) struct Panel {
     spot: Spot,
+    study: solve::Study,
 }
 
 impl Default for Panel {
     fn default() -> Self {
         Self {
             spot: Spot::example(3),
+            study: solve::Study::default(),
         }
     }
 }
@@ -95,6 +98,9 @@ impl Panel {
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("Deep preflop").max_rect(body));
         let head = body.with_max_y(body.top() + 36.);
         let area = body.with_min_y(head.bottom() + gap);
+        if self.study.show(ui, head, area, &self.spot) {
+            return;
+        }
         heading(ui, head.left_center(), "Deep preflop", 20., TEXT);
         for (i, (name, k)) in [("First move", 0), ("Face an open", 1), ("Face a 4-bet", 3)]
             .into_iter()
@@ -115,6 +121,14 @@ impl Panel {
         {
             self.spot.line.pop();
             ui.ctx().request_discard("Previous public move");
+        }
+        if self.spot.pos().actor().is_some() {
+            let go = rect(head.right() - 296., head.top(), 159., 36.);
+            if button(ui, go, "Solve here", Some(MINT)) || key(ui, Key::S) {
+                self.study.start(self.spot.clone());
+                ui.ctx().request_discard("Calculate the preflop reply");
+                return;
+            }
         }
         let x = area.left() + area.width() * 0.57;
         let left = area.with_max_x(x - gap / 2.);
