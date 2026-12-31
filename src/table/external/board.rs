@@ -4,6 +4,8 @@
 //! not change that fit or guarantee safe subgame replacement.
 
 mod advance;
+mod response;
+pub use response::Duel;
 mod report;
 pub use report::{Analysis, Figure, Reading};
 mod quote;
