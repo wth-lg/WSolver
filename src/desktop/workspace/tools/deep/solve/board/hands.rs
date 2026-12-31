@@ -18,6 +18,9 @@ struct Row {
 }
 
 pub(super) struct Chart {
+    bands: Option<bands::Bands>,
+    filtering: bool,
+    which: usize,
     groups: Vec<Row>,
     class: usize,
     chosen: usize,
@@ -84,9 +87,22 @@ fn legend(ui: &Ui, g: Rect, actions: &[Move]) -> String {
 
 impl Chart {
     pub(super) fn new(p: &Analysis, hand: [Card; 2]) -> Self {
+        Self::select(p, hand, None, 0)
+    }
+
+    fn select(p: &Analysis, hand: [Card; 2], bands: Option<bands::Bands>, which: usize) -> Self {
         let mut groups = (0..169).map(|_| Row::default()).collect::<Vec<_>>();
         let mut total = 0;
+        let mut keep = [false; 1326];
+        if let Some(b) = &bands {
+            for &id in b.ids(which) {
+                keep[id] = true;
+            }
+        }
         for (h, v) in p.hands() {
+            if which != 0 && !keep[h] {
+                continue;
+            }
             let row = &mut groups[class_index(h).unwrap()];
             row.hands.push(h);
             row.mass += v.probability;
@@ -109,7 +125,15 @@ impl Chart {
             });
         }
         let id = combo_index(hand[0], hand[1]);
-        let class = class_index(id).unwrap();
+        let mut class = class_index(id).unwrap();
+        if which != 0 && groups[class].hands.is_empty() {
+            class = groups
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.mass.total_cmp(&b.1.mass))
+                .unwrap()
+                .0;
+        }
         let chosen = groups[class]
             .hands
             .iter()
@@ -121,6 +145,9 @@ impl Chart {
             chosen,
             total,
             focus: true,
+            bands,
+            which,
+            filtering: false,
         }
     }
 
@@ -133,6 +160,26 @@ impl Chart {
         policy: &Policy,
         p: &Analysis,
     ) -> Option<bool> {
+        if self.filtering {
+            if let Some(choice) = self
+                .bands
+                .as_ref()
+                .unwrap()
+                .show(ui, head, area, self.which)
+            {
+                if let bands::Choice::Pick(i) = choice {
+                    let cards = self.groups[self.class]
+                        .hands
+                        .get(self.chosen)
+                        .map(|&h| combo_cards(h))
+                        .unwrap_or(*hand);
+                    *self = Self::select(p, cards, self.bands.take(), i);
+                }
+                self.filtering = false;
+                ui.ctx().request_discard("Review the selected hands");
+            }
+            return None;
+        }
         heading(ui, head.left_center(), "Browse hands", 19., TEXT);
         if button(
             ui,
@@ -192,8 +239,27 @@ impl Chart {
         let who = seat(board.line().game().stacks.len(), p.seat);
         let sets = format!("{who}    ·    {count} available");
         label(ui, at(48.), &sets, 15., MUTED);
-        let explain = "Choose a square to see its suits. Each bar shows how often this group plays each move.";
-        paragraph(ui, b.with_min_y(b.top() + 72.), explain, TEXT);
+        let filter = rect(b.right() - 147., b.top() + 31., 147., 34.);
+        if button(
+            ui,
+            filter,
+            "Filter hands",
+            (self.which != 0).then_some(BLUE),
+        ) || key(ui, Key::F)
+        {
+            self.bands
+                .get_or_insert_with(|| bands::Bands::new(p, board.cards()));
+            self.filtering = true;
+            ui.ctx().request_discard("View made hands and draws");
+            return None;
+        }
+        let explain = if self.which == 0 {
+            "Choose a square to see its suits. Each bar shows how often this group plays each move."
+                .to_owned()
+        } else {
+            self.bands.as_ref().unwrap().summary(self.which)
+        };
+        paragraph(ui, b.with_min_y(b.top() + 72.), &explain, TEXT);
         readout(
             ui,
             b.with_max_y(b.top() + 119.),
@@ -206,7 +272,11 @@ impl Chart {
             },
         );
         if count == 0 {
-            let why = "No compatible cards in this group reached the decision on these deals. Choose another square.";
+            let why = if self.which == 0 {
+                "No compatible cards in this group reached the decision on these deals. Choose another square."
+            } else {
+                "No hands here match this filter. Choose another square or select All hands in Filter hands."
+            };
             paragraph(ui, b.with_min_y(b.top() + 154.), why, MUTED);
             readout(ui, b.with_min_y(b.top() + 148.), "no suits", || why.into());
             return None;

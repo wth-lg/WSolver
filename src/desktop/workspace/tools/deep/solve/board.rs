@@ -1,6 +1,7 @@
 //! Pick a public board after one of the closing moves. Hand cards
 //! are a study selection and never narrow either player's range.
 
+mod bands;
 mod budget;
 mod hands;
 mod job;
