@@ -8,6 +8,7 @@ mod method;
 mod next;
 mod picker;
 mod play;
+mod sizes;
 use budget::Budget;
 mod compare;
 mod prices;
@@ -99,7 +100,7 @@ impl Preview {
         if self.edit.as_ref().is_some_and(|opt| opt.resources) {
             let request = self.edit.unwrap();
             if self.plan.is_none() {
-                self.plan = Some(self.trial(line, live));
+                self.plan = Some(self.trial(line, live, request));
             }
             let mut update = request;
             update.machine(
@@ -109,6 +110,13 @@ impl Preview {
                 self.plan.as_ref().unwrap().as_ref().map_err(|&e| e),
             );
             self.edit = Some(update);
+            return true;
+        }
+        if let Some(settings) = &mut self.edit
+            && settings.sizing
+        {
+            self.plan = None;
+            settings.edit_sizes(ui, head, area, live);
             return true;
         }
         if let Some(change) = &mut self.edit {
@@ -205,8 +213,11 @@ impl Preview {
         });
         let desc = b.with_min_y(b.top() + 275.);
         heading(ui, desc.min, "What carries over?", 16., TEXT);
-        let note = "Earlier moves narrow the ranges. Folded cards stay out of play. This study allows flop bets only, with no rake.";
-        paragraph(ui, desc.with_min_y(desc.top() + 22.), note, MUTED);
+        let sizes = self.budget.sizes.summary(masks);
+        let note = format!(
+            "{sizes}. Flop bets only. Earlier moves narrow ranges, including folds. No rake."
+        );
+        paragraph(ui, desc.with_min_y(desc.top() + 22.), &note, MUTED);
         readout(ui, desc, "linked ranges", || {
             format!("What carries over? {note}")
         });

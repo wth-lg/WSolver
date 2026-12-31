@@ -10,6 +10,8 @@ pub(super) struct Budget {
     depth: Depth,
     pub method: Option<Algorithm>,
     pub choosing: bool,
+    pub sizing: bool,
+    pub sizes: sizes::Menu,
     pub resources: bool,
     pub limits: limits::Limits,
 }
@@ -67,6 +69,15 @@ impl Budget {
         if self.choosing {
             self.select(ui, head, area, live, stage);
             return None;
+        }
+        if button(
+            ui,
+            rect(head.right() - 743., head.top(), 131., head.height()),
+            "Bet sizes",
+            None,
+        ) {
+            self.sizing = true;
+            ui.ctx().request_discard("Choose board sizes");
         }
         if button(
             ui,
@@ -162,7 +173,10 @@ impl Budget {
         let detail =
             format!("{live} live    ·    {n} batches of 16    ·    {price} new pricing draws");
         heading(ui, b.min + vec2(0., 10.), &detail, 17., MINT);
-        let train = "Training changes how each player responds. With more players there are more possible moves, so the starting budget is smaller.";
+        let train = format!(
+            "{}. Training changes how each player responds. Bigger tables start with a smaller workload.",
+            self.sizes.summary(live)
+        );
         let eval = "After training, the solver holds those responses fixed and prices each move on new deals. A preview can put close moves in the wrong order.";
         let unit = if self.limits.threads == 1 {
             "worker"
@@ -175,7 +189,7 @@ impl Budget {
             self.limits.threads,
             self.limits.mb
         );
-        paragraph(ui, b.with_min_y(b.top() + 44.), train, TEXT);
+        paragraph(ui, b.with_min_y(b.top() + 44.), &train, TEXT);
         paragraph(ui, b.with_min_y(b.top() + 100.), eval, TEXT);
         label(ui, b.left_bottom() - vec2(0., 16.), &footer, 14., MUTED);
         readout(ui, b, "study depth", || {

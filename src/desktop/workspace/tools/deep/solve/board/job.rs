@@ -1,9 +1,6 @@
 use super::super::{Arc, AtomicBool, Builder, Duration, JoinHandle, Mutex, Ordering};
 use super::*;
-use wsolver::table::{
-    external::board::{Analysis, Fit, train},
-    streets::Size,
-};
+use wsolver::table::external::board::{Analysis, Fit, train};
 
 pub(super) struct Study {
     pub fit: Arc<Fit>,
@@ -32,22 +29,9 @@ impl Drop for Job {
     }
 }
 
-pub(super) fn levels(live: usize) -> Vec<Level> {
-    let mut bets = vec![Size::Pot(5000)];
-    if live <= 4 {
-        bets.push(Size::Times(250));
-    }
-    bets.into_iter()
-        .map(|size| Level {
-            common: vec![size],
-            overrides: vec![],
-        })
-        .collect()
-}
-
 impl Page {
     pub(super) fn start(line: &Line, cards: [Card; 3], live: usize, budget: Budget) -> Self {
-        match line.flop(cards, levels(live), 20000) {
+        match line.flop(cards, budget.sizes.levels(live), 20000) {
             Err(e) => Self::Error(e.into()),
             Ok(board) => Self::run(board, budget),
         }
