@@ -31,7 +31,7 @@ impl Reach {
         self.weights.get(seat)
     }
 
-    fn empty(seats: usize) -> Self {
+    pub(super) fn empty(seats: usize) -> Self {
         Self {
             weights: vec![[1.; CLASSES]; seats],
             steps: Vec::new(),
@@ -44,7 +44,7 @@ impl Profile {
     /// all earlier hands. An unvisited row has always played uniformly.
     /// Record its contribution explicitly, even when no advice is shown.
     pub fn reach(&self, line: &[Action]) -> Result<Reach, &'static str> {
-        let mut result = Reach::empty(self.game.stacks.len());
+        let mut result = self.fixed.clone();
         for (i, &action) in line.iter().enumerate() {
             let d = self.decision(&line[..i])?;
             let seat = d.actor;

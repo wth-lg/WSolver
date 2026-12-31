@@ -80,6 +80,14 @@ impl Trace {
         result
     }
 
+    pub(super) fn scale(&mut self, first: usize, weight: f64) {
+        for visit in &mut self.visits[first..] {
+            for d in &mut visit.change[..visit.len as usize] {
+                *d *= weight;
+            }
+        }
+    }
+
     pub(super) fn append(
         &mut self,
         start: Position<'_>,
