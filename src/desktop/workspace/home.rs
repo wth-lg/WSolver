@@ -484,12 +484,18 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             "Play up to three rounds with the same cards. Review each choice.",
         ),
         (
+            Tool::JointStudy,
+            "Study turn",
+            "Compare the same turn with and without river bets. Follow the action or try five hands.",
+        ),
+        (
             Tool::SavedDrills,
             "Saved drills",
             "Continue a saved decision, replay the same questions or draw fresh hands.",
         ),
     ];
-    let w = ((right - left - 21.) / 4.).min(143.);
+    let count = choices.len() as f32;
+    let w = ((right - left + 7.) / count - 7.).min(143.);
     for (i, (tool, title, hint)) in choices.into_iter().enumerate() {
         let tile = rect(left + i as f32 * (w + 7.), y - 17., w, 34.);
         let hot = hit(ui, tile, title);
@@ -503,7 +509,7 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             tile.center(),
             Align2::CENTER_CENTER,
             title,
-            bold(15.),
+            bold(if w < 107. { 14. } else { 15. }),
             color,
         );
         if hot.has_focus() {
@@ -513,9 +519,10 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             return Some(tool);
         }
     }
-    if right - left > 4. * w + 45. {
+    let end = left + count * (w + 7.) - 7.;
+    if right - end > 24. {
         ui.painter()
-            .hline(left + 4. * w + 37. ..=right, y, Stroke::new(1., LINE));
+            .hline(end + 16. ..=right, y, Stroke::new(1., LINE));
     }
     None
 }
