@@ -91,15 +91,27 @@ impl Preview {
         }
         let go = rect(head.right() - 324., head.top(), 159., head.height());
         let label = if turn { "Solve turn" } else { "Solve river" };
+        let train = if turn {
+            "Practice turn"
+        } else {
+            "Practice river"
+        };
+        let practice = deal.card.is_some()
+            && (button(
+                ui,
+                rect(head.right() - 673., head.top(), 159., head.height()),
+                train,
+                None,
+            ) || key(ui, Key::P));
         if let Some(c) = deal.card
-            && (button(ui, go, label, Some(MINT)) || key(ui, Key::S))
+            && (button(ui, go, label, Some(MINT)) || key(ui, Key::S) || practice)
         {
             let study = previous
                 .fit
                 .advance(deal.index, c, self.budget.sizes.levels(live), 20000);
             self.streets.push(*deal);
             self.page = match study {
-                Ok(b) => Page::run(b, self.budget),
+                Ok(b) => Page::run(b, self.budget, practice),
                 Err(e) => Page::Error(e.into()),
             };
             ui.ctx().request_discard("Open the next street");

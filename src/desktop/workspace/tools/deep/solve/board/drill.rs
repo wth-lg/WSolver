@@ -18,6 +18,17 @@ pub(super) struct Round {
     reviewing: Option<usize>,
 }
 
+impl Round {
+    pub(super) fn ready(set: Exercise) -> Self {
+        Self {
+            work: Work::Done(Box::new(set)),
+            answers: [None; 5],
+            current: 0,
+            reviewing: None,
+        }
+    }
+}
+
 impl Study {
     pub(super) fn open_drill(&mut self, ui: &Ui, head: Rect) -> bool {
         let go = rect(head.right() - 812., head.top(), 148., head.height());
