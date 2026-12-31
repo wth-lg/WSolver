@@ -1,6 +1,7 @@
 //! Same turn, different future decisions.
-mod hands;
 mod result;
+use super::super::super::play::timeline::Log;
+mod hands;
 mod settings;
 mod walk;
 use super::super::Screen;
@@ -47,6 +48,8 @@ struct ResultView {
 pub(super) struct Panel {
     spot: Spot,
     walk: Option<Box<walk::Walk>>,
+    prior: Log,
+    history: bool,
     hands: Option<Box<hands::GridView>>,
     draft: Option<Config>,
     previous: Option<Box<ResultView>>,
@@ -145,6 +148,8 @@ impl Panel {
             spot,
             run,
             progress,
+            prior: Log::turn(line, pair, spot.board),
+            history: false,
             walk: None,
             hands: None,
             draft: None,
@@ -170,6 +175,19 @@ impl Panel {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) -> bool {
+        if self.history {
+            let mid = area.center().x;
+            if self.prior.show(
+                ui,
+                row,
+                area.with_max_x(mid - 7.),
+                area.with_min_x(mid + 7.),
+            ) {
+                self.history = false;
+                ui.ctx().request_discard("Restore the turn study");
+            }
+            return false;
+        }
         if let Some(walk) = &mut self.walk {
             if walk.show(ui, row, area) {
                 self.walk = None;
@@ -294,7 +312,11 @@ impl Panel {
                     ui.ctx().request_discard("Follow the betting");
                     return false;
                 }
-                view.show(ui, row, area)
+                if view.show(ui, row, area) || key(ui, Key::H) {
+                    self.prior.reopen(view.spot.pair);
+                    self.history = true;
+                    ui.ctx().request_discard("Review the preflop and flop bets");
+                }
             }
             Screen::Error(message) => {
                 panel(ui, area);

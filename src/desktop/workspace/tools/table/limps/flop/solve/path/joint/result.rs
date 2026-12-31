@@ -63,7 +63,7 @@ fn price(ui: &mut Ui, r: Rect, g: &Game, spot: Spot, title: &str, key: &str) {
 }
 
 impl ResultView {
-    pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) {
+    pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) -> bool {
         let spot = self.spot;
         let plan = self.both.solved.plan();
         let chips = plan.chips();
@@ -193,5 +193,11 @@ impl ResultView {
         heading(ui, foot.min + vec2(14., 21.), &text, 15., TEXT);
         label(ui, foot.min + vec2(14., 49.), more, 14., MUTED);
         readout(ui, foot, "read difference", || format!("{text} {more}"));
+        button(
+            ui,
+            rect(a.right() - 137., a.bottom() - 75., 137., 35.),
+            "Action history",
+            None,
+        )
     }
 }
