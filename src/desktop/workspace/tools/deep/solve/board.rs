@@ -1,9 +1,11 @@
 //! Pick a public board after one of the closing moves. Hand cards
 //! are a study selection and never narrow either player's range.
 
-mod compare;
+mod budget;
 mod job;
 mod picker;
+use budget::Budget;
+mod compare;
 mod prices;
 use super::{Card, Decision, Profile, amount, key, seat, title};
 use crate::desktop::paint::*;
@@ -13,6 +15,7 @@ use wsolver::table::{Action as Move, external::board::Line, streets::Level};
 
 pub(super) struct Start {
     line: Line,
+    live: usize,
     name: String,
 }
 
@@ -22,9 +25,11 @@ pub(super) fn starts(profile: &Profile, decision: &Decision) -> Vec<Start> {
     for &a in &decision.actions {
         if let Ok(line) = profile.to_flop(&[a]) {
             let s = decision.actor;
-            let paid = start.play(s, a).unwrap().bets()[s] - start.bets()[s];
+            let next = start.play(s, a).unwrap();
+            let paid = next.bets()[s] - start.bets()[s];
+            let live = next.live_mask().count_ones() as usize;
             let name = title(a, paid);
-            let entry = Start { line, name };
+            let entry = Start { line, name, live };
             if a == Move::Fold {
                 out.push(entry)
             } else {
@@ -41,6 +46,8 @@ pub(super) struct Preview {
     cards: [Card; 3],
     slot: usize,
     page: Page,
+    budget: Budget,
+    edit: Option<Budget>,
 }
 
 impl Preview {
@@ -57,6 +64,8 @@ impl Preview {
             cards,
             slot: 0,
             page: Page::Pick,
+            budget: Budget::default(),
+            edit: None,
         }
     }
 
@@ -64,6 +73,28 @@ impl Preview {
         if !matches!(self.page, Page::Pick) {
             self.review(ui, head, area);
             return true;
+        }
+        let line = &lines[self.selection].line;
+        let live = lines[self.selection].live;
+        if let Some(change) = &mut self.edit {
+            if let Some(keep) = change.show(ui, head, area, live) {
+                if keep {
+                    self.budget = *change;
+                }
+                self.edit = None;
+                ui.ctx().request_discard("Review board settings");
+            }
+            return true;
+        }
+        if button(
+            ui,
+            rect(head.right() - 337., head.top(), 170., head.height()),
+            "Board options",
+            None,
+        ) || key(ui, Key::O)
+        {
+            self.edit = Some(self.budget);
+            ui.ctx().request_discard("Choose a board budget");
         }
         heading(ui, head.left_center(), "Choose a flop", 20., TEXT);
         if button(
@@ -92,9 +123,9 @@ impl Preview {
             ) {
                 self.selection = i;
                 ui.ctx().request_discard("Use another preflop choice");
+                return true;
             }
         }
-        let line = &lines[self.selection].line;
         let Ok(p) = line.flop(self.cards, vec![Level::default()], 12) else {
             paragraph(
                 ui,
@@ -135,13 +166,14 @@ impl Preview {
             format!("What carries over? {note}")
         });
         let go = b.with_min_y(b.bottom() - 43.);
-        let about = "New solve    ·    Flop bets only    ·    No rake";
-        label(ui, go.min - vec2(0., 21.), about, 14., MUTED);
+        let (batches, _) = self.budget.counts(masks);
+        let about = format!("{batches} batches   ·   Flop only   ·   No rake");
+        label(ui, go.min - vec2(0., 21.), &about, 14., MUTED);
         readout(ui, go.translate(vec2(0., -35.)), "flop model", || {
-            about.into()
+            about.clone()
         });
         if button(ui, go, "Solve flop", Some(MINT)) || key(ui, Key::S) {
-            self.page = Page::start(line, self.cards, masks);
+            self.page = Page::start(line, self.cards, masks, self.budget);
             ui.ctx().request_discard("Train flop actions");
         }
         true

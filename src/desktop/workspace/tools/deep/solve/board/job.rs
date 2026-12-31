@@ -44,19 +44,19 @@ fn levels(live: usize) -> Vec<Level> {
 }
 
 impl Page {
-    pub(super) fn start(line: &Line, cards: [Card; 3], live: usize) -> Self {
+    pub(super) fn start(line: &Line, cards: [Card; 3], live: usize, budget: Budget) -> Self {
         match line.flop(cards, levels(live), 20000) {
             Err(e) => Self::Error(e.into()),
-            Ok(board) => Self::run(board),
+            Ok(board) => Self::run(board, budget.counts(live)),
         }
     }
 
-    fn run(board: Board) -> Self {
+    fn run(board: Board, (batches, draws): (u32, u32)) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new("Preparing possible hands".into()));
         let (cancel, msg) = (stop.clone(), status.clone());
         let config = Config {
-            batches: 128,
+            batches,
             draws: 16,
             rule: Rule::Linear.into(),
             threads: 8,
@@ -72,7 +72,9 @@ impl Page {
             })?
             .ok_or("Study stopped.")?;
             report("Pricing choices with new deals".into());
-            let prices = fit.analyze(0, 0, 512, &cancel)?.ok_or("Pricing stopped.")?;
+            let prices = fit
+                .analyze(0, 0, draws, &cancel)?
+                .ok_or("Pricing stopped.")?;
             Ok(Study {
                 fit: Arc::new(fit),
                 prices,
