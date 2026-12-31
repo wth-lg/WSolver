@@ -16,6 +16,7 @@ pub(super) enum Page {
     Busy(Job),
     Review(Box<Study>),
     Error(String),
+    End(usize),
 }
 
 pub(super) struct Job {
@@ -52,19 +53,15 @@ impl Page {
     }
 
     fn run(board: Board, (batches, draws): (u32, u32)) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let status = Arc::new(Mutex::new("Preparing possible hands".into()));
-        let (cancel, msg) = (stop.clone(), status.clone());
-        let config = Config {
-            batches,
-            draws: 16,
-            rule: Rule::Linear.into(),
-            threads: 8,
-            max_memory_mb: 512,
-        };
-        let result = Builder::new().name("Board study".into()).spawn(move || {
-            let report = |s: String| *msg.lock().unwrap() = s;
-            let fit = train(Arc::new(board), config, &cancel, |p| {
+        Self::calculate(move |cancel, report| {
+            let config = Config {
+                batches,
+                draws: 16,
+                rule: Rule::Linear.into(),
+                threads: 8,
+                max_memory_mb: 512,
+            };
+            let fit = train(Arc::new(board), config, cancel, |p| {
                 report(format!(
                     "Training choices    ·    {} of {} batches",
                     p.batches, config.batches
@@ -72,15 +69,18 @@ impl Page {
             })?
             .ok_or("Study stopped.")?;
             report("Pricing choices with new deals".into());
-            let prices = fit
-                .analyze(0, 0, draws, &cancel)?
-                .ok_or("Pricing stopped.")?;
-            Ok(Study {
-                fit: Arc::new(fit),
-                prices,
-                comparison: None,
-            })
-        });
+            Study::price(Arc::new(fit), 0, draws, cancel)
+        })
+    }
+    pub(super) fn calculate(
+        work: impl FnOnce(&AtomicBool, &dyn Fn(String)) -> Result<Study, String> + Send + 'static,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(Mutex::new("Preparing possible hands".into()));
+        let (cancel, msg) = (stop.clone(), status.clone());
+        let result = Builder::new()
+            .name("Board study".into())
+            .spawn(move || work(&cancel, &|s| *msg.lock().unwrap() = s));
         match result {
             Err(e) => Self::Error(e.to_string()),
             Ok(thread) => Self::Busy(Job {
@@ -92,13 +92,31 @@ impl Page {
     }
 }
 
+impl Study {
+    pub(super) fn price(
+        fit: Arc<Fit>,
+        index: usize,
+        draws: u32,
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
+        let prices = fit
+            .analyze(index, 0, draws, stop)?
+            .ok_or("Pricing stopped.")?;
+        Ok(Self {
+            fit,
+            prices,
+            comparison: None,
+        })
+    }
+}
+
 impl Preview {
     pub(super) fn review(&mut self, ui: &Ui, head: Rect, area: Rect) {
         if let Page::Busy(job) = &mut self.page {
             if job.thread.as_ref().unwrap().is_finished() {
                 let res = job.thread.take().unwrap().join();
                 self.page = if job.stop.load(Ordering::Relaxed) {
-                    Page::Pick
+                    self.undo()
                 } else {
                     match res {
                         Ok(Ok(s)) => Page::Review(Box::new(s)),
@@ -136,10 +154,13 @@ impl Preview {
             study.compare(ui, head, area, self.hand);
             return;
         }
-        if button(ui, head.with_min_x(head.right() - 138.), "Edit flop", None)
-            || key(ui, Key::Escape)
-        {
-            self.page = Page::Pick;
+        let back = if self.past.is_empty() {
+            "Edit flop"
+        } else {
+            "Undo move"
+        };
+        if button(ui, head.with_min_x(head.right() - 138.), back, None) || key(ui, Key::Escape) {
+            self.page = self.undo();
             ui.ctx().request_discard("Review flop cards");
             return;
         }
@@ -150,7 +171,13 @@ impl Preview {
                 paragraph(ui, area.shrink(24.), e.as_str(), CORAL);
                 readout(ui, area, "board error", || e.clone());
             }
-            Page::Review(study) => study.show(ui, head, area, self.hand),
+            Page::Review(study) => {
+                if let Some(index) = study.show(ui, head, area, self.hand) {
+                    self.follow(index);
+                    ui.ctx().request_discard("Play a priced action");
+                }
+            }
+            Page::End(index) => self.past.last().unwrap().end(ui, head, area, *index),
             _ => {}
         }
     }
