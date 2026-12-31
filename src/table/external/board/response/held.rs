@@ -85,13 +85,18 @@ impl Fit {
                             deck.draw(t.pair, b.line().stream().0, base + (first + i) as u64)?
                         {
                             lane.evaluate(p, &draw, t.both);
+                            if !choose && lane.mass != 0. {
+                                let [a, b] = t.pair;
+                                let mask = (1 << a) | if t.both { 1 << b } else { 0 };
+                                lane.gain = p.measure(&mut lane.delta, &choices, mask);
+                            }
                         } else {
                             lane.mass = 0.;
                         }
                         Ok::<(), &'static str>(())
                     })
                 })?;
-                for (i, lane) in wave.iter_mut().enumerate() {
+                for (i, lane) in wave.iter().enumerate() {
                     if lane.mass == 0. {
                         continue;
                     }
@@ -105,15 +110,14 @@ impl Fit {
                             *d += v;
                         }
                     } else {
-                        let gain = p.responses(&mut lane.delta, &mut choices, false);
                         for &s in seats {
-                            test[s].add(&[lane.mass, gain[s]]);
+                            test[s].add(&[lane.mass, lane.gain[s]]);
                         }
                     }
                 }
             }
             if choose {
-                selected = p.responses(&mut delta, &mut choices, true);
+                selected = p.responses(&mut delta, &mut choices);
             }
         }
         if cancelled() {
