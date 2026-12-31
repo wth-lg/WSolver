@@ -3,6 +3,7 @@ use super::super::{
     result::{percent, price},
 };
 use super::*;
+use crate::desktop::workspace::tools::table::hands::action_color;
 use wsolver::table::streets::Node;
 
 pub(super) fn name(node: Node<'_>, action: Move) -> String {
@@ -179,11 +180,7 @@ impl Study {
             let net = format!("{} bb", price(cost));
             let now = format!("From here {} bb", price(cost + f64::from(spent) / 2.));
             let range = format!("Range {avg}");
-            let color = match m {
-                Move::Fold => BLUE,
-                Move::Call | Move::Check => MINT,
-                Move::RaiseTo(_) => CORAL,
-            };
+            let color = action_color(&p.actions, m);
             ui.painter().rect_filled(row, 11, WELL);
             if hot {
                 outline(ui, row, 11, color);

@@ -3,7 +3,10 @@ use super::super::{
     result::{percent, price},
 };
 use super::*;
-use crate::desktop::{model::class, workspace::tools::table::hands::Grid};
+use crate::desktop::{
+    model::class,
+    workspace::tools::table::hands::{Grid, action_color},
+};
 use chop_solver::equity::combo_cards;
 use wsolver::table::external::board::{Analysis, Policy};
 
@@ -20,6 +23,63 @@ pub(super) struct Chart {
     chosen: usize,
     total: usize,
     focus: bool,
+}
+
+fn legend(ui: &Ui, g: Rect, actions: &[Move]) -> String {
+    let raises = actions
+        .iter()
+        .filter(|a| matches!(a, Move::RaiseTo(_)))
+        .count();
+    let facing = actions.contains(&Move::Fold);
+    let mut text = String::new();
+    let mut x = g.left();
+    let mut prev = None;
+    for &a in actions {
+        let tone = action_color(actions, a);
+        if prev == Some(tone) {
+            continue;
+        }
+        prev = Some(tone);
+        let name = match a {
+            Move::Fold => "Fold",
+            Move::Call => "Call",
+            Move::Check => "Check",
+            Move::RaiseTo(_) if raises == 1 => {
+                if facing {
+                    "Raise"
+                } else {
+                    "Bet"
+                }
+            }
+            Move::RaiseTo(_) if tone == GOLD => {
+                if facing {
+                    "Smallest raise"
+                } else {
+                    "Smallest bet"
+                }
+            }
+            Move::RaiseTo(_) => {
+                if facing {
+                    "Larger raises"
+                } else {
+                    "Larger bets"
+                }
+            }
+        };
+        if !text.is_empty() {
+            text.push_str(", ");
+        }
+        text.push_str(name);
+        let y = g.bottom() - 11.;
+        ui.painter().rect_filled(rect(x, y - 5., 12., 10.), 3, tone);
+        ui.painter()
+            .text(pos2(x + 19., y), Align2::LEFT_CENTER, name, bold(14.), TEXT);
+        x += match a {
+            Move::RaiseTo(_) if raises > 1 => 145.,
+            _ => 83.,
+        };
+    }
+    text
 }
 
 impl Chart {
@@ -105,11 +165,22 @@ impl Chart {
             self.chosen = 0;
             ui.ctx().request_discard("Inspect another group");
         }
-        let total = format!(
-            "{} two-card hands    ·    Select a square to see its suits",
-            self.total
-        );
-        label(ui, g.left_bottom() - vec2(0., 12.), &total, 14., MUTED);
+        let total = format!("{} two-card hands", self.total);
+        let key_text = legend(ui, g, &p.actions);
+        let board = policy.board();
+        for (i, &c) in board.cards().iter().enumerate() {
+            card_badge(
+                ui,
+                rect(
+                    head.left() + 162. + i as f32 * 52.,
+                    head.center().y - 14.,
+                    47.,
+                    28.,
+                ),
+                c,
+            );
+        }
+        right(ui, head.right_center() - vec2(356., 0.), &total, 14., MUTED);
         let row = &self.groups[self.class];
         let b = detail.shrink(18.);
         let at = |y| b.min + vec2(0., y);
@@ -118,12 +189,10 @@ impl Chart {
         let weight = format!("{} of the range", percent(row.mass));
         heading(ui, at(13.), &title, 22., TEXT);
         right(ui, b.right_top() + vec2(0., 12.), &weight, 15., MINT);
-        let board = policy.board();
         let who = seat(board.line().game().stacks.len(), p.seat);
         let sets = format!("{who}    ·    {count} available");
         label(ui, at(48.), &sets, 15., MUTED);
-        let explain =
-            "Bars combine the suits in proportion to how often each hand reaches this point.";
+        let explain = "Choose a square to see its suits. Each bar shows how often this group plays each move.";
         paragraph(ui, b.with_min_y(b.top() + 72.), explain, TEXT);
         readout(
             ui,
@@ -131,7 +200,7 @@ impl Chart {
             "available combinations",
             || {
                 format!(
-                    "{total}. {title}. {weight}. {sets}. Board {}. {explain}",
+                    "{total}. {title}. {weight}. {sets}. Board {}. Bars from left to right. {key_text}. {explain}",
                     card_names(board.cards())
                 )
             },
@@ -187,7 +256,13 @@ impl Chart {
         let action = prices::name(board.tree().node(p.index).unwrap(), p.actions[i]);
         let common = format!("{action}    ·    {}", percent(freq));
         let value = format!("{} bb net", price(v.price(i).unwrap().ticks / 2.));
-        heading(ui, b.left_bottom() - vec2(0., 68.), &common, 17., MINT);
+        heading(
+            ui,
+            b.left_bottom() - vec2(0., 68.),
+            &common,
+            17.,
+            action_color(&p.actions, p.actions[i]),
+        );
         label(ui, b.left_bottom() - vec2(0., 33.), &value, 14., TEXT);
         let text = format!("Selected {}. {common}. {value}.", card_names(&cards));
         readout(
