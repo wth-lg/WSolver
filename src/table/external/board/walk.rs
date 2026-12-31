@@ -107,16 +107,16 @@ impl Policy {
     }
 }
 
-struct Walk<'a, 'd> {
-    policy: &'a Policy,
-    ranks: &'a Ranks<'d>,
-    seat: usize,
-    opp: usize,
-    delta: &'a mut [f64],
+pub(super) struct Walk<'a, 'd> {
+    pub(super) policy: &'a Policy,
+    pub(super) ranks: &'a Ranks<'d>,
+    pub(super) seat: usize,
+    pub(super) opp: usize,
+    pub(super) delta: &'a mut [f64],
 }
 
 impl Walk<'_, '_> {
-    fn visit(
+    pub(super) fn visit(
         &mut self,
         node: Node<'_>,
         factor: f64,
@@ -138,10 +138,14 @@ impl Walk<'_, '_> {
             let p = self.policy.probs(i);
             if actor == self.seat {
                 self.visit(next, factor, other, child, rest);
-                let delta = &mut self.delta[start(i)..start(i) + COMBOS];
                 for h in 0..COMBOS {
                     out[h] += child[h] * p[h];
-                    delta[h] += child[h];
+                }
+                if !self.delta.is_empty() {
+                    let delta = &mut self.delta[start(i)..start(i) + COMBOS];
+                    for (d, &x) in delta.iter_mut().zip(child.iter()) {
+                        *d += x;
+                    }
                 }
             } else {
                 if actor == self.opp {
@@ -162,7 +166,7 @@ impl Walk<'_, '_> {
                 }
             }
         }
-        if actor == self.seat {
+        if actor == self.seat && !self.delta.is_empty() {
             for (_, next) in node.choices() {
                 let base = start(next.index());
                 for (d, &v) in self.delta[base..base + COMBOS].iter_mut().zip(out.iter()) {

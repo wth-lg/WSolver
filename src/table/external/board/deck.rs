@@ -22,9 +22,12 @@ pub struct Draw {
 
 impl Board {
     pub fn deck(&self) -> Result<Deck<'_>, &'static str> {
+        self.conditioned(&self.line.weights)
+    }
+    pub(super) fn conditioned(&self, weights: &[Vec<f64>]) -> Result<Deck<'_>, &'static str> {
         Ok(Deck {
             board: self,
-            direct: Direct::physical(&self.line.weights)?,
+            direct: Direct::physical(weights)?,
         })
     }
 }
