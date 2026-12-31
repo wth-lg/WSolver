@@ -1,4 +1,4 @@
-use super::{Book, Game, Options, Position, STACK, Sample, Trace, Visit};
+use super::{Book, Branch, Game, Options, Position, STACK, Sample, Trace, Visit};
 
 /// Allocation bounds checked before the first deal. The sparse table may
 /// still fill up. A fit never evicts earlier decisions to make room.
@@ -11,6 +11,7 @@ pub struct Plan {
     /// Total preflop proposals in this fit.
     pub deals: u64,
     pub(super) bytes: usize,
+    pub(super) prefix: usize,
     pub(super) capacity: usize,
     pub(super) lanes: usize,
 }
@@ -50,12 +51,20 @@ impl Plan {
             + capacity * size_of::<u32>()
             + lanes * (size_of::<Trace>() + capacity * size_of::<Visit>())
             + o.rule.prefix_len(o.batches) * size_of::<f64>();
-        let bytes = (o.max_memory_mb << 20)
+        let free = (o.max_memory_mb << 20)
             .checked_sub(buffers)
             .ok_or("Reduce the batch size or allow more training memory.")?;
+        let prefix = if free >= 64 << 20 && count >= 4096 {
+            4096
+        } else {
+            0
+        };
+        let cache = prefix * size_of::<Branch>();
+        let bytes = free - cache;
         let (max_rows, _, table) = Book::layout(bytes)?;
         Ok(Self {
-            reserved_bytes: buffers + table,
+            reserved_bytes: buffers + table + cache,
+            prefix,
             max_rows,
             deals: count,
             lanes,
