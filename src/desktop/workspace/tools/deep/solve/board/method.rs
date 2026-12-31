@@ -111,6 +111,8 @@ impl Budget {
             "Larger multiway tables use Linear CFR as a starting point. The comparison did not cover four or more live players."
         } else if self.method.is_none() && live == 3 && stage > 3 {
             "With three players, longer tests favored Linear CFR on the turn and Half prediction on the river. Shorter studies use PDCFR+. Other boards can favor a different method."
+        } else if self.method.is_none() && live == 2 && stage == 4 {
+            "In local tests, longer studies favored Linear CFR after a check, bet and call, and Stock DCFR after two checks. Preview uses Half prediction. Other sizes can change the result."
         } else if self.method.is_none() {
             "Based on local comparisons on sample boards. Results depend on the cards, the game and the number of batches."
         } else {

@@ -107,6 +107,18 @@ impl Preview {
                 return true;
             }
         };
+        self.budget.called_flop = if let Page::Deal(d) = &self.page
+            && stage == 4
+            && live == 2
+        {
+            let policy = self.past.last().unwrap().fit.policy();
+            matches!(
+                policy.actions(d.index).as_deref(),
+                Ok([(_, Move::Check), (_, Move::RaiseTo(_)), (_, Move::Call)])
+            )
+        } else {
+            false
+        };
         if self.edit.as_ref().is_some_and(|opt| opt.resources) {
             let request = self.edit.unwrap();
             if self.plan.is_none() {
