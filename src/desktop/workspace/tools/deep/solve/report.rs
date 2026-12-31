@@ -1,3 +1,4 @@
+mod hands;
 mod path;
 use super::Spot;
 #[derive(Clone, Copy)]
@@ -5,6 +6,11 @@ pub(super) enum View {
     Closed,
     Summary,
     Move(usize),
+    Range {
+        step: usize,
+        hand: usize,
+        focus: bool,
+    },
 }
 use super::{Answer, key, options, result::price};
 use crate::desktop::paint::*;
@@ -29,6 +35,9 @@ fn metric(ui: &Ui, r: Rect, y: f32, name: &str, value: &str, color: Color32) {
 }
 
 pub(super) fn show(ui: &Ui, head: Rect, area: Rect, spot: &Spot, a: &Answer) -> View {
+    if let View::Range { step, hand, focus } = a.report {
+        return hands::show(ui, head, area, spot, a, (step, hand, focus));
+    }
     if let View::Move(i) = a.report {
         return path::show(ui, head, area, spot, a, i);
     }

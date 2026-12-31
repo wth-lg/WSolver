@@ -34,6 +34,7 @@ struct Answer {
     refined: Vec<Option<Values>>,
     pending: Option<refine::Update>,
     stages: Vec<Stage>,
+    earlier: Vec<Decision>,
     selection: usize,
     grid: Option<(usize, bool)>,
     compare: Option<usize>,
@@ -302,6 +303,7 @@ fn measure(
         check,
         hand,
         stages: route.stages,
+        earlier: route.earlier,
         fallback,
     })
 }
