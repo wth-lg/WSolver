@@ -1,3 +1,4 @@
+mod raises;
 mod stacks;
 use super::{Spot, felt, key};
 use crate::desktop::paint::*;
@@ -26,10 +27,14 @@ fn chips(value: &str) -> Option<u32> {
     };
     (n <= 9999).then(|| n * 2 + half)
 }
+enum Page {
+    Stacks(stacks::Draft),
+    Raises(raises::Draft),
+}
 pub(super) struct Editor {
     pub(super) preview: Spot,
     start: Option<usize>,
-    stacks: Option<stacks::Draft>,
+    page: Option<Page>,
 }
 
 impl Editor {
@@ -40,7 +45,7 @@ impl Editor {
         Self {
             preview: spot.clone(),
             start,
-            stacks: None,
+            page: None,
         }
     }
     fn reset(&mut self) {
@@ -50,16 +55,16 @@ impl Editor {
         self.preview.line = line.unwrap_or_default();
     }
     pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, gap: f32) -> Option<bool> {
-        if let Some(draft) = &mut self.stacks {
-            if let Some(change) = draft.show(ui, head, area, gap, &self.preview, self.start) {
-                if let Edit::Use(spot) = change
-                    && (self.preview.game.stacks != spot.game.stacks
-                        || self.preview.game.ante != spot.game.ante)
-                {
-                    self.preview = spot;
-                    self.reset();
+        if let Some(page) = &mut self.page {
+            let pressed = match page {
+                Page::Stacks(d) => d.show(ui, head, area, gap, &self.preview, self.start),
+                Page::Raises(d) => d.show(ui, head, area, gap, &self.preview, self.start),
+            };
+            if let Some(change) = pressed {
+                if let Edit::Use(spot) = change {
+                    *self = Self::new(&spot);
                 }
-                self.stacks = None;
+                self.page = None;
                 ui.ctx().request_discard("Return to preflop settings");
             }
             return None;
@@ -80,8 +85,18 @@ impl Editor {
             "Stacks & ante",
             None,
         ) {
-            self.stacks = Some(stacks::Draft::new(&self.preview));
+            self.page = Some(Page::Stacks(stacks::Draft::new(&self.preview)));
             ui.ctx().request_discard("Set starting stacks");
+            return None;
+        }
+        if button(
+            ui,
+            rect(head.right() - 642., head.top(), 142., 36.),
+            "Raise sizes",
+            None,
+        ) {
+            self.page = Some(Page::Raises(raises::Draft::new(&self.preview)));
+            ui.ctx().request_discard("Choose preflop raise sizes");
             return None;
         }
         let x = area.left() + area.width() * 0.57;
