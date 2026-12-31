@@ -1,0 +1,129 @@
+//! Pick a public board after one of the closing moves. Hand cards
+//! are a study selection and never narrow either player's range.
+
+mod picker;
+use super::{Card, Decision, Profile, amount, key, seat, title};
+use crate::desktop::paint::*;
+use eframe::egui::*;
+use wsolver::table::{Action as Move, external::board::Line, streets::Level};
+
+pub(super) struct Start {
+    line: Line,
+    name: String,
+}
+
+pub(super) fn starts(profile: &Profile, decision: &Decision) -> Vec<Start> {
+    let mut out = Vec::new();
+    let start = profile.start();
+    for &a in &decision.actions {
+        if let Ok(line) = profile.to_flop(&[a]) {
+            let s = decision.actor;
+            let paid = start.play(s, a).unwrap().bets()[s] - start.bets()[s];
+            let name = title(a, paid);
+            let entry = Start { line, name };
+            if a == Move::Fold {
+                out.push(entry)
+            } else {
+                out.insert(0, entry)
+            }
+        }
+    }
+    out
+}
+
+pub(super) struct Preview {
+    selection: usize,
+    hand: [Card; 2],
+    cards: [Card; 3],
+    slot: usize,
+}
+
+impl Preview {
+    pub(super) fn new(hand: [Card; 2]) -> Self {
+        let mut cards = [43, 26, 4];
+        for c in &mut cards {
+            while hand.contains(c) {
+                *c = (*c & !3) | ((*c + 1) % 4);
+            }
+        }
+        Self {
+            selection: 0,
+            hand,
+            cards,
+            slot: 0,
+        }
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
+        heading(ui, head.left_center(), "Choose a flop", 20., TEXT);
+        if button(
+            ui,
+            head.with_min_x(head.right() - 157.),
+            "Preflop prices",
+            None,
+        ) || key(ui, Key::Escape)
+        {
+            return false;
+        }
+        let mid = area.left() + area.width() * 0.635;
+        let deck = area.with_max_x(mid - 7.);
+        let right = area.with_min_x(mid + 7.);
+        self.pick(ui, deck);
+        panel(ui, right);
+        let b = right.shrink(20.);
+        heading(ui, b.min + vec2(0., 12.), "Closing move", 17., TEXT);
+        let w = (b.width() + 7.) / lines.len() as f32;
+        for (i, start) in lines.iter().enumerate() {
+            if button(
+                ui,
+                rect(b.left() + w * i as f32, b.top() + 36., w - 7., 38.),
+                &start.name,
+                (i == self.selection).then_some(BLUE),
+            ) {
+                self.selection = i;
+                ui.ctx().request_discard("Use another preflop choice");
+            }
+        }
+        let line = &lines[self.selection].line;
+        let Ok(p) = line.flop(self.cards, vec![Level::default()], 12) else {
+            paragraph(
+                ui,
+                b.with_min_y(b.top() + 99.),
+                "This choice did not leave a flop decision.",
+                CORAL,
+            );
+            return true;
+        };
+        let root = p.tree().root();
+        let pot = root.committed().iter().map(|&x| u64::from(x)).sum::<u64>();
+        let n = line.game().stacks.len();
+        let masks = root.live_mask().count_ones() as usize;
+        let first = root.actor().unwrap();
+        let chips = line.game().stacks[first] - root.committed()[first];
+        let info = b.with_min_y(b.top() + 96.).with_max_y(b.top() + 244.);
+        ui.painter().rect_filled(info, 12, rgb(20, 50, 52));
+        let at = |y| info.min + vec2(16., y);
+        let count = format!(
+            "{n} dealt    ·    {masks} live    ·    {} folded",
+            n - masks
+        );
+        label(ui, at(21.), &count, 14., MINT);
+        let value = format!("{} bb in play", amount(pot));
+        heading(ui, at(57.), &value, 25., TEXT);
+        let actor = format!("{} acts first", seat(n, first));
+        heading(ui, at(99.), &actor, 16., TEXT);
+        let left = format!("{} bb behind", amount(chips));
+        label(ui, at(123.), &left, 14., MUTED);
+        readout(ui, info, "new flop", || {
+            format!("{count}. {value}. {actor}. {left}.")
+        });
+        let desc = b.with_min_y(b.top() + 275.);
+        heading(ui, desc.min, "What carries over?", 16., TEXT);
+        let note = "Every move changes the hands each player is likely to hold. Folded players still remove cards. The example hand only selects what you see.";
+        paragraph(ui, desc.with_min_y(desc.top() + 22.), note, MUTED);
+        readout(ui, desc, "linked ranges", || {
+            format!("What carries over? {note}")
+        });
+        true
+    }
+}

@@ -1,3 +1,4 @@
+mod board;
 mod details;
 mod grid;
 mod options;
@@ -27,6 +28,8 @@ use wsolver::table::{
 };
 
 struct Answer {
+    lines: Vec<board::Start>,
+    board: Option<board::Preview>,
     drill: Option<practice::Round>,
     round: u64,
     cards: [Card; 2],
@@ -76,8 +79,12 @@ pub(super) struct Study {
 }
 
 impl Study {
+    pub(super) fn on_board(&self) -> bool {
+        matches!(&self.page,Page::Result(a) if a.board.is_some())
+    }
     pub(super) fn setups(&mut self, ui: &Ui, b: Rect) -> bool {
-        if self.transfer.is_none()
+        if !self.on_board()
+            && self.transfer.is_none()
             && matches!(self.page, Page::Off | Page::Result(_) | Page::Error(_))
             && button(ui, b, "Setups", Some(BLUE))
         {
@@ -184,6 +191,13 @@ impl Study {
             return false;
         }
         if let Page::Result(a) = &mut self.page {
+            if let Some(board) = &mut a.board {
+                if !board.show(ui, head, area, &a.lines) {
+                    a.board = None;
+                    ui.ctx().request_discard("Return to preflop prices");
+                }
+                return true;
+            }
             if let Some(mut drill) = a.drill.take() {
                 if drill.show(ui, head, area, spot, a) {
                     a.drill = Some(drill);
@@ -271,7 +285,7 @@ impl Study {
             ui.ctx().request_discard("Review public play");
             return true;
         }
-        match &self.page {
+        match &mut self.page {
             Page::Error(e) => {
                 heading(
                     ui,
@@ -280,12 +294,21 @@ impl Study {
                     19.,
                     TEXT,
                 );
-                paragraph(ui, area, e, CORAL);
+                paragraph(ui, area, e.as_str(), CORAL);
                 readout(ui, area, "preflop error", || {
                     format!("Could not finish this reply. {e}")
                 });
             }
-            Page::Result(a) => result::show(ui, head, area, spot, a),
+            Page::Result(a) => {
+                result::show(ui, head, area, spot, a);
+                let next = rect(area.right() - 176., area.bottom() - 146., 158., 34.);
+                if !a.lines.is_empty()
+                    && (button(ui, next, "Choose flop", Some(MINT)) || key(ui, Key::F))
+                {
+                    a.board = Some(board::Preview::new(grid::data(a, a.selection).0));
+                    ui.ctx().request_discard("Choose a flop from this line");
+                }
+            }
             _ => {}
         }
         true
@@ -344,6 +367,8 @@ fn measure(
     let decision = price.decision().clone();
     drop(price);
     Ok(Answer {
+        lines: board::starts(&fit, &decision),
+        board: None,
         drill: None,
         round: 0,
         profile: Arc::new(fit),

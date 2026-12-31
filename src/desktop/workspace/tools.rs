@@ -330,7 +330,11 @@ impl Tools {
                     }
                 } else {
                     let status = if self.active == Tool::Deep {
-                        "Preflop   ·   No rake"
+                        if self.deep.as_ref().is_some_and(|d| d.on_board()) {
+                            "Postflop   ·   No rake"
+                        } else {
+                            "Preflop   ·   No rake"
+                        }
                     } else if matches!(
                         self.active,
                         Tool::Late
