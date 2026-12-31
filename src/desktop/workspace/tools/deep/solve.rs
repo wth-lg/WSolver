@@ -2,6 +2,7 @@ mod details;
 mod grid;
 mod options;
 mod refine;
+mod report;
 mod result;
 use super::{Spot, amount, key, seat, title};
 use crate::desktop::paint::*;
@@ -36,6 +37,7 @@ struct Answer {
     selection: usize,
     grid: Option<(usize, bool)>,
     compare: Option<usize>,
+    report: bool,
     fallback: f64,
 }
 
@@ -144,6 +146,13 @@ impl Study {
             return false;
         }
         if let Page::Result(a) = &mut self.page {
+            if a.report {
+                if report::show(ui, head, area, a) {
+                    a.report = false;
+                    ui.ctx().request_discard("Back to the selected hand");
+                }
+                return true;
+            }
             if let Some(i) = a.compare {
                 a.compare = details::show(ui, head, area, spot, a, i);
                 return true;
@@ -163,6 +172,17 @@ impl Study {
             }
             if refine::show(ui, head, a) {
                 result::show(ui, head, area, spot, a);
+                return true;
+            }
+            if button(
+                ui,
+                rect(head.right() - 822., head.top(), 140., head.height()),
+                "Solve report",
+                None,
+            ) || key(ui, Key::I)
+            {
+                a.report = true;
+                ui.ctx().request_discard("Preflop training evidence");
                 return true;
             }
             if button(
@@ -280,6 +300,7 @@ fn measure(
         selection: class_index(id).unwrap(),
         grid: None,
         compare: None,
+        report: false,
         decision,
         check,
         hand,
