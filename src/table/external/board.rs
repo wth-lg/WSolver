@@ -3,6 +3,8 @@
 //! The old fit assumed no further bets. These continuation values do
 //! not change that fit or guarantee safe subgame replacement.
 
+mod report;
+pub use report::{Analysis, Figure, Reading};
 mod quote;
 pub use quote::{Prices, Quote};
 mod train;
