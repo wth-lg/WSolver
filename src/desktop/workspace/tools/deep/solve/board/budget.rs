@@ -1,0 +1,112 @@
+use super::*;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Budget {
+    Preview,
+    #[default]
+    Standard,
+    Extended,
+}
+
+impl Budget {
+    pub(super) fn counts(self, live: usize) -> (u32, u32) {
+        let base = match live {
+            0..=2 => 1024,
+            3 => 256,
+            4 => 128,
+            5 => 64,
+            _ => 32,
+        };
+        let batches = match self {
+            Self::Preview => base / 8,
+            Self::Standard => base,
+            Self::Extended => base * 8,
+        };
+        (batches, (batches * 4).max(128))
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, live: usize) -> Option<bool> {
+        heading(ui, head.left_center(), "Board options", 19., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 291., head.top(), 118., head.height()),
+            "Cancel",
+            None,
+        ) || key(ui, Key::Escape)
+        {
+            return Some(false);
+        }
+        if button(
+            ui,
+            head.with_min_x(head.right() - 162.),
+            "Apply options",
+            Some(MINT),
+        ) {
+            return Some(true);
+        }
+        let panel_box = area.with_max_y(area.top() + 220.);
+        panel(ui, panel_box);
+        let b = panel_box.shrink(21.);
+        heading(
+            ui,
+            b.min + vec2(0., 10.),
+            "How much work should this Mac do?",
+            18.,
+            TEXT,
+        );
+        let w = (b.width() + 10.) / 3.;
+        for (i, (value, title, description)) in [
+            (Self::Preview, "Quick preview", "Try out a board"),
+            (Self::Standard, "Standard", "Study one decision"),
+            (Self::Extended, "Extended", "Revisit a close result"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = b.left() + w * i as f32;
+            let center = rect(x, b.top() + 44., w - 10., 44.);
+            let (n, price) = value.counts(live);
+            if button(ui, center, title, (*self == value).then_some(MINT)) {
+                *self = value;
+                ui.ctx().request_discard("Update counts");
+            }
+            let text = format!("{n} batches    ·    {price} pricing draws");
+            label(
+                ui,
+                center.left_bottom() + vec2(1., 27.),
+                description,
+                15.,
+                TEXT,
+            );
+            label(ui, center.left_bottom() + vec2(1., 56.), &text, 14., MUTED);
+            readout(
+                ui,
+                center.translate(vec2(0., 44.)),
+                ("study depth", i),
+                || {
+                    format!(
+                        "{title}. {description}. {text}. Selected {}.",
+                        *self == value
+                    )
+                },
+            );
+        }
+        let bottom = area.with_min_y(panel_box.bottom() + 12.);
+        panel(ui, bottom);
+        let b = bottom.shrink(22.);
+        let (n, price) = self.counts(live);
+        let detail =
+            format!("{live} live    ·    {n} batches of 16    ·    {price} new pricing draws");
+        heading(ui, b.min + vec2(0., 10.), &detail, 17., MINT);
+        let train = "Training changes how each player responds. With more players there are more possible moves, so the starting budget is smaller.";
+        let eval = "After training, the solver holds those responses fixed and prices each move on new deals. A preview can put close moves in the wrong order.";
+        let footer = "Linear CFR    ·    Up to 8 workers    ·    512 MiB training limit";
+        paragraph(ui, b.with_min_y(b.top() + 44.), train, TEXT);
+        paragraph(ui, b.with_min_y(b.top() + 100.), eval, TEXT);
+        label(ui, b.left_bottom() - vec2(0., 16.), footer, 14., MUTED);
+        readout(ui, b, "study depth", || {
+            format!("{detail}. {train} {eval} {footer}.")
+        });
+        None
+    }
+}
