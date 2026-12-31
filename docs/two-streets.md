@@ -22,6 +22,120 @@ actual decision. Checking earns +28.7429 bb and betting 23 bb earns
 +29.4904 bb in this calculation. The first game can only go to
 showdown. The turn player did not see that jack in advance.
 
+## Try this on your Mac
+
+Choose **Study turn** on Home, or press **Command-K** and search for
+`turn and river`. The first calculation trains both games on your Mac.
+You can cancel while it runs. Returning to the shortcut in the same app
+window keeps your place.
+
+**Where did the pot come from?** Choose **Action history** or press **H**.
+The small blind and big blind post 1.5 bb between them. Step forward to
+the 23 bb flop and the 11.5 bb bet and call. The final 46 bb includes
+21.5 bb each from the two remaining players, 2.5 bb from the cutoff
+and 0.5 bb from the small blind. Press **H** again to return.
+
+### Does the rest of my range play this way?
+
+Choose **Read guide** or press **I**. With river bets available, K♣ Q♦
+bets about 66 times in a hundred. Its betting frequency fell by
+34.07 percentage points. Your whole range went from 91.88% to 67.59%.
+The change before rounding was −24.29 percentage points.
+
+**Compare hands** ranks the 1,128 individual pairs by their influence on that change.
+Multiply a hand’s share of the range by its change in betting frequency.
+The largest movements in either direction come first after weighting.
+
+| Group | Hands | Share of range | Contribution in percentage points |
+| --- | ---: | ---: | ---: |
+| Bet more | 58 | 8.95% | +3.78 |
+| Bet less | 462 | 47.98% | −28.07 |
+| Similar | 608 | 43.06% | −0.01 |
+
+Similar means the two percentages are less than one point apart. The
+display rounds each number separately. Pick **Bet more → Hand 1**. A♦ A♣
+goes from 67.85% to 99.97%. Under **Bet less**, 7♠ 7♣ is first.
+Even though the board is the same, individual hands can move in opposite
+directions. Use **Choose hand** on the main comparison to return to K♣ Q♦.
+
+### How can calling lose money and still be better?
+
+Return to the main comparison and choose **Follow bets** or press **F**.
+Check with **1**, then bet 23 bb as the button with **2**. Each seat has
+its own example cards. They describe separate hands drawn from the two
+ranges. The first player has no access to the second player’s cards.
+
+With K♣ Q♦, choose **Read prices** or press **E**. Look at **Played mix**,
+which follows the trained choices later in the hand.
+
+| Move | Whole hand | From now |
+| --- | ---: | ---: |
+| Fold | −21.5000 bb | 0.0000 bb |
+| Call 23 bb | −3.1994 bb | +18.3006 bb |
+
+You already paid 21.5 bb. Folding gives up that amount. Calling recovers
+18.3006 bb on average compared with folding. Both columns give the same
+difference. **Best later play** lets you improve your own later decisions
+against the opponent’s fixed strategy. The call then shows +18.3325 bb
+from now.
+
+### What if both players check?
+
+Use **Back to results → Follow bets** to begin at the turn again.
+Press **1** twice. Choose **River report**.
+
+- **Range** compares 48 cards across all possible private hands.
+  Select J♦. It appears 2.035% of the time on this line and the
+  average net result with that river is +14.9448 bb.
+- **This hand** keeps K♣ Q♦. That leaves 46 possible rivers. The J♦
+  chance changes to 2.264%. Its net result is +29.4904 bb. Your cards,
+  the betting and the four hidden folded hands affect the weights.
+- **Rank cards** lets you sort and filter. With **Range** selected,
+  combine **Pairs the board** and **Spades**. The remaining cards have
+  a 4.27% combined chance. The big blind bets 37.92% on those rivers.
+- Choose **See river** on the card grid or open a row in the rankings.
+  Compare the two prices and follow either action. **Undo** goes back
+  one step, including the river card itself.
+
+### Try five hands
+
+At the beginning of **Follow bets**, choose **Practice here** or press
+**P**. Press **1** to check or **2** to bet. When facing a bet the same
+keys fold or call. The frequencies and prices appear after your answer.
+Press **E** for both prices and **N** for the next hand.
+
+For a repeatable example on the starting turn, try
+`1 N 2 N 1 N 2 N 1 S`. **Set results** shows **1.1651 bb** of estimated
+cost per decision. The first hand, A♠ Q♥, cost 3.2129 bb by checking.
+Choose its row for the exact prices, then return to the same set.
+**Repeat this set** restores those hands with a blank score.
+**New hands** draws another set.
+
+The app draws up to five distinct private hands, weighted by their
+chance of reaching this decision. It removes each hand before drawing
+another. Your score averages your answered choices, including those
+with zero estimated cost. It describes a small practice sample.
+A move that costs very little may be part of a useful mixed strategy.
+This set stays in the current exercise. [Saved drills](saved-drills.md)
+covers the separate street-by-street exercises.
+
+### Change the calculation
+
+- **Back to cards** keeps the earlier line. Choose another turn,
+  change the turn size under **Turn settings**, then choose
+  **Include river**. To get here from your own two-player flop line,
+  follow the betting to the end of the flop and choose **Choose turn**.
+- **River options** lets you change the bet, the training method or the
+  number of rounds. Try PDCFR+, 75% pot and 25 rounds. The turn bet
+  frequency with K♣ Q♦ becomes 71.62% on 4♠. The game gap rises to
+  0.379576 bb. Several inputs changed at once. Use the [controlled
+  comparison](#how-the-nine-methods-did) to isolate the method.
+- With the starting settings the big blind can gain 0.012362 bb
+  by changing strategy against a fixed opponent. The button can gain
+  0.011689 bb. Their average is the **0.012026 bb** gap. This describes
+  the entire conditional game given the earlier strategies, allowed
+  sizes and board. A particular hand can have a larger error.
+
 ## Follow the hand
 
 ```sh
