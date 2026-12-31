@@ -1,10 +1,35 @@
+mod stacks;
 use super::{Spot, felt, key};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 
+enum Edit {
+    Cancel,
+    Use(Spot),
+}
+
+fn chips(value: &str) -> Option<u32> {
+    let value = value.trim();
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if (whole.is_empty() && fraction.is_empty()) || !whole.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let half = match fraction.trim_end_matches('0') {
+        "" => 0,
+        "5" => 1,
+        _ => return None,
+    };
+    let n = if whole.is_empty() {
+        0
+    } else {
+        whole.parse::<u32>().ok()?
+    };
+    (n <= 9999).then(|| n * 2 + half)
+}
 pub(super) struct Editor {
     pub(super) preview: Spot,
     start: Option<usize>,
+    stacks: Option<stacks::Draft>,
 }
 
 impl Editor {
@@ -15,6 +40,7 @@ impl Editor {
         Self {
             preview: spot.clone(),
             start,
+            stacks: None,
         }
     }
     fn reset(&mut self) {
@@ -23,7 +49,21 @@ impl Editor {
         self.start = Some(if line.is_some() { k } else { 0 });
         self.preview.line = line.unwrap_or_default();
     }
-    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, gap: f32) -> Option<bool> {
+    pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, gap: f32) -> Option<bool> {
+        if let Some(draft) = &mut self.stacks {
+            if let Some(change) = draft.show(ui, head, area, gap, &self.preview, self.start) {
+                if let Edit::Use(spot) = change
+                    && (self.preview.game.stacks != spot.game.stacks
+                        || self.preview.game.ante != spot.game.ante)
+                {
+                    self.preview = spot;
+                    self.reset();
+                }
+                self.stacks = None;
+                ui.ctx().request_discard("Return to preflop settings");
+            }
+            return None;
+        }
         heading(ui, head.left_center(), "Preflop setup", 20., TEXT);
         let yes = head.with_min_x(head.right() - 164.);
         if button(ui, yes, "Apply setup", Some(MINT)) || key(ui, Key::Enter) {
@@ -33,6 +73,16 @@ impl Editor {
             || key(ui, Key::Escape)
         {
             return Some(false);
+        }
+        if button(
+            ui,
+            rect(head.right() - 490., head.top(), 142., 36.),
+            "Stacks & ante",
+            None,
+        ) {
+            self.stacks = Some(stacks::Draft::new(&self.preview));
+            ui.ctx().request_discard("Set starting stacks");
+            return None;
         }
         let x = area.left() + area.width() * 0.57;
         let left = area.with_max_x(x - gap / 2.);
@@ -56,7 +106,18 @@ impl Editor {
             ) && !selected
             {
                 let g = &mut self.preview.game;
-                g.stacks.resize(n, 200);
+                let old = g.stacks.len();
+                if n < old {
+                    g.stacks.drain(..old - n);
+                } else {
+                    let same = g.stacks.iter().all(|&v| v == g.stacks[0]);
+                    let add = if same {
+                        g.stacks[0]
+                    } else {
+                        200.max(g.ante + 2)
+                    };
+                    g.stacks.splice(..0, std::iter::repeat_n(add, n - old));
+                }
                 g.button = if n == 2 { 0 } else { n - 3 };
                 self.reset();
             }
@@ -94,8 +155,17 @@ impl Editor {
                 self.reset();
             }
         }
-        let note = "Blinds 0.5 and 1 bb. No ante or rake. Each player starts with 100 bb. Changes use the starting point above.";
-        paragraph(ui, Rect::from_min_max(at(381.), r.max), note, MUTED);
+        let g = &self.preview.game;
+        let size = if g.stacks.iter().all(|&x| x == g.stacks[0]) {
+            format!("{} bb each", super::amount(g.stacks[0]))
+        } else {
+            "Mixed stacks".into()
+        };
+        let note = format!(
+            "{size}. Blinds 0.5 and 1 bb. Ante {} bb each. No rake. Changes use the starting point above.",
+            super::amount(g.ante)
+        );
+        paragraph(ui, Rect::from_min_max(at(381.), r.max), &note, MUTED);
         readout(ui, r, "preflop settings", || {
             format!(
                 "{} players. {}. {expl} {note}",
