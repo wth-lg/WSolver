@@ -3,6 +3,7 @@
 
 mod budget;
 mod job;
+mod method;
 mod next;
 mod picker;
 mod play;
@@ -76,12 +77,26 @@ impl Preview {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
-        if !matches!(self.page, Page::Pick) {
-            self.review(ui, head, area);
-            return true;
-        }
         let line = &lines[self.selection].line;
-        let live = lines[self.selection].live;
+        let live = match &self.page {
+            Page::Deal(d) => self
+                .past
+                .last()
+                .unwrap()
+                .fit
+                .policy()
+                .board()
+                .tree()
+                .node(d.index)
+                .unwrap()
+                .live_mask()
+                .count_ones() as usize,
+            Page::Pick => lines[self.selection].live,
+            _ => {
+                self.review(ui, head, area);
+                return true;
+            }
+        };
         if let Some(change) = &mut self.edit {
             if let Some(keep) = change.show(ui, head, area, live) {
                 if keep {
@@ -92,15 +107,24 @@ impl Preview {
             }
             return true;
         }
+        let offset = if matches!(self.page, Page::Pick) {
+            337.
+        } else {
+            504.
+        };
         if button(
             ui,
-            rect(head.right() - 337., head.top(), 170., head.height()),
+            rect(head.right() - offset, head.top(), 170., head.height()),
             "Board options",
             None,
         ) || key(ui, Key::O)
         {
             self.edit = Some(self.budget);
             ui.ctx().request_discard("Choose a board budget");
+        }
+        if !matches!(self.page, Page::Pick) {
+            self.review(ui, head, area);
+            return true;
         }
         heading(ui, head.left_center(), "Choose a flop", 20., TEXT);
         if button(

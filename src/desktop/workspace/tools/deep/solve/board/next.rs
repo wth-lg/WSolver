@@ -98,7 +98,7 @@ impl Preview {
                 .advance(deal.index, c, job::levels(live), 20000);
             self.streets.push(*deal);
             self.page = match study {
-                Ok(b) => Page::run(b, self.budget.counts(live)),
+                Ok(b) => Page::run(b, self.budget.counts(live), self.budget.current()),
                 Err(e) => Page::Error(e.into()),
             };
             ui.ctx().request_discard("Open the next street");

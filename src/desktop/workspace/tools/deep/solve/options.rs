@@ -38,7 +38,7 @@ pub(super) fn name(rule: Rule) -> &'static str {
         Rule::LinearPlus => "Linear CFR+",
     }
 }
-fn explanation(r: Rule) -> &'static str {
+pub(super) fn explanation(r: Rule) -> &'static str {
     match r {
         Rule::Linear => {
             "Later batches count more. This rule performed well in our local tests of replies to earlier bets."

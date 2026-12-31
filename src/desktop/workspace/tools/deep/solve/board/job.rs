@@ -1,7 +1,7 @@
-use super::super::{Arc, AtomicBool, Builder, Duration, JoinHandle, Mutex, Ordering, Rule};
+use super::super::{Arc, AtomicBool, Builder, Duration, JoinHandle, Mutex, Ordering};
 use super::*;
 use wsolver::table::{
-    external::board::{Analysis, Board, Config, Fit, train},
+    external::board::{Algorithm, Analysis, Board, Config, Fit, train},
     streets::Size,
 };
 
@@ -49,16 +49,16 @@ impl Page {
     pub(super) fn start(line: &Line, cards: [Card; 3], live: usize, budget: Budget) -> Self {
         match line.flop(cards, levels(live), 20000) {
             Err(e) => Self::Error(e.into()),
-            Ok(board) => Self::run(board, budget.counts(live)),
+            Ok(board) => Self::run(board, budget.counts(live), budget.current()),
         }
     }
 
-    pub(super) fn run(board: Board, (batches, draws): (u32, u32)) -> Self {
+    pub(super) fn run(board: Board, (batches, draws): (u32, u32), rule: Algorithm) -> Self {
         Self::calculate(move |cancel, report| {
             let config = Config {
                 batches,
                 draws: 16,
-                rule: Rule::Linear.into(),
+                rule,
                 threads: 8,
                 max_memory_mb: 512,
             };
