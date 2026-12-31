@@ -19,6 +19,7 @@ struct Round {
 }
 
 pub(super) enum Choice {
+    Export,
     Back,
     Replay(usize),
 }
@@ -118,6 +119,15 @@ impl Path {
         ) || key(ui, Key::Escape)
         {
             return Some(Choice::Back);
+        }
+        if button(
+            ui,
+            rect(head.right() - 336., head.top(), 157., head.height()),
+            "Board setup",
+            Some(BLUE),
+        ) || key(ui, Key::S)
+        {
+            return Some(Choice::Export);
         }
         let split = area.left() + area.width() * 0.255;
         let left = area.with_max_x(split - 6.);

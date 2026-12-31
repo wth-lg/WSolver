@@ -170,6 +170,14 @@ impl Preview {
         {
             if let Some(choice) = path.show(ui, head, area) {
                 match choice {
+                    history::Choice::Export => {
+                        self.file = Some(transfer::Export::new(
+                            &self.source,
+                            &self.past,
+                            study,
+                            self.hand,
+                        ));
+                    }
                     history::Choice::Back => study.path = None,
                     history::Choice::Replay(index) => {
                         // Reuse the original decision. Keep the deal that
