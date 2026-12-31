@@ -68,23 +68,44 @@ impl Book {
         Ok(())
     }
 
-    pub fn save(&mut self, name: &str, study: Study) -> Result<(), String> {
+    fn validate_name(&self, name: &str, index: Option<usize>) -> Result<(), String> {
         if !name_ok(name) {
             return Err("Enter up to 32 characters without spaces at the ends.".into());
         }
         if self
             .entries
             .iter()
-            .any(|x| x.name.to_lowercase() == name.to_lowercase())
+            .enumerate()
+            .any(|(i, x)| Some(i) != index && x.name.to_lowercase() == name.to_lowercase())
         {
             return Err("This name is in use. Choose another.".into());
         }
+        Ok(())
+    }
+
+    pub fn rename(&mut self, index: usize, name: &str) -> Result<(), String> {
+        self.validate_name(name, Some(index))?;
+        let mut next = self.clone();
+        next.entries[index].name = name.to_owned();
+        self.replace(next)
+    }
+
+    pub fn remove(&mut self, index: usize) -> Result<(), String> {
+        let mut next = self.clone();
+        next.entries.remove(index);
+        self.replace(next)
+    }
+
+    pub fn save(&mut self, name: &str, study: Study) -> Result<(), String> {
+        self.validate_name(name, None)?;
         if self.entries.len() >= MAX {
-            return Err("There are already 24 saved setups.".into());
+            return Err(
+                "There are already 24 saved setups. Open one and choose Manage to remove it."
+                    .into(),
+            );
         }
         unpack(study.clone())?;
         let mut next = self.clone();
-        next.revision = next.revision.checked_add(1).ok_or(INVALID)?;
         next.entries.insert(
             0,
             Entry {
@@ -92,6 +113,11 @@ impl Book {
                 study,
             },
         );
+        self.replace(next)
+    }
+
+    fn replace(&mut self, mut next: Self) -> Result<(), String> {
+        next.revision = next.revision.checked_add(1).ok_or(INVALID)?;
         FILE.replace(&serde_json::to_vec(&next).map_err(|_| INVALID)?, |b| {
             Ok(Self::read(b)? == *self)
         })?;

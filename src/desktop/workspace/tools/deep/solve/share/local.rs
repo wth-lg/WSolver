@@ -1,4 +1,5 @@
 mod book;
+mod edit;
 use super::{Choices, Spot, amount, describe, key, name, setup};
 use crate::desktop::{fields::named_input, paint::*};
 use book::Book;
@@ -7,6 +8,7 @@ use eframe::egui::*;
 const COUNT: usize = 6;
 pub(super) struct Shelf {
     book: Result<Book, String>,
+    edit: Option<edit::Editor>,
     name: String,
     page: usize,
     error: Option<String>,
@@ -17,6 +19,7 @@ pub(super) struct Shelf {
 impl Shelf {
     pub fn new() -> Self {
         Self {
+            edit: None,
             book: Book::load(),
             name: String::new(),
             page: 0,
@@ -34,10 +37,39 @@ impl Shelf {
         spot: &Spot,
         prefs: Choices,
     ) -> Option<Option<(Spot, Choices)>> {
-        if let (Some(i), Ok(book)) = (self.selected, &self.book) {
+        if let (Some(i), Ok(book)) = (self.selected, &mut self.book) {
             let entry = &book.entries[i];
             let (next, choices) = super::unpack(entry.study.clone()).expect("checked on load");
+            let split = b.left() + b.width() * 0.57;
+            super::super::super::felt::show(ui, b.with_max_x(split - 6.), &next, next.pos());
+            let side = b.with_min_x(split + 6.);
+            panel(ui, side);
+            let r = side.shrink(22.);
+            if let Some(editor) = &mut self.edit {
+                let count = book.entries.len();
+                if editor.show(ui, head, r, book, i) {
+                    if book.entries.len() < count {
+                        self.selected = None;
+                        self.page = self.page.min(book.entries.len().saturating_sub(1) / COUNT);
+                    }
+                    self.edit = None;
+                    self.saved = false;
+                    self.error = None;
+                    ui.ctx().request_discard("Updated saved decisions");
+                }
+                return None;
+            }
             heading(ui, head.left_center(), "Review a saved decision", 20., TEXT);
+            if button(
+                ui,
+                rect(head.right() - 316., head.top(), 143., head.height()),
+                "Manage",
+                None,
+            ) {
+                self.edit = Some(edit::Editor::new(&entry.name));
+                ui.ctx().request_discard("Manage saved decision");
+                return None;
+            }
             if button(
                 ui,
                 head.with_min_x(head.right() - 164.),
@@ -49,11 +81,6 @@ impl Shelf {
                 ui.ctx().request_discard("View saved tables");
                 return None;
             }
-            let split = b.left() + b.width() * 0.57;
-            super::super::super::felt::show(ui, b.with_max_x(split - 6.), &next, next.pos());
-            let side = b.with_min_x(split + 6.);
-            panel(ui, side);
-            let r = side.shrink(22.);
             let at = |y| r.with_min_y(r.top() + y);
             let info = describe(&next, choices);
             let note = "Using this setup replaces the current table. You can change the options or solve again. Saved prices are not included.";
