@@ -11,7 +11,27 @@ use wsolver::table::{
     streets::Node,
 };
 
+#[derive(Clone)]
+pub(super) struct Group {
+    name: &'static str,
+    allowed: std::sync::Arc<[bool; 1326]>,
+}
+
+impl Group {
+    pub(super) fn new(name: &'static str, ids: &[usize]) -> Self {
+        let mut allowed = [false; 1326];
+        for &id in ids {
+            allowed[id] = true;
+        }
+        Self {
+            name,
+            allowed: allowed.into(),
+        }
+    }
+}
+
 pub(super) struct Round {
+    group: Option<Group>,
     work: Work<Exercise>,
     answers: [Option<usize>; 5],
     current: usize,
@@ -21,6 +41,7 @@ pub(super) struct Round {
 impl Round {
     pub(super) fn ready(set: Exercise) -> Self {
         Self {
+            group: None,
             work: Work::Done(Box::new(set)),
             answers: [None; 5],
             current: 0,
@@ -35,21 +56,24 @@ impl Study {
         if !button(ui, go, "Practice here", None) && !key(ui, Key::P) {
             return false;
         }
-        self.new_set();
+        self.new_set(None);
         ui.ctx().request_discard("Prepare board practice");
         true
     }
 
-    fn new_set(&mut self) {
+    pub(super) fn new_set(&mut self, group: Option<Group>) {
         let f = self.fit.clone();
         let index = self.prices.index;
         let draws = self.prices.draws.clamp(1024, 8192);
         let set = self.set;
+        let selected = group.clone();
         let work = Work::start(move |stop| {
-            f.practice(index, set, draws, stop)?
+            let filter = |h| selected.as_ref().is_none_or(|g| g.allowed[h]);
+            f.practice_matching(index, set, draws, stop, filter)?
                 .ok_or_else(|| "Practice stopped.".into())
         });
         self.drill = Some(Round {
+            group,
             work,
             answers: [None; 5],
             current: 0,
@@ -59,7 +83,17 @@ impl Study {
 
     pub(super) fn practice(&mut self, ui: &Ui, head: Rect, area: Rect) {
         let round = self.drill.as_mut().unwrap();
-        heading(ui, head.left_center(), "Board practice", 20., TEXT);
+        let title = round.group.as_ref().map_or_else(
+            || "Board practice".into(),
+            |g| format!("Practice   ·   {}", g.name),
+        );
+        heading(ui, head.left_center(), &title, 20., TEXT);
+        readout(
+            ui,
+            head.with_max_x(head.left() + 314.),
+            "practice group",
+            || title.clone(),
+        );
         let msg = "Drawing five hands from this player’s range and checking each move on two sets of deals…";
         if round.reviewing.is_some() && key(ui, Key::Escape) {
             round.reviewing = None;
@@ -93,7 +127,8 @@ impl Study {
                 }
                 Some(summary::Pick::New) => {
                     self.set += 1;
-                    self.new_set();
+                    let group = round.group.clone();
+                    self.new_set(group);
                 }
                 None => return,
             }

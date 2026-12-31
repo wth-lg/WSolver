@@ -187,7 +187,7 @@ impl Preview {
         if let Page::Review(study) = &mut self.page
             && let Some(chart) = &mut study.hands
         {
-            if let Some(apply) = chart.show(
+            if let Some(change) = chart.show(
                 ui,
                 head,
                 area,
@@ -196,11 +196,10 @@ impl Preview {
                 &study.prices,
             ) {
                 study.hands = None;
-                ui.ctx().request_discard(if apply {
-                    "Price this pair"
-                } else {
-                    "Return to the current pair"
-                });
+                if let super::hands::Change::Practice(group) = change {
+                    study.new_set(Some(group));
+                }
+                ui.ctx().request_discard("Leave the hand grid");
             }
             return;
         }
