@@ -4,7 +4,7 @@
 use super::{History, Position};
 use crate::{
     play::Random,
-    table::{MAX_SEATS, MAX_SIZES, deals::sample::Sample, heads_up::class_index},
+    table::{Action, MAX_SEATS, MAX_SIZES, deals::sample::Sample, heads_up::class_index},
 };
 
 pub(super) const ACTIONS: usize = MAX_SIZES + 3; // Fold, call, totals and all-in.
@@ -208,20 +208,48 @@ impl<F: Fn(Position<'_>, usize, &mut [f64]) -> u32> Walk<'_, F> {
         let Some(actor) = pos.actor() else {
             return Ok(pos.net(self.player, self.ranks)? as f64);
         };
-        let class = self.classes[actor];
-        let mut local;
-        let next = if b.first == 0 {
-            local = [Branch::new(pos); ACTIONS];
-            let mut count = 0;
-            for (_, child) in pos.choices() {
-                local[count] = Branch::new(child);
-                count += 1;
+        if b.first != 0 {
+            return self.move_at(b, tree, (parent, action), actor, b.count, |i| {
+                tree[b.first + i]
+            });
+        }
+        let game = pos.game;
+        let mut actions = [Action::Fold; ACTIONS];
+        let mut len = 0;
+        {
+            for action in pos
+                .state
+                .actions(game, actor, &game.raises, |s| game.stacks[s] - game.ante)
+            {
+                actions[len] = action;
+                len += 1;
             }
-            &local[..count]
-        } else {
-            &tree[b.first..b.first + b.count]
+        }
+        // A sampled opponent needs a menu and just one successor.
+        let next = |i: usize| {
+            let cap = game.stacks[actor] - game.ante;
+            let state = pos.state.play(game.stacks.len(), actor, cap, actions[i]);
+            Branch::new(Position {
+                game,
+                state,
+                history: pos.history.child(i),
+            })
         };
-        let len = next.len();
+        self.move_at(b, tree, (parent, action), actor, len, next)
+    }
+
+    #[inline]
+    fn move_at<'p>(
+        &mut self,
+        b: Branch<'p>,
+        tree: &[Branch<'p>],
+        (parent, action): (u32, u8),
+        actor: usize,
+        len: usize,
+        next: impl Fn(usize) -> Branch<'p>,
+    ) -> Result<f64, &'static str> {
+        let pos = b.pos;
+        let class = self.classes[actor];
         let mut weights = [1.; ACTIONS];
         let weights = &mut weights[..len];
         let known = (self.policy)(pos, class as usize, weights);
@@ -230,7 +258,7 @@ impl<F: Fn(Position<'_>, usize, &mut [f64]) -> u32> Walk<'_, F> {
         }
         if actor != self.player {
             let a = self.random.pick(weights.iter().copied())?;
-            return self.value(next[a], tree, parent, action);
+            return self.value(next(a), tree, parent, action);
         }
         let total = weights.iter().sum::<f64>();
         if !total.is_normal() {
@@ -254,7 +282,7 @@ impl<F: Fn(Position<'_>, usize, &mut [f64]) -> u32> Walk<'_, F> {
         });
         let mut value = 0.;
         for i in 0..len {
-            change[i] = self.value(next[i], tree, index as u32, i as u8)?;
+            change[i] = self.value(next(i), tree, index as u32, i as u8)?;
             value += (weights[i] / total) * change[i];
         }
         for x in &mut change[..len] {
