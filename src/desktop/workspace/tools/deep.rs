@@ -1,5 +1,6 @@
 //! A public preflop line. Cards have no place in the betting cursor.
 mod felt;
+mod setup;
 mod solve;
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -12,10 +13,10 @@ struct Spot {
 }
 
 impl Spot {
-    fn example(raises: usize) -> Self {
-        let game = Game {
-            stacks: vec![200; 6],
-            button: 3,
+    fn standard(n: usize) -> Game {
+        Game {
+            stacks: vec![200; n],
+            button: if n == 2 { 0 } else { n - 3 },
             small_blind: 1,
             big_blind: 2,
             ante: 0,
@@ -26,11 +27,24 @@ impl Spot {
                 })
                 .to_vec(),
             allow_limps: true,
-        };
-        use Move::*;
-        let all = [RaiseTo(5), Fold, Fold, Fold, Fold, RaiseTo(20), RaiseTo(48)];
-        let line = all[..if raises == 0 { 0 } else { 4 + raises }].to_vec();
-        Self { game, line }
+        }
+    }
+    fn shortcut(game: &Game, raises: usize) -> Option<Vec<Move>> {
+        let mut p = Position::new(game).ok()?;
+        let mut line = Vec::new();
+        for step in 0..raises {
+            let (a, child) = p.choices().find(|(m, _)| matches!(m, Move::RaiseTo(_)))?;
+            p = child;
+            line.push(a);
+            if step == 0 {
+                while p.actor()? != game.stacks.len() - 1 {
+                    p = p.play(p.actor()?, Move::Fold).ok()?;
+                    line.push(Move::Fold);
+                }
+            }
+        }
+        p.actor()?;
+        Some(line)
     }
     fn pos(&self) -> Position<'_> {
         let mut p = Position::new(&self.game).expect("validated preflop game");
@@ -48,13 +62,17 @@ impl Spot {
 
 pub(super) struct Panel {
     spot: Spot,
+    editor: Option<setup::Editor>,
     study: solve::Study,
 }
 
 impl Default for Panel {
     fn default() -> Self {
+        let game = Spot::standard(6);
+        let line = Spot::shortcut(&game, 3).unwrap();
         Self {
-            spot: Spot::example(3),
+            spot: Spot { game, line },
+            editor: None,
             study: solve::Study::default(),
         }
     }
@@ -75,8 +93,8 @@ fn seat(n: usize, i: usize) -> &'static str {
         (_, 5) => "Hijack",
         _ if i == 0 => "Under the gun",
         (_, 6) => "Lojack",
-        (_, 7) => "UTG +2",
-        _ => "UTG +1",
+        _ if i == 1 => "UTG +1",
+        _ => "UTG +2",
     }
 }
 
@@ -101,14 +119,37 @@ impl Panel {
         if self.study.show(ui, head, area, &self.spot) {
             return;
         }
+        if let Some(editor) = &mut self.editor {
+            if let Some(accept) = editor.show(ui, head, area, gap) {
+                if accept {
+                    self.spot = editor.preview.clone();
+                }
+                self.editor = None;
+                ui.ctx().request_discard("Finish preflop setup");
+            }
+            return;
+        }
+        if button(
+            ui,
+            rect(head.right() - 438., head.top(), 132., 36.),
+            "Table setup",
+            None,
+        ) || key(ui, Key::T)
+        {
+            self.editor = Some(setup::Editor::new(&self.spot));
+            ui.ctx().request_discard("Edit preflop game");
+            return;
+        }
         heading(ui, head.left_center(), "Deep preflop", 20., TEXT);
         for (i, (name, k)) in [("First move", 0), ("Face an open", 1), ("Face a 4-bet", 3)]
             .into_iter()
             .enumerate()
         {
             let r = rect(head.left() + 168. + i as f32 * 125., head.top(), 117., 36.);
-            if button(ui, r, name, None) {
-                self.spot = Spot::example(k);
+            if let Some(line) = Spot::shortcut(&self.spot.game, k)
+                && button(ui, r, name, None)
+            {
+                self.spot.line = line;
             }
         }
         if !self.spot.line.is_empty()
@@ -187,8 +228,10 @@ fn decide(ui: &Ui, area: Rect, spot: &Spot, p: Position<'_>) -> Option<Move> {
         .map_or(0, |(_, x)| x.bets()[s] - p.bets()[s]);
     let cost = if due > 0 {
         format!("{} bb to call", amount(due))
-    } else {
+    } else if p.choices().any(|(m, _)| m == Move::Check) {
         "Free to check".into()
+    } else {
+        "Raise or fold".into()
     };
     let text = format!(
         "{} bb paid   ·   {} bb behind",
