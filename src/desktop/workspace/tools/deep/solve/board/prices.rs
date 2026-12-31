@@ -184,6 +184,12 @@ impl Study {
             });
         }
         let count = fit.plan().config().batches;
+        let workers = fit.plan().workers;
+        let work = format!(
+            "{workers} training worker{}",
+            if workers == 1 { "" } else { "s" }
+        );
+        label(ui, r.left_bottom() - vec2(0., 18.), &work, 14., MUTED);
         let method = format!(
             "{}    ·    {count} batches    ·    {} pricing draws",
             method::name(fit.plan().config().rule),
@@ -203,7 +209,7 @@ impl Study {
         };
         paragraph(ui, r.with_min_y(r.bottom() - 82.), note, MUTED);
         readout(ui, r.with_min_y(r.bottom() - 130.), "flop rules", || {
-            format!("{top} {method}. {note}")
+            format!("{top} {method}. {note} {work}.")
         });
         next
     }
