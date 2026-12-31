@@ -41,7 +41,9 @@ impl Plan {
         let capacity = (o.batch_size.div_ceil(lanes) * seats * 12).clamp(1024, 262144);
         // Include all 1,326 combinations per seat retained by the sampler
         // and scratch space for parsing its one unrestricted starting range.
-        let ranges = (seats + 1) * 1326 * size_of::<(u16, f32)>() + (128 << 10);
+        // Allow a second range copy, integer ticket boundaries, ratios
+        // and per-deal corrections for solves with a fixed prefix.
+        let ranges = seats * 1326 * 64 + (256 << 10) + o.batch_size * size_of::<f64>();
         let buffers = ranges
             + STACK * o.threads
             + o.batch_size * size_of::<Sample>()
@@ -68,7 +70,10 @@ impl Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub batch: u32,
+    /// Proposals, including any collisions on earlier fixed ranges.
     pub deals: u64,
+    /// Disjoint assignments of all seats' cards.
+    pub accepted: u64,
     pub rows: usize,
     pub visits: u64,
 }

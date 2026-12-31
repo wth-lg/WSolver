@@ -1,4 +1,4 @@
-//! External-sampling CFR on unrestricted private deals. One frozen
+//! External-sampling CFR from the first move or a fixed line. One frozen
 //! profile per batch, with counterfactual changes for every player.
 //! No postflop bets, rake, or claim of multi-player convergence.
 mod book;
@@ -83,6 +83,8 @@ pub struct Profile {
     game: Game,
     options: Options,
     book: Book,
+    fixed: Reach,
+    accepted: u64,
 }
 
 impl Profile {
@@ -96,10 +98,26 @@ impl Profile {
         self.book.len()
     }
 
-    /// Follow a public sequence. Recover each class's average through
+    /// Seats, payments and action history where this fit began.
+    pub fn start(&self) -> Position<'_> {
+        start_at(&self.game, &self.fixed).expect("validated line")
+    }
+    pub fn fixed(&self) -> &Reach {
+        &self.fixed
+    }
+    pub fn accepted(&self) -> u64 {
+        self.accepted
+    }
+
+    /// First proposal after this fit. Use the same seed for disjoint follow-ups.
+    pub fn next(&self) -> u64 {
+        self.options.start + u64::from(self.options.batches) * self.options.batch_size as u64
+    }
+
+    /// Follow public actions relative to this fit's starting position. Recover each class's average through
     /// the last batch, even when its last observation came much earlier.
     pub fn decision(&self, line: &[Action]) -> Result<Decision, &'static str> {
-        let mut pos = Position::new(&self.game)?;
+        let mut pos = self.start();
         let mut prior = Vec::with_capacity(line.len().min(81));
         for &a in line {
             let actor = pos.actor().ok_or("The hand is already complete.")?;
@@ -160,6 +178,46 @@ pub fn train_with_progress(
     game: &Game,
     o: Options,
     stop: &AtomicBool,
+    progress: impl FnMut(Progress),
+) -> Result<Option<Profile>, String> {
+    Position::new(game)?;
+    run(game, Reach::empty(game.stacks.len()), o, stop, progress)
+}
+
+impl Profile {
+    /// Train a separate continuation. Earlier actions, including any
+    /// fallback probabilities, stay fixed. Gains here cannot certify an
+    /// improvement from the start of the original game.
+    pub fn train_from(
+        &self,
+        line: &[Action],
+        o: Options,
+        stop: &AtomicBool,
+        progress: impl FnMut(Progress),
+    ) -> Result<Option<Profile>, String> {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        if o.seed != self.options.seed || o.start < self.next() {
+            return Err("Use the same seed and fresh proposals after the earlier training.".into());
+        }
+        let fixed = self.reach(line)?;
+        run(&self.game, fixed, o, stop, progress)
+    }
+}
+
+fn start_at<'a>(game: &'a Game, fixed: &Reach) -> Result<Position<'a>, &'static str> {
+    fixed
+        .steps()
+        .iter()
+        .try_fold(Position::new(game)?, |p, x| p.play(x.seat, x.action))
+}
+
+fn run(
+    game: &Game,
+    fixed: Reach,
+    o: Options,
+    stop: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<Option<Profile>, String> {
     if stop.load(Ordering::Relaxed) {
@@ -172,7 +230,8 @@ pub fn train_with_progress(
         ..
     } = Plan::new(game, o)?;
     let seats = game.stacks.len();
-    let root = Position::new(game)?;
+    let root = start_at(game, &fixed)?;
+    let mut accepted = 0;
     let mut visits = 0;
     let mut book = Book::new(o.rule, o.batches, bytes)?;
     let mut traces = (0..lanes)
@@ -184,11 +243,13 @@ pub fn train_with_progress(
         .stack_size(STACK)
         .build()
         .map_err(|e| e.to_string())?;
-    let mut sampler = Sampler::uniform(seats, o.seed, o.start)?;
+    let mut sampler = fixed.draws(o.seed, o.start)?;
     for t in 1..=o.batches {
         let Some(batch) = sampler.next_batch(o.batch_size, &pool, stop)? else {
             return Ok(None);
         };
+        let size = batch.deals.len();
+        accepted += size as u64;
         let play = |p: Position, h: usize, w: &mut [f64]| book.current(p.history(), h as u8, w);
         // Lane boundaries and reduction order are independent of worker count.
         use rayon::prelude::*;
@@ -198,12 +259,16 @@ pub fn train_with_progress(
                 .enumerate()
                 .try_for_each(|(i, trace)| {
                     trace.visits.clear();
-                    for j in i * o.batch_size / lanes..(i + 1) * o.batch_size / lanes {
+                    for j in i * size / lanes..(i + 1) * size / lanes {
                         if stop.load(Ordering::Relaxed) {
                             break;
                         }
                         let proposal = batch.proposals.start + j as u64;
+                        let first = trace.visits().len();
                         for player in 0..seats {
+                            if root.state.active & (1 << player) == 0 {
+                                continue;
+                            }
                             trace.append(
                                 root,
                                 &batch.deals[j],
@@ -211,6 +276,9 @@ pub fn train_with_progress(
                                 action_seed(o.seed, proposal, player),
                                 &play,
                             )?;
+                        }
+                        if batch.weights[j] != 1. {
+                            trace.scale(first, batch.weights[j]);
                         }
                     }
                     Ok::<_, &'static str>(())
@@ -220,19 +288,32 @@ pub fn train_with_progress(
             if stop.load(Ordering::Relaxed) {
                 return Ok(None);
             }
+            // Fixed proposal denominator. A rejected deal contributes
+            // zero changes. Even an empty batch has the full average weight.
             book.add(trace, &mut ids, t, o.batch_size)?;
             visits += trace.visits().len() as u64;
         }
         progress(Progress {
             batch: t,
+            accepted,
             deals: u64::from(t) * o.batch_size as u64,
             rows: book.len(),
             visits,
         });
     }
-    Ok((!stop.load(Ordering::Relaxed)).then(|| Profile {
+    if stop.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    if accepted == 0 {
+        return Err(
+            "No compatible private hands. Increase the deal count or shorten the line.".into(),
+        );
+    }
+    Ok(Some(Profile {
         game: game.clone(),
         options: o,
         book,
+        fixed,
+        accepted,
     }))
 }
