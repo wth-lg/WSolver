@@ -13,7 +13,7 @@ pub struct Exercise<const N: usize = 5> {
     pub questions: [Question; N],
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Question {
     pub hand: usize,
     pub probability: f64,

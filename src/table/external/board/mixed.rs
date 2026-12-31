@@ -33,7 +33,20 @@ impl FlopDrill {
         &self,
         template: &Board,
         stop: &AtomicBool,
+        report: impl FnMut(usize, Progress),
+    ) -> Result<Option<Mixed>, String> {
+        self.stream(template, stop, report, |_, _, _| {})
+    }
+
+    /// Deliver questions in order after both checks, before training
+    /// the next flop. If canceled, completed questions remain usable,
+    /// but there is no full set to summarize.
+    pub fn stream(
+        &self,
+        template: &Board,
+        stop: &AtomicBool,
         mut report: impl FnMut(usize, Progress),
+        mut ready: impl FnMut(usize, [Card; 3], &Question),
     ) -> Result<Option<Mixed>, String> {
         if template.cards().len() != 3 {
             return Err("Choose a flop decision for mixed practice.".into());
@@ -86,7 +99,14 @@ impl FlopDrill {
             let [a, b, c] = item.starts;
             starts[i] = [fit.plan().start(), a, b, c];
             let [q] = item.questions;
+            if stop.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            ready(i, flop, &q);
             questions.push(q);
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
         }
         let questions = questions
             .try_into()
