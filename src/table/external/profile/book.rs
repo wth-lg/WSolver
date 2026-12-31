@@ -69,13 +69,18 @@ pub(super) struct Book {
 }
 
 impl Book {
-    pub fn new(rule: Rule, batches: u32, bytes: usize) -> Result<Self, &'static str> {
+    pub fn layout(bytes: usize) -> Result<(usize, usize, usize), &'static str> {
         // At most two thirds full. Entries are one-based indexes.
         let n = bytes / (size_of::<Row>() + 3 * size_of::<u32>());
         if n < 2 || n >= u32::MAX as usize {
             return Err("Choose a larger preflop memory budget.");
         }
         let count = (n * 3).div_ceil(2).next_power_of_two();
+        Ok((n, count, n * size_of::<Row>() + count * size_of::<u32>()))
+    }
+
+    pub fn new(rule: Rule, batches: u32, bytes: usize) -> Result<Self, &'static str> {
+        let (n, count, _) = Self::layout(bytes)?;
         let mut slots = Vec::new();
         let mut rows = Vec::new();
         slots

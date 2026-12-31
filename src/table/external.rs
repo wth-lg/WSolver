@@ -2,7 +2,9 @@
 //! action history and state. No private cards or future boards are visible.
 
 mod profile;
-pub use profile::{Class, Decision, Options, Profile, Rule, train};
+pub use profile::{
+    Class, Decision, Options, Plan, Profile, Progress, Rule, train, train_with_progress,
+};
 mod trace;
 pub use trace::{Trace, Visit};
 

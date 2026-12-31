@@ -2,6 +2,7 @@
 //! profile per batch, with counterfactual changes for every player.
 //! No postflop bets, rake, or claim of multi-player convergence.
 mod book;
+mod plan;
 use super::{History, Position, Trace, Visit, trace::ACTIONS};
 pub use crate::table::late::Rule;
 use crate::table::{
@@ -10,6 +11,7 @@ use crate::table::{
     heads_up::CLASSES,
 };
 use book::Book;
+pub use plan::{Plan, Progress};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const STACK: usize = 1 << 20;
@@ -147,41 +149,27 @@ fn action_seed(seed: u64, proposal: u64, seat: usize) -> u64 {
 /// Batched simultaneous updates. Each proposal gives all seats the
 /// same private hands and showdown, with separate opponent draws.
 pub fn train(game: &Game, o: Options, stop: &AtomicBool) -> Result<Option<Profile>, String> {
+    train_with_progress(game, o, stop, |_| {})
+}
+
+pub fn train_with_progress(
+    game: &Game,
+    o: Options,
+    stop: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+) -> Result<Option<Profile>, String> {
     if stop.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let root = Position::new(game)?;
-    if root.actor().is_none() {
-        return Err("No decisions remain after the posts.".into());
-    }
-    if !(1..=16).contains(&o.threads)
-        || !(1..=100000).contains(&o.batches)
-        || !(1..=8192).contains(&o.batch_size)
-        || !(8..=2048).contains(&o.max_memory_mb)
-    {
-        return Err(
-            "Use 1–16 workers, 1–100000 batches, 1–8192 deals per batch and 8–2048 MiB.".into(),
-        );
-    }
-    let count = u64::from(o.batches) * o.batch_size as u64;
-    if count > 20_000_000 || o.start > (1 << 31) - count {
-        return Err("Use up to 20 million deals ending within the first 2^31 positions.".into());
-    }
+    let Plan {
+        lanes,
+        capacity,
+        bytes,
+        ..
+    } = Plan::new(game, o)?;
     let seats = game.stacks.len();
-    let lanes = o.batch_size.div_ceil(128).min(8);
-    let capacity = (o.batch_size.div_ceil(lanes) * seats * 12).clamp(1024, 262144);
-    // Include all 1,326 combinations per seat retained by the sampler
-    // and scratch space for parsing its one unrestricted starting range.
-    let ranges = (seats + 1) * 1326 * size_of::<(u16, f32)>() + (128 << 10);
-    let buffers = ranges
-        + STACK * o.threads
-        + o.batch_size * size_of::<Sample>()
-        + capacity * size_of::<u32>()
-        + lanes * (size_of::<Trace>() + capacity * size_of::<Visit>())
-        + o.rule.prefix_len(o.batches) * size_of::<f64>();
-    let bytes = (o.max_memory_mb << 20)
-        .checked_sub(buffers)
-        .ok_or("Reduce the batch size or allow more training memory.")?;
+    let root = Position::new(game)?;
+    let mut visits = 0;
     let mut book = Book::new(o.rule, o.batches, bytes)?;
     let mut traces = (0..lanes)
         .map(|_| Trace::new(capacity))
@@ -229,7 +217,14 @@ pub fn train(game: &Game, o: Options, stop: &AtomicBool) -> Result<Option<Profil
                 return Ok(None);
             }
             book.add(trace, &mut ids, t, o.batch_size)?;
+            visits += trace.visits().len() as u64;
         }
+        progress(Progress {
+            batch: t,
+            deals: u64::from(t) * o.batch_size as u64,
+            rows: book.len(),
+            visits,
+        });
     }
     Ok((!stop.load(Ordering::Relaxed)).then(|| Profile {
         game: game.clone(),

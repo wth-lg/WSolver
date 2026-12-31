@@ -1,0 +1,74 @@
+use super::{Book, Game, Options, Position, STACK, Sample, Trace, Visit};
+
+/// Allocation bounds checked before the first deal. The sparse table may
+/// still fill up. A fit never evicts earlier decisions to make room.
+#[derive(Clone, Copy, Debug)]
+pub struct Plan {
+    /// Principal buffers and worker stacks, excluding allocator and runtime overhead.
+    pub reserved_bytes: usize,
+    /// Number of distinct (public position, starting class) keys.
+    pub max_rows: usize,
+    /// Total preflop proposals in this fit.
+    pub deals: u64,
+    pub(super) bytes: usize,
+    pub(super) capacity: usize,
+    pub(super) lanes: usize,
+}
+
+impl Plan {
+    pub fn new(game: &Game, o: Options) -> Result<Self, String> {
+        let root = Position::new(game)?;
+        if root.actor().is_none() {
+            return Err("No decisions remain after the posts.".into());
+        }
+        if !(1..=16).contains(&o.threads)
+            || !(1..=100000).contains(&o.batches)
+            || !(1..=8192).contains(&o.batch_size)
+            || !(8..=2048).contains(&o.max_memory_mb)
+        {
+            return Err(
+                "Use 1–16 workers, 1–100000 batches, 1–8192 deals per batch and 8–2048 MiB.".into(),
+            );
+        }
+        let count = u64::from(o.batches) * o.batch_size as u64;
+        if count > 20_000_000 || o.start > (1 << 31) - count {
+            return Err(
+                "Use up to 20 million deals ending within the first 2^31 positions.".into(),
+            );
+        }
+        let seats = game.stacks.len();
+        let lanes = o.batch_size.div_ceil(128).min(8);
+        let capacity = (o.batch_size.div_ceil(lanes) * seats * 12).clamp(1024, 262144);
+        // Include all 1,326 combinations per seat retained by the sampler
+        // and scratch space for parsing its one unrestricted starting range.
+        let ranges = (seats + 1) * 1326 * size_of::<(u16, f32)>() + (128 << 10);
+        let buffers = ranges
+            + STACK * o.threads
+            + o.batch_size * size_of::<Sample>()
+            + capacity * size_of::<u32>()
+            + lanes * (size_of::<Trace>() + capacity * size_of::<Visit>())
+            + o.rule.prefix_len(o.batches) * size_of::<f64>();
+        let bytes = (o.max_memory_mb << 20)
+            .checked_sub(buffers)
+            .ok_or("Reduce the batch size or allow more training memory.")?;
+        let (max_rows, _, table) = Book::layout(bytes)?;
+        Ok(Self {
+            reserved_bytes: buffers + table,
+            max_rows,
+            deals: count,
+            lanes,
+            capacity,
+            bytes,
+        })
+    }
+}
+
+/// A completed batch, reported by the coordinating thread. A visit
+/// counts one traverser's counterfactual update at one public position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    pub batch: u32,
+    pub deals: u64,
+    pub rows: usize,
+    pub visits: u64,
+}
