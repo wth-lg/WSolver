@@ -33,6 +33,11 @@ impl Group {
 pub(super) struct Round {
     group: Option<Group>,
     work: Work<Exercise>,
+    attempt: Attempt,
+}
+
+#[derive(Default)]
+pub(super) struct Attempt {
     answers: [Option<usize>; 5],
     current: usize,
     reviewing: Option<usize>,
@@ -43,9 +48,7 @@ impl Round {
         Self {
             group: None,
             work: Work::Done(Box::new(set)),
-            answers: [None; 5],
-            current: 0,
-            reviewing: None,
+            attempt: Attempt::default(),
         }
     }
 }
@@ -75,9 +78,7 @@ impl Study {
         self.drill = Some(Round {
             group,
             work,
-            answers: [None; 5],
-            current: 0,
-            reviewing: None,
+            attempt: Attempt::default(),
         });
     }
 
@@ -95,9 +96,7 @@ impl Study {
             || title.clone(),
         );
         let msg = "Drawing five hands from this player’s range and checking each move on two sets of deals…";
-        if round.reviewing.is_some() && key(ui, Key::Escape) {
-            round.reviewing = None;
-            ui.ctx().request_discard("Return to board summary");
+        if round.attempt.leave_review(ui) {
             return;
         }
         if round.work.update(ui, head, area, msg, "Back to prices") {
@@ -108,41 +107,78 @@ impl Study {
         let Work::Done(set) = &round.work else {
             return;
         };
-        if round.current == 5 && round.reviewing.is_none() {
-            let board = self.fit.policy().board();
-            let node = board.tree().node(self.prices.index).unwrap();
+        let view = View {
+            board: self.fit.policy().board(),
+            index: self.prices.index,
+            actions: &self.prices.actions,
+            questions: &set.questions,
+            draws: set.draws,
+        };
+        if round.attempt.show(ui, head, area, view) {
+            self.set += 1;
+            let group = round.group.clone();
+            self.new_set(group);
+        }
+    }
+}
+
+pub(super) struct View<'a> {
+    pub board: &'a Board,
+    pub index: usize,
+    pub actions: &'a [Move],
+    pub questions: &'a [Question; 5],
+    pub draws: u32,
+}
+
+impl Attempt {
+    pub(super) fn leave_review(&mut self, ui: &Ui) -> bool {
+        if self.reviewing.is_some() && key(ui, Key::Escape) {
+            self.reviewing = None;
+            ui.ctx().request_discard("Return to board summary");
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, view: View<'_>) -> bool {
+        let View {
+            board,
+            index,
+            actions,
+            questions,
+            draws,
+        } = view;
+        let node = board.tree().node(index).unwrap();
+        let player = node.actor().unwrap();
+        if self.current == 5 && self.reviewing.is_none() {
             match summary::show(
                 ui,
                 area,
-                set,
-                &round.answers,
+                questions,
+                &self.answers,
                 node,
-                &self.prices.actions,
+                actions,
                 board.cards(),
             ) {
-                Some(summary::Pick::Hand(j)) => round.reviewing = Some(j),
+                Some(summary::Pick::Hand(j)) => self.reviewing = Some(j),
                 Some(summary::Pick::Retry) => {
-                    round.current = 0;
-                    round.answers = [None; 5];
+                    self.current = 0;
+                    self.answers = [None; 5];
                 }
-                Some(summary::Pick::New) => {
-                    self.set += 1;
-                    let group = round.group.clone();
-                    self.new_set(group);
-                }
-                None => return,
+                Some(summary::Pick::New) => return true,
+                None => return false,
             }
             ui.ctx().request_discard("Review this board exercise");
-            return;
+            return false;
         }
-        let i = round.reviewing.unwrap_or(round.current);
-        let question = &set.questions[i];
-        let chosen = round.answers[i];
+        let i = self.reviewing.unwrap_or(self.current);
+        let question = &questions[i];
+        let chosen = self.answers[i];
         let info = format!("Hand {} of 5", i + 1);
         let start = head.center() - vec2(109., 0.);
         label(ui, start, &info, 15., TEXT);
         for j in 0..5 {
-            let color = if round.answers[j].is_some() {
+            let color = if self.answers[j].is_some() {
                 MINT
             } else if i == j {
                 TEXT
@@ -155,10 +191,7 @@ impl Study {
                 color,
             );
         }
-        let p = &self.prices;
-        let board = self.fit.policy().board();
-        let node = board.tree().node(p.index).unwrap();
-        let seat = seat(board.line().game().stacks.len(), p.seat);
+        let seat = seat(board.line().game().stacks.len(), player);
         let who = format!("Your seat    ·    {seat}");
         let pot = amount(node.committed().iter().copied().map(u64::from).sum::<u64>());
         let left = area.with_max_x(area.left() + area.width() * 0.46);
@@ -187,8 +220,8 @@ impl Study {
         deal(&cards, w * 0.7 + 22.);
         ui.painter()
             .text(center, Align2::CENTER_CENTER, "Your hand", bold(14.), MINT);
-        let paid = amount(node.committed()[p.seat]);
-        let behind = amount(board.line().game().stacks[p.seat] - node.committed()[p.seat]);
+        let paid = amount(node.committed()[player]);
+        let behind = amount(board.line().game().stacks[player] - node.committed()[player]);
         let chips = format!("{paid} bb invested    ·    {behind} bb behind");
         label(ui, b.left_bottom() - vec2(0., 66.), &chips, 15., TEXT);
         let scope = if board.cards().len() == 5 {
@@ -206,8 +239,8 @@ impl Study {
         });
         let b = right_box.shrink(22.);
         if let Some(m) = chosen {
-            answer::show(ui, b, question, m, node, &p.actions, set.draws);
-            let next = if round.reviewing.is_some() {
+            answer::show(ui, b, question, m, node, actions, draws);
+            let next = if self.reviewing.is_some() {
                 "Back to results"
             } else if i == 4 {
                 "See results"
@@ -215,23 +248,33 @@ impl Study {
                 "Next hand"
             };
             if button(ui, b.with_min_y(b.bottom() - 46.), next, Some(MINT)) || key(ui, Key::N) {
-                if round.reviewing.take().is_none() {
-                    round.current += 1;
+                if self.reviewing.take().is_none() {
+                    self.current += 1;
                 }
                 ui.ctx().request_discard("Advance board exercise");
             }
-        } else if let Some(m) = choose(ui, b, node, &p.actions) {
-            round.answers[i] = Some(m);
+        } else if let Some(m) = choose(ui, b, node, actions) {
+            self.answers[i] = Some(m);
             ui.ctx().request_discard("Show first response");
         }
+        false
     }
 }
 
 fn choose(ui: &Ui, b: Rect, node: Node<'_>, actions: &[Move]) -> Option<usize> {
     let title = "What would you do?";
     heading(ui, b.min + vec2(0., 14.), title, 21., TEXT);
-    let prompt = "Choose a move or press its number. Your first choice counts.";
-    paragraph(ui, b.with_min_y(b.top() + 51.), prompt, MUTED);
+    let player = node.actor().unwrap();
+    let cost = if let Ok(call) = node.play(player, Move::Call) {
+        format!(
+            "{} bb to call.",
+            amount(call.committed()[player] - node.committed()[player])
+        )
+    } else {
+        "Checking is free.".into()
+    };
+    let prompt = format!("{cost} Pick a move or press its number. Your first choice counts.");
+    paragraph(ui, b.with_min_y(b.top() + 51.), &prompt, MUTED);
     readout(ui, b.with_max_y(b.top() + 110.), "board exercise", || {
         format!("{title} {prompt}")
     });
