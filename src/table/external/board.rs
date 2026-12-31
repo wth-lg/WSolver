@@ -4,7 +4,9 @@
 //! not change that fit or guarantee safe subgame replacement.
 
 mod advance;
+mod rebuild;
 mod setup;
+pub use rebuild::Rebuilt;
 pub use setup::{BoardStudy, RoundSetup};
 mod response;
 pub use response::{Checkup, Deviation, Duel};
