@@ -62,14 +62,33 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
         || "No measured strategy".into(),
         |(i, v)| format!("{}   {}", desc(i), percent(*v)),
     );
-    heading(ui, pos(99.), &headline, 19., MINT);
+    let worst = (0..a.decision.actions.len())
+        .filter_map(|i| values.fallback(i))
+        .fold(0., f64::max);
+    let preview = spot.line.is_empty() && a.profile.options().batches <= 64;
+    let caution = preview || row.updates < 8 || worst >= 0.01;
+    heading(
+        ui,
+        pos(99.),
+        &headline,
+        19.,
+        if caution { GOLD } else { MINT },
+    );
     let visits = format!("{} visits across {} batches", row.visits, row.updates);
     label(ui, pos(127.), &visits, 14., MUTED);
     let note=match popular{
+       Some(_) if preview=>"Opening preview. Early frequencies can change sharply. Choose more batches in Solve options before using these prices.".into(),
+       Some(_) if row.updates<8=>"This hand has fewer than eight updates. Its mix may change sharply. Try more batches in Solve options.".into(),
+       Some(_) if worst>=0.01=>{
+           let action=(0..a.decision.actions.len()).max_by(|&j,&k|values.fallback(j).unwrap().total_cmp(&values.fallback(k).unwrap())).unwrap();
+           format!("{} used untrained replies on {} of deals. The price can change as later players learn. Try more batches.",desc(action),percent(worst))
+       }
        Some((i,_)) if i>0 && a.decision.actions[0]==Move::Fold=>{
            let v=values.difference(i,0).unwrap();
-           format!("The most common move changes your return by {} bb compared with folding. The {} bb you paid is already in the pot.",price(v.mean/2.),amount(paid))
+           let cost=if paid==0{"You have no chips in yet. Both price columns agree.".into()}else{format!("You already paid {} bb. Folding gives that up.",amount(paid))};
+           format!("{} changes your return by {} bb compared with folding. {cost}",desc(i),price(v.mean/2.))
        },
+       Some(_) if paid==0=>"You have no chips in yet. Folding costs nothing. Both price columns include the cost of your next move.".into(),
        Some(_)=>format!("From here ignores the {} bb already in the pot from your stack. Whole hand counts it. The cost of each choice is included.",amount(paid)),
        None=>"The solver did not observe this starting hand here. The prices below test each action without recommending a mix.".into(),
     };
@@ -95,10 +114,15 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
         if a.stages.len() == 1 { "" } else { "s" }
     );
     heading(ui, inner.min + vec2(0., 10.), &title, 15., TEXT);
-    let detail = format!(
-        "Unseen hands used equal choices for up to {:.3}% of an earlier move.\n\nPlayers check to showdown after preflop. No rake.",
-        100. * a.fallback
-    );
+    let first = if spot.line.is_empty() {
+        "Each pair of cards starts equally likely. Repricing keeps the strategy fixed.".into()
+    } else {
+        format!(
+            "Unseen hands used equal choices for up to {:.3}% of an earlier move.",
+            100. * a.fallback
+        )
+    };
+    let detail = format!("{first}\n\nPlayers check to showdown after preflop. No rake.");
     paragraph(ui, inner.with_min_y(inner.top() + 31.), &detail, MUTED);
     readout(ui, box_r, "preflop fits", || format!("{title}. {detail}"));
     let inside = table.shrink(18.);
@@ -171,9 +195,6 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
         values.samples % 1000
     );
     heading(ui, foot.min + vec2(0., 12.), &caption, 16., TEXT);
-    let worst = (0..a.decision.actions.len())
-        .filter_map(|i| values.fallback(i))
-        .fold(0., f64::max);
     let extra = format!(
         "Range weights hands by how often they reach this spot. {:.4}% has no measured choice. Error covers deal sampling only.",
         a.check.chart.unobserved * 100.
