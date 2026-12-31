@@ -15,6 +15,8 @@ pub struct ClassPrice {
     pub combinations: u8,
     /// Estimated probability of this class at this decision.
     pub probability: f64,
+    /// Updates with a measured strategy for this decision, zero if unknown.
+    pub updates: u32,
     pub values: Values,
 }
 
@@ -67,6 +69,7 @@ impl Pricing<'_> {
                     Ok(values.map(|values| ClassPrice {
                         representative: id,
                         combinations: n,
+                        updates: 0,
                         probability: f64::from(n) * prior[h] * values.removal,
                         values,
                     }))
@@ -88,6 +91,7 @@ impl Pricing<'_> {
         for (row, hand) in self.decision.classes.iter().zip(&mut hands) {
             hand.probability /= total;
             if let Some(mix) = row.strategy() {
+                hand.updates = row.updates;
                 for (p, x) in frequencies.iter_mut().zip(mix) {
                     *p += hand.probability * x;
                 }
@@ -101,5 +105,40 @@ impl Pricing<'_> {
             frequencies,
             unobserved,
         }))
+    }
+}
+
+impl Chart {
+    /// Classes available for a five-hand practice round and their share
+    /// of this decision. Eight updates is a teaching filter only.
+    pub fn practice_coverage(&self) -> (usize, f64) {
+        self.hands
+            .iter()
+            .filter(|h| h.updates >= 8 && h.probability > 0.)
+            .fold((0, 0.), |(n, p), h| (n + 1, p + h.probability))
+    }
+
+    /// Sample classes in proportion to their remaining reach. The seed
+    /// orders questions only. It never affects training or prices.
+    pub fn practice_five(&self, seed: u64) -> Result<[usize; 5], &'static str> {
+        if self.hands.len() != CLASSES
+            || self
+                .hands
+                .iter()
+                .any(|h| !(0.0..=1.0).contains(&h.probability))
+        {
+            return Err("Practice needs a valid preflop range.");
+        }
+        let mut weights: [f64; CLASSES] = std::array::from_fn(|i| {
+            let h = &self.hands[i];
+            if h.updates >= 8 { h.probability } else { 0. }
+        });
+        let mut rng = crate::play::Random(seed);
+        let mut order = [0; 5];
+        for i in &mut order {
+            *i=rng.pick(weights.iter().copied()).map_err(|_|"Fewer than five hands have eight updates here. Try more batches in Solve options.")?;
+            weights[*i] = 0.;
+        }
+        Ok(order)
     }
 }
