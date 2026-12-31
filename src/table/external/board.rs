@@ -5,7 +5,9 @@
 
 mod advance;
 mod flops;
+mod mixed;
 pub use flops::Flops;
+pub use mixed::{FlopDrill, Mixed};
 mod rebuild;
 mod setup;
 pub use rebuild::Rebuilt;
