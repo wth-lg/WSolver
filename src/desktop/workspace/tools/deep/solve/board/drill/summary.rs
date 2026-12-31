@@ -10,7 +10,7 @@ pub(super) enum Pick {
 pub(super) fn show(
     ui: &Ui,
     area: Rect,
-    set: &Exercise,
+    questions: &[Question; 5],
     answers: &[Option<usize>; 5],
     node: Node<'_>,
     actions: &[Move],
@@ -35,7 +35,7 @@ pub(super) fn show(
     let mut ahead = 0;
     let mut behind = 0;
     for i in 0..5 {
-        let q = &set.questions[i];
+        let q = &questions[i];
         let m = answers[i].unwrap();
         let a = prices::name(node, actions[m]);
         let result = q.assess(m);
