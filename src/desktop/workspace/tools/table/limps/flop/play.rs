@@ -4,7 +4,7 @@ mod showdown;
 pub(super) mod spot;
 mod streets;
 mod table;
-mod timeline;
+pub(super) mod timeline;
 use deal::Next;
 mod review;
 use super::Screen;

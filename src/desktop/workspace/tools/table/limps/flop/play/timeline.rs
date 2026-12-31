@@ -24,7 +24,7 @@ impl Entry {
     }
 }
 
-pub(super) struct Log {
+pub(in super::super) struct Log {
     entries: Vec<Entry>,
     current: usize,
     hero: usize,
@@ -34,7 +34,7 @@ pub(super) struct Log {
 }
 
 impl Log {
-    pub(super) fn new(start: &Flop, h: &Practice, flop: [u8; 3]) -> Self {
+    fn before(start: &Flop, hero: usize, pair: [u8; 2], board: Vec<u8>) -> Self {
         let g = start.game();
         let mut paid = [g.ante; 6];
         let mut blind = [0; 6];
@@ -46,9 +46,9 @@ impl Log {
         let mut log = Self {
             entries: Vec::new(),
             current: 0,
-            hero: h.hero(),
-            pair: h.cards(h.hero()).unwrap(),
-            board: [&flop[..], &h.board()[3..]].concat(),
+            hero,
+            pair,
+            board,
             stacks: std::array::from_fn(|i| g.stacks[i]),
         };
         let mut rounds = start.completed_rounds();
@@ -58,6 +58,21 @@ impl Log {
             log.round(i + 1, e.paid, e.live, [0; 6], line);
         }
         debug_assert_eq!(log.entries.last().unwrap().paid, *start.committed());
+        log
+    }
+    pub(in super::super) fn turn(start: &Flop, pair: [u8; 2], board: [u8; 4]) -> Self {
+        let mut log = Self::before(start, start.first(), pair, board.to_vec());
+        log.round(2, *start.committed(), start.live_mask(), [0; 6], &[]);
+        log.current = log.entries.len() - 1;
+        log
+    }
+    pub(in super::super) fn reopen(&mut self, pair: [u8; 2]) {
+        self.pair = pair;
+        self.current = self.entries.len() - 1;
+    }
+    pub(super) fn new(start: &Flop, h: &Practice, flop: [u8; 3]) -> Self {
+        let board = [&flop[..], &h.board()[3..]].concat();
+        let mut log = Self::before(start, h.hero(), h.cards(h.hero()).unwrap(), board);
         for (i, line) in h
             .past()
             .map(|(_, line)| line)
@@ -125,7 +140,7 @@ impl Log {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, row: Rect, left: Rect, side: Rect) -> bool {
+    pub(in super::super) fn show(&mut self, ui: &Ui, row: Rect, left: Rect, side: Rect) -> bool {
         let old = self.current;
         if button(ui, row.with_min_x(row.right() - 151.), "Back to hand", None)
             || key(ui, Key::Escape)
