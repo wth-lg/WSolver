@@ -6,11 +6,11 @@ use crate::{play::Random, table::external::Signal};
 use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, PartialEq)]
-pub struct Exercise {
+pub struct Exercise<const N: usize = 5> {
     /// Proposal starts for selection, first scoring and second scoring.
     pub starts: [u64; 3],
     pub draws: u32,
-    pub questions: [Question; 5],
+    pub questions: [Question; N],
 }
 
 #[derive(Debug, PartialEq)]
@@ -44,6 +44,14 @@ impl Analysis {
         seed: u64,
         include: impl Fn(usize) -> bool,
     ) -> Result<[usize; 5], &'static str> {
+        self.select(seed, include)
+    }
+
+    fn select<const N: usize>(
+        &self,
+        seed: u64,
+        include: impl Fn(usize) -> bool,
+    ) -> Result<[usize; N], &'static str> {
         let mut rng = Random(seed);
         let mut weights = [0.; COMBOS];
         for (i, v) in self.hands() {
@@ -51,9 +59,9 @@ impl Analysis {
                 weights[i] = v.probability;
             }
         }
-        let mut hands = [0; 5];
+        let mut hands = [0; N];
         for h in &mut hands {
-            *h=rng.pick(weights.iter().copied()).map_err(|_|"Fewer than five hands reached this selection. Try a broader group or an earlier move.")?;
+            *h=rng.pick(weights.iter().copied()).map_err(|_|if N==1 {"No hand reached this selection. Choose an earlier move."}else{"Fewer than five hands reached this selection. Try a broader group or an earlier move."})?;
             weights[*h] = 0.;
         }
         Ok(hands)
@@ -85,6 +93,29 @@ impl Fit {
         stop: &AtomicBool,
         include: impl Fn(usize) -> bool,
     ) -> Result<Option<Exercise>, String> {
+        self.exercise(index, round, draws, stop, include)
+    }
+
+    /// Select just one question, even in a range smaller than five.
+    /// Reusing a round gives the first hand in the corresponding exercise.
+    pub fn practice_one(
+        &self,
+        index: usize,
+        round: u32,
+        draws: u32,
+        stop: &AtomicBool,
+    ) -> Result<Option<Exercise<1>>, String> {
+        self.exercise(index, round, draws, stop, |_| true)
+    }
+
+    fn exercise<const N: usize>(
+        &self,
+        index: usize,
+        round: u32,
+        draws: u32,
+        stop: &AtomicBool,
+        include: impl Fn(usize) -> bool,
+    ) -> Result<Option<Exercise<N>>, String> {
         if !(256..=8192).contains(&draws) {
             return Err("Use 256 through 8192 draws per practice check.".into());
         }
@@ -103,7 +134,7 @@ impl Fit {
         };
         let seed =
             self.policy().board().line().stream().0 ^ a.start ^ (index as u64).rotate_left(32);
-        let ids = a.practice_matching(seed, include)?;
+        let ids = a.select(seed, include)?;
         let mut questions = ids.map(|hand| Question {
             hand,
             probability: a.hand(hand).unwrap().probability,
