@@ -1,0 +1,206 @@
+use super::super::{
+    class_index, combo_index,
+    result::{percent, price},
+};
+use super::*;
+use crate::desktop::{model::class, workspace::tools::table::hands::Grid};
+use chop_solver::equity::combo_cards;
+use wsolver::table::external::board::{Analysis, Policy};
+
+#[derive(Default)]
+struct Row {
+    freq: Vec<f64>,
+    mass: f64,
+    hands: Vec<usize>,
+}
+
+pub(super) struct Chart {
+    groups: Vec<Row>,
+    class: usize,
+    chosen: usize,
+    total: usize,
+    focus: bool,
+}
+
+impl Chart {
+    pub(super) fn new(p: &Analysis, hand: [Card; 2]) -> Self {
+        let mut groups = (0..169).map(|_| Row::default()).collect::<Vec<_>>();
+        let mut total = 0;
+        for (h, v) in p.hands() {
+            let row = &mut groups[class_index(h).unwrap()];
+            row.hands.push(h);
+            row.mass += v.probability;
+            row.freq.resize(p.actions.len(), 0.);
+            for (sum, &x) in row.freq.iter_mut().zip(v.strategy()) {
+                *sum += v.probability * x;
+            }
+            total += 1;
+        }
+        for row in &mut groups {
+            for v in &mut row.freq {
+                *v /= row.mass;
+            }
+            row.hands.sort_unstable_by(|&a, &b| {
+                p.hand(b)
+                    .unwrap()
+                    .probability
+                    .total_cmp(&p.hand(a).unwrap().probability)
+                    .then_with(|| b.cmp(&a))
+            });
+        }
+        let id = combo_index(hand[0], hand[1]);
+        let class = class_index(id).unwrap();
+        let chosen = groups[class]
+            .hands
+            .iter()
+            .position(|&h| h == id)
+            .unwrap_or(0);
+        Self {
+            groups,
+            class,
+            chosen,
+            total,
+            focus: true,
+        }
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        head: Rect,
+        area: Rect,
+        hand: &mut [Card; 2],
+        policy: &Policy,
+        p: &Analysis,
+    ) -> Option<bool> {
+        heading(ui, head.left_center(), "Browse hands", 19., TEXT);
+        if button(
+            ui,
+            head.with_min_x(head.right() - 160.),
+            "Keep current",
+            None,
+        ) || key(ui, Key::Escape)
+            || key(ui, Key::G)
+        {
+            return Some(false);
+        }
+        let mid = area.left() + area.width() * 0.535;
+        let left = area.with_max_x(mid - 6.);
+        let detail = area.with_min_x(mid + 6.);
+        panel(ui, left);
+        panel(ui, detail);
+        let g = left.shrink(16.);
+        let prev = self.class;
+        let grid = Grid {
+            actions: &p.actions,
+            focus: self.focus,
+            pool: None,
+        };
+        grid.draw(ui, g.with_max_y(g.bottom() - 40.), &mut self.class, |i| {
+            let row = &self.groups[i];
+            (row.mass > 0.).then_some(row.freq.as_slice())
+        });
+        self.focus = false;
+        if self.class != prev {
+            self.chosen = 0;
+            ui.ctx().request_discard("Inspect another group");
+        }
+        let total = format!(
+            "{} two-card hands    ·    Select a square to see its suits",
+            self.total
+        );
+        label(ui, g.left_bottom() - vec2(0., 12.), &total, 14., MUTED);
+        let row = &self.groups[self.class];
+        let b = detail.shrink(18.);
+        let at = |y| b.min + vec2(0., y);
+        let title = class(self.class);
+        let count = row.hands.len();
+        let weight = format!("{} of the range", percent(row.mass));
+        heading(ui, at(13.), &title, 22., TEXT);
+        right(ui, b.right_top() + vec2(0., 12.), &weight, 15., MINT);
+        let board = policy.board();
+        let who = seat(board.line().game().stacks.len(), p.seat);
+        let sets = format!("{who}    ·    {count} available");
+        label(ui, at(48.), &sets, 15., MUTED);
+        let explain =
+            "Bars combine the suits in proportion to how often each hand reaches this point.";
+        paragraph(ui, b.with_min_y(b.top() + 72.), explain, TEXT);
+        readout(
+            ui,
+            b.with_max_y(b.top() + 119.),
+            "available combinations",
+            || {
+                format!(
+                    "{total}. {title}. {weight}. {sets}. Board {}. {explain}",
+                    card_names(board.cards())
+                )
+            },
+        );
+        if count == 0 {
+            let why = "No compatible cards in this group reached the decision on these deals. Choose another square.";
+            paragraph(ui, b.with_min_y(b.top() + 154.), why, MUTED);
+            readout(ui, b.with_min_y(b.top() + 148.), "no suits", || why.into());
+            return None;
+        }
+        let field = b.with_min_y(b.top() + 126.).with_max_y(b.bottom() - 103.);
+        let dx = (field.width() + 6.) / 4.;
+        let dy = ((field.height() + 6.) / 3.).min(112.);
+        for (i, &id) in row.hands.iter().enumerate() {
+            let cards = combo_cards(id);
+            let r = rect(
+                field.left() + dx * (i % 4) as f32,
+                field.top() + dy * (i / 4) as f32,
+                dx - 6.,
+                dy - 6.,
+            );
+            let hit = hit(ui, r, ("board combo", id));
+            hit.widget_info(|| {
+                WidgetInfo::labeled(
+                    Role::Button,
+                    true,
+                    format!("Inspect {}", card_names(&cards)),
+                )
+            });
+            if hit.clicked() {
+                self.chosen = i;
+                ui.ctx().request_discard("Select exact suits");
+            }
+            ui.painter().rect_filled(r, 9, WELL);
+            if i == self.chosen || hit.has_focus() || hit.hovered() {
+                outline(ui, r, 9, if i == self.chosen { MINT } else { TEXT });
+            }
+            let w = ((r.width() - 16.) / 2.).min((r.height() - 13.) * 0.71);
+            for (j, c) in cards.into_iter().enumerate() {
+                let center = r.center() + vec2((w + 5.) * (j as f32 - 0.5), 0.);
+                card(ui, Rect::from_center_size(center, vec2(w, 1.4 * w)), c);
+            }
+        }
+        let id = row.hands[self.chosen];
+        let cards = combo_cards(id);
+        let v = p.hand(id).unwrap();
+        let (i, &freq) = v
+            .strategy()
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap();
+        let action = prices::name(board.tree().node(p.index).unwrap(), p.actions[i]);
+        let common = format!("{action}    ·    {}", percent(freq));
+        let value = format!("{} bb net", price(v.price(i).unwrap().ticks / 2.));
+        heading(ui, b.left_bottom() - vec2(0., 68.), &common, 17., MINT);
+        label(ui, b.left_bottom() - vec2(0., 33.), &value, 14., TEXT);
+        let text = format!("Selected {}. {common}. {value}.", card_names(&cards));
+        readout(
+            ui,
+            b.with_min_y(b.bottom() - 88.),
+            "chosen combination",
+            || text.clone(),
+        );
+        let go = rect(head.right() - 330., head.top(), 160., head.height());
+        if button(ui, go, "Use this hand", Some(MINT)) || key(ui, Key::Enter) {
+            *hand = cards;
+            return Some(true);
+        }
+        None
+    }
+}
