@@ -11,6 +11,8 @@ mod draw;
 pub use draw::{Deals, Draws};
 mod reach;
 pub use reach::{Reach, Step};
+mod price;
+pub use price::{Payoff, Pricing, Scenario};
 mod plan;
 use super::{History, Position, Trace, Visit, trace::ACTIONS};
 pub use crate::table::late::Rule;
