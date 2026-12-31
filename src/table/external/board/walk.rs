@@ -40,21 +40,6 @@ impl Change<'_> {
 }
 
 impl Policy {
-    pub(super) fn scratch_len(&self) -> usize {
-        let mut depth = 0;
-        let tree = &self.board.tree;
-        for i in 1..tree.node_count() {
-            let mut j = i;
-            let mut len = 0;
-            while j > 0 {
-                j = self.parent(j);
-                len += 1;
-            }
-            depth = depth.max(len);
-        }
-        (2 * depth + 1) * COMBOS
-    }
-
     /// Inspect one simultaneous update for a fixed ordered pair.
     /// Include the drawing correction in both root fields. A draw
     /// with no compatible hidden hands contributes zero.
@@ -65,7 +50,7 @@ impl Policy {
         proposal: u64,
         limit: usize,
     ) -> Result<Option<Change<'_>>, &'static str> {
-        let n = self.scratch_len();
+        let n = self.board.scratch_len();
         let bytes =
             (n + self.data.len()) * size_of::<f64>() + COMBOS * size_of::<Value>() + (1 << 20);
         if bytes > limit {
