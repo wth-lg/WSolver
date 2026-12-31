@@ -1,0 +1,158 @@
+//! Hold the public decision fixed. Neither the selected example
+//! hand nor the board used to preview settings blocks any cards.
+use super::pending::Work;
+use super::*;
+use std::sync::{Arc, Mutex};
+use wsolver::table::external::board::{FlopDrill, Mixed};
+
+pub(super) struct Session {
+    board: Arc<Board>,
+    job: FlopDrill,
+    work: Option<Work<Mixed>>,
+    status: Arc<Mutex<String>>,
+    attempt: drill::Attempt,
+}
+
+impl Session {
+    pub(super) fn new(board: Board, budget: Budget) -> Box<Self> {
+        let (config, n) = budget.settings(&board);
+        let job = FlopDrill {
+            set: 0,
+            index: 0,
+            config,
+            draws: n.clamp(1024, 8192),
+        };
+        Box::new(Self {
+            board: Arc::new(board),
+            job,
+            work: None,
+            status: Arc::default(),
+            attempt: drill::Attempt::default(),
+        })
+    }
+
+    fn start(&mut self) {
+        self.attempt = drill::Attempt::default();
+        let status = Arc::clone(&self.status);
+        *status.lock().unwrap() = "Dealing five flops from the preflop ranges…".to_string();
+        let board = Arc::clone(&self.board);
+        let job = self.job;
+        self.work = Some(Work::start(move |stop| {
+            let total = job.config.batches;
+            job.run(&board, stop, |i, p| {
+                let step = if p.batches == total {
+                    "Checking prices twice".to_string()
+                } else {
+                    format!("Training batch {} of {total}", p.batches)
+                };
+                *status.lock().unwrap() = format!("Flop {} of 5    ·    {step}", i + 1);
+            })?
+            .ok_or_else(|| "Practice stopped.".to_string())
+        }));
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+        let title = format!("Five flops   ·   Set {}", self.job.set + 1);
+        heading(ui, head.left_center(), &title, 19., TEXT);
+        readout(
+            ui,
+            head.with_max_x(head.left() + 245.),
+            "mixed drill",
+            || title.clone(),
+        );
+        let back = "Back to flop";
+        let Some(work) = &mut self.work else {
+            if button(ui, head.with_min_x(head.right() - 196.), back, None) || key(ui, Key::Escape)
+            {
+                return true;
+            }
+            if self.intro(ui, area) {
+                self.start();
+                ui.ctx().request_discard("Start five flops");
+            }
+            return false;
+        };
+        if self.attempt.leave_review(ui) {
+            return false;
+        }
+        let message = self.status.lock().unwrap().clone();
+        if work.update(ui, head, area, &message, back) {
+            return true;
+        }
+        if let Work::Done(set) = work {
+            let view = drill::View {
+                board: &self.board,
+                index: self.job.index,
+                actions: &set.actions,
+                questions: &set.questions,
+                draws: self.job.draws,
+                flops: Some(&set.cards),
+            };
+            if self.attempt.show(ui, head, area, view) {
+                self.job.set += 1;
+                self.start();
+                ui.ctx().request_discard("Deal the next five flops");
+            }
+        }
+        false
+    }
+
+    fn intro(&self, ui: &Ui, area: Rect) -> bool {
+        let node = self.board.tree().node(self.job.index).unwrap();
+        let n = self.board.line().game().stacks.len();
+        let player = seat(n, node.actor().unwrap());
+        let pot = amount(node.committed().iter().copied().map(u64::from).sum::<u64>());
+        let count = node.live_mask().count_ones();
+        let cfg = self.job.config;
+        let title = "One decision, five flops";
+        let who = format!("{player}    ·    Pot {pot} bb    ·    {count} live");
+        let notes=[
+            ("Keep the preflop line",format!("All {n} seats count, including folds. The cards on the previous screen do not carry over.")),
+            ("Choose one move per flop","Get a fresh board and a hand from your range each time. Only the flop allows bets. No rake.".into()),
+            ("Check the difference",format!("{} batches per flop with {}. Compare each choice on two sets of {} deals. Close calls stay ungraded.",cfg.batches,method::name(cfg.rule),self.job.draws)),
+        ];
+        panel(ui, area);
+        let b = area.shrink(26.);
+        heading(ui, b.min + vec2(0., 17.), title, 25., TEXT);
+        right(ui, b.right_top() + vec2(0., 17.), &who, 16., MINT);
+        let h = ((b.height() - 122.) / 3.).min(137.);
+        for (i, (topic, text)) in notes.iter().enumerate() {
+            let r = rect(b.left(), b.top() + 54. + h * i as f32, b.width(), h - 8.);
+            ui.painter().rect_filled(r, 12, WELL);
+            let pos = r.left_center() + vec2(32., 0.);
+            ui.painter().circle_filled(pos, 15., rgb(22, 64, 62));
+            ui.painter().text(
+                pos,
+                Align2::CENTER_CENTER,
+                (i + 1).to_string(),
+                bold(15.),
+                MINT,
+            );
+            heading(ui, r.min + vec2(65., 24.), topic, 17., TEXT);
+            paragraph(
+                ui,
+                r.shrink2(vec2(65., 0.)).with_min_y(r.top() + 46.),
+                text,
+                MUTED,
+            );
+            readout(ui, r, ("practice step", i), || format!("{topic}. {text}"));
+        }
+        readout(ui, b.with_max_y(b.top() + 48.), "exercise plan", || {
+            format!("{title}. {who}.")
+        });
+        let bar = b.with_min_y(b.bottom() - 45.);
+        label(
+            ui,
+            bar.left_center(),
+            "Runs on this Mac. You can cancel at any time.",
+            15.,
+            MUTED,
+        );
+        button(
+            ui,
+            bar.with_min_x(bar.right() - 205.),
+            "Start practice",
+            Some(MINT),
+        ) || key(ui, Key::Enter)
+    }
+}
