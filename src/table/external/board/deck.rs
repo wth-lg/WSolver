@@ -21,6 +21,12 @@ pub struct Draw {
 }
 
 impl Board {
+    /// Every legal private pair is integrated by one traversal.
+    /// Earlier folds still leave unknown cards, even heads up.
+    pub fn exact_river(&self) -> bool {
+        self.cards.len() == 5 && self.line.game.stacks.len() == 2
+    }
+
     pub fn deck(&self) -> Result<Deck<'_>, &'static str> {
         self.conditioned(&self.line.weights)
     }

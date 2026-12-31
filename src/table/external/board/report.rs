@@ -153,26 +153,44 @@ impl Fit {
         if threads == 0 {
             return Err("Use a larger memory limit to inspect this policy.".into());
         }
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .stack_size(STACK)
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut buffers = (0..threads)
-            .map(|_| q.buffers())
-            .collect::<Result<Vec<_>, _>>()?;
-        for first in (0..draws as usize).step_by(threads) {
-            if cancelled() {
-                return Ok(None);
+        if b.exact_river() {
+            let (mut prices, mut work) = q.buffers()?;
+            q.fill(b.line.seed, start, &mut prices, &mut work)?;
+            out.add(&q, &prices);
+            out.range.data.repeat_first(draws);
+            for h in &mut out.hands {
+                h.data.repeat_first(draws);
             }
-            let wave = &mut buffers[..threads.min(draws as usize - first)];
-            pool.install(|| {
-                wave.par_iter_mut().enumerate().try_for_each(|(j, (p, w))| {
-                    q.fill(b.line.seed, start + (first + j) as u64, p, w)
-                })
-            })?;
-            for (p, _) in wave {
-                out.add(&q, p);
+            // Preserve the original floating-point addition order
+            // for the small vector of overall action frequencies.
+            let one = out.range.mix;
+            for _ in 1..draws {
+                for (s, v) in out.range.mix[..len].iter_mut().zip(one) {
+                    *s += v;
+                }
+            }
+        } else {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .stack_size(STACK)
+                .build()
+                .map_err(|e| e.to_string())?;
+            let mut buffers = (0..threads)
+                .map(|_| q.buffers())
+                .collect::<Result<Vec<_>, _>>()?;
+            for first in (0..draws as usize).step_by(threads) {
+                if cancelled() {
+                    return Ok(None);
+                }
+                let wave = &mut buffers[..threads.min(draws as usize - first)];
+                pool.install(|| {
+                    wave.par_iter_mut().enumerate().try_for_each(|(j, (p, w))| {
+                        q.fill(b.line.seed, start + (first + j) as u64, p, w)
+                    })
+                })?;
+                for (p, _) in wave {
+                    out.add(&q, p);
+                }
             }
         }
         if cancelled() {
