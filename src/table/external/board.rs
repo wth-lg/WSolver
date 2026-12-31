@@ -4,6 +4,8 @@
 //! not change that fit or guarantee safe subgame replacement.
 
 mod advance;
+mod flops;
+pub use flops::Flops;
 mod rebuild;
 mod setup;
 pub use rebuild::Rebuilt;
