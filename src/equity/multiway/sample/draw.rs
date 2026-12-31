@@ -3,12 +3,12 @@ use chop_solver::{cards::Card, range::Combo};
 
 // SplitMix64 for simulation only. Each proposal owns 256 consecutive
 // outputs, enough for (9 hands + 5 board cards) * 16 attempts per draw.
-struct Stream(u64);
+pub(crate) struct Stream(u64);
 
 impl Stream {
     const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
 
-    fn new(seed: u64, proposal: u64) -> Self {
+    pub(crate) fn new(seed: u64, proposal: u64) -> Self {
         Self(seed.wrapping_add((proposal * 256).wrapping_mul(Self::STEP)))
     }
 
@@ -23,7 +23,7 @@ impl Stream {
         self.bounded(n, 16)
     }
 
-    fn bounded(&mut self, n: u64, attempts: usize) -> Result<u64, Abort> {
+    pub(crate) fn bounded(&mut self, n: u64, attempts: usize) -> Result<u64, Abort> {
         if n == 1 {
             return Ok(0);
         }

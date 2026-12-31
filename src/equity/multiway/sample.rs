@@ -5,7 +5,7 @@ mod draw;
 
 use super::{Player, SEATS, Table, rank::winners};
 use chop_solver::cards::Card;
-pub(crate) use draw::Sampler;
+pub(crate) use draw::{Sampler, Stream};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
