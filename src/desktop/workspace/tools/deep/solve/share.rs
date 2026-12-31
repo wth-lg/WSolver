@@ -10,6 +10,7 @@ use wsolver::table::external::Study;
 
 #[derive(Default)]
 pub(super) struct Page {
+    pub(super) load: Option<super::board::Open>,
     saved: Option<local::Shelf>,
     text: String,
     copied: bool,
@@ -87,6 +88,16 @@ impl Page {
             return None;
         }
         heading(ui, head.left_center(), "Preflop setups", 20., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 504., head.top(), 168., head.height()),
+            "Open board",
+            Some(BLUE),
+        ) {
+            self.load = Some(super::board::Open::default());
+            ui.ctx().request_discard("Open a board setup");
+            return None;
+        }
         if button(
             ui,
             rect(head.right() - 327., head.top(), 166., head.height()),

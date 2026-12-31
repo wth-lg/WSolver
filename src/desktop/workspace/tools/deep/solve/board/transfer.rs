@@ -77,7 +77,7 @@ impl Export {
     }
 }
 
-fn summary(ui: &Ui, b: Rect, data: &BoardStudy) {
+pub(super) fn summary(ui: &Ui, b: Rect, data: &BoardStudy) {
     let at = |y| b.min + vec2(0., y);
     let title = format!(
         "{} seats   ·   {} preflop moves",

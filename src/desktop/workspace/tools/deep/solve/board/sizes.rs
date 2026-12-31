@@ -43,6 +43,46 @@ impl Default for Menu {
 }
 
 impl Menu {
+    pub(super) fn loaded(levels: &[Level]) -> Result<Self, String> {
+        let error = "Use the bets and raise limits available in Board options.";
+        let count = levels.len();
+        if !(1..=4).contains(&count) {
+            return Err(error.into());
+        }
+        let mask = |list: &[(&str, Size)], level: &Level| {
+            list.iter().enumerate().fold(0u16, |m, (i, (_, s))| {
+                if level.common.contains(s) {
+                    m | (1 << i)
+                } else {
+                    m
+                }
+            })
+        };
+        let bet = mask(&BETS, &levels[0]);
+        let raise = levels.get(1).map_or(2, |r| mask(&RAISES, r));
+        let multi = bet.count_ones() > 1 || raise.count_ones() > 1;
+        let menu = Self {
+            bet,
+            raise,
+            multi,
+            depth: Some(count - 1),
+            warning: None,
+        };
+        if bet == 0
+            || raise == 0
+            || (bet & ((1 << (BETS.len() - 1)) - 1)).count_ones() > 4
+            || (raise & ((1 << (RAISES.len() - 1)) - 1)).count_ones() > 4
+            || menu
+                .levels(2)
+                .iter()
+                .zip(levels)
+                .any(|(a, b)| a.common != b.common || !b.overrides.is_empty())
+        {
+            return Err(error.into());
+        }
+        Ok(menu)
+    }
+
     fn rounds(self, live: usize) -> usize {
         self.depth.unwrap_or(usize::from(live <= 4))
     }

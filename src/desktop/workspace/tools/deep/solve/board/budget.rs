@@ -26,6 +26,34 @@ enum Depth {
 }
 
 impl Budget {
+    pub(super) fn loaded(
+        r: &wsolver::table::external::board::RoundSetup,
+        live: usize,
+    ) -> Result<Self, String> {
+        let c = r.config;
+        let mut b = Self {
+            sizes: sizes::Menu::loaded(&r.levels)?,
+            method: Some(c.rule),
+            limits: limits::Limits {
+                threads: c.threads,
+                mb: c.max_memory_mb,
+            },
+            ..Self::default()
+        };
+        if c.draws == 16
+            && matches!(c.threads, 1 | 2 | 4 | 6 | 8 | 12 | 16)
+            && matches!(c.max_memory_mb, 8 | 32 | 64 | 128 | 256 | 512 | 1024 | 2048)
+        {
+            for depth in [Depth::Preview, Depth::Standard, Depth::Extended] {
+                b.depth = depth;
+                if b.counts(live).0 == c.batches {
+                    return Ok(b);
+                }
+            }
+        }
+        Err("Use the batches and Mac limits available in Board options.".into())
+    }
+
     pub(super) fn current(self, live: usize, stage: usize) -> Algorithm {
         self.method.unwrap_or_else(|| match (stage, live) {
             (4, 2) if self.counts(live).0 >= 1024 => {
