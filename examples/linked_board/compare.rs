@@ -1,4 +1,6 @@
 //! Reproduce a group of matched fits and independent price checks.
+#[path = "compare/history.rs"]
+mod history;
 use super::{
     Algorithm::{self, Base, Hs15, Hs30, Stock},
     Call, Check, Config, Predictive, Rule, example, parse_board,
@@ -63,7 +65,11 @@ struct Series {
 
 impl Series {
     fn new(name: &str, seats: usize) -> Result<Self, String> {
-        if !matches!(seats, 2 | 3 | 6) {
+        if name.starts_with("quick-") || name.starts_with("confirm-") {
+            if !matches!(seats, 3 | 4) {
+                return Err("Choose 3 or 4 dealt seats.".into());
+            }
+        } else if !matches!(seats, 2 | 3 | 6) {
             return Err("Choose 2, 3 or 6 dealt seats.".into());
         }
         let mut s = Self {
@@ -91,7 +97,7 @@ impl Series {
                 s.budgets = &[128];
                 s.start = 1_700_000_000;
             }
-            _ => return Err("Choose sample, initial or following.".into()),
+            _ => s.later()?,
         }
         Ok(s)
     }
