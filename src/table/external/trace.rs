@@ -73,7 +73,7 @@ impl Trace {
         if deal.combos().len() != start.game.stacks.len() || player >= deal.combos().len() {
             return Err("Match the cards and the player to the table.");
         }
-        let result = self.append(start, deal, player, seed, &policy);
+        let result = self.append(start, deal, player, seed, &policy, &[]);
         if result.is_err() {
             self.visits.clear();
         }
@@ -95,6 +95,7 @@ impl Trace {
         player: usize,
         seed: u64,
         policy: &impl Fn(Position<'_>, usize, &mut [f64]),
+        tree: &[Branch<'_>],
     ) -> Result<f64, &'static str> {
         let mut classes = [0; MAX_SEATS];
         for (h, &id) in classes.iter_mut().zip(deal.combos()) {
@@ -108,7 +109,51 @@ impl Trace {
             random: Random(seed),
             trace: self,
         }
-        .value(start, ROOT, 0)
+        .value(
+            tree.first().copied().unwrap_or_else(|| Branch::new(start)),
+            tree,
+            ROOT,
+            0,
+        )
+    }
+}
+
+// Reuse just the shallow public positions. No hands, payoffs or mutable
+// strategies live here. Deeper positions still expand on demand.
+#[derive(Clone, Copy)]
+pub(super) struct Branch<'a> {
+    pos: Position<'a>,
+    first: usize,
+    count: usize,
+}
+
+impl<'a> Branch<'a> {
+    fn new(pos: Position<'a>) -> Self {
+        Self {
+            pos,
+            first: 0,
+            count: 0,
+        }
+    }
+    pub(super) fn prefix(root: Position<'a>, limit: usize) -> Result<Vec<Self>, &'static str> {
+        let mut tree = Vec::new();
+        if limit == 0 {
+            return Ok(tree);
+        }
+        tree.try_reserve_exact(limit)
+            .map_err(|_| "Cannot reserve the preflop prefix.")?;
+        tree.push(Self::new(root));
+        let mut i = 0;
+        while i < tree.len() && tree.len() + ACTIONS <= limit {
+            let first = tree.len();
+            for (_, child) in tree[i].pos.choices() {
+                tree.push(Self::new(child));
+            }
+            tree[i].first = first;
+            tree[i].count = tree.len() - first;
+            i += 1;
+        }
+        Ok(tree)
     }
 }
 
@@ -122,7 +167,14 @@ struct Walk<'a, F> {
 }
 
 impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
-    fn value(&mut self, pos: Position<'_>, parent: u32, action: u8) -> Result<f64, &'static str> {
+    fn value<'p>(
+        &mut self,
+        b: Branch<'p>,
+        tree: &[Branch<'p>],
+        parent: u32,
+        action: u8,
+    ) -> Result<f64, &'static str> {
+        let pos = b.pos;
         if pos.live_mask() & (1 << self.player) == 0 {
             return Ok(-f64::from(pos.bets()[self.player] + pos.game.ante));
         }
@@ -130,12 +182,19 @@ impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
             return Ok(pos.settle(self.ranks)?.net[self.player] as f64);
         };
         let class = self.classes[actor];
-        let mut next = [pos; ACTIONS];
-        let mut len = 0;
-        for (_, child) in pos.choices() {
-            next[len] = child;
-            len += 1;
-        }
+        let mut local;
+        let next = if b.first == 0 {
+            local = [Branch::new(pos); ACTIONS];
+            let mut count = 0;
+            for (_, child) in pos.choices() {
+                local[count] = Branch::new(child);
+                count += 1;
+            }
+            &local[..count]
+        } else {
+            &tree[b.first..b.first + b.count]
+        };
+        let len = next.len();
         let mut weights = [1.; ACTIONS];
         let weights = &mut weights[..len];
         (self.policy)(pos, class as usize, weights);
@@ -144,7 +203,7 @@ impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
         }
         if actor != self.player {
             let a = self.random.pick(weights.iter().copied())?;
-            return self.value(next[a], parent, action);
+            return self.value(next[a], tree, parent, action);
         }
         let total = weights.iter().sum::<f64>();
         if !total.is_normal() {
@@ -167,7 +226,7 @@ impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
         });
         let mut value = 0.;
         for i in 0..len {
-            change[i] = self.value(next[i], index as u32, i as u8)?;
+            change[i] = self.value(next[i], tree, index as u32, i as u8)?;
             value += (weights[i] / total) * change[i];
         }
         for x in &mut change[..len] {

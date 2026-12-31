@@ -16,7 +16,10 @@ pub use price::{Challenge, Chart, ClassPrice, Estimate, Payoff, Pricing, Scenari
 mod route;
 pub use route::{Refit, Route, Schedule, Stage};
 mod plan;
-use super::{History, Position, Trace, Visit, trace::ACTIONS};
+use super::{
+    History, Position, Trace, Visit,
+    trace::{ACTIONS, Branch},
+};
 pub use crate::table::late::Rule;
 use crate::table::{
     Action, Game,
@@ -262,12 +265,14 @@ fn run(
         lanes,
         capacity,
         bytes,
+        prefix,
         ..
     } = Plan::new(game, o)?;
     let seats = game.stacks.len();
     let root = start_at(game, &fixed)?;
     let mut accepted = 0;
     let mut visits = 0;
+    let tree = Branch::prefix(root, prefix)?;
     let mut book = Book::new(o.rule, o.batches, bytes)?;
     let mut traces = (0..lanes)
         .map(|_| Trace::new(capacity))
@@ -315,6 +320,7 @@ fn run(
                                 player,
                                 action_seed(o.seed, proposal, player),
                                 &play,
+                                &tree,
                             )?;
                         }
                         if scale != 1. {
