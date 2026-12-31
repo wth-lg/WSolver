@@ -1,6 +1,8 @@
 //! Preflop betting paths generated on demand. A position holds the public
 //! action history and state. No private cards or future boards are visible.
 
+mod profile;
+pub use profile::{Class, Decision, Options, Profile, Rule, train};
 mod trace;
 pub use trace::{Trace, Visit};
 
