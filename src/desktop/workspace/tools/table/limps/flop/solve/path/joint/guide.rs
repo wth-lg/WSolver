@@ -2,6 +2,15 @@ use super::{FULL, ResultView, bb, key, result::rate};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 
+pub(super) fn compare(ui: &Ui, row: Rect) -> bool {
+    button(
+        ui,
+        rect(row.right() - 363., row.top(), 182., row.height()),
+        "Compare hands",
+        Some(MINT),
+    ) || key(ui, Key::C)
+}
+
 pub(super) fn show(ui: &mut Ui, row: Rect, area: Rect, v: &ResultView) -> bool {
     if button(
         ui,

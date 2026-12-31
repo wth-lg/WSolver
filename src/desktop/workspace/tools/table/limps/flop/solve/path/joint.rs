@@ -1,4 +1,5 @@
 //! Same turn, different future decisions.
+mod changes;
 mod guide;
 mod result;
 use super::super::super::play::timeline::Log;
@@ -52,6 +53,7 @@ pub(super) struct Panel {
     prior: Log,
     history: bool,
     reading: bool,
+    changes: Option<changes::List>,
     hands: Option<Box<hands::GridView>>,
     draft: Option<Config>,
     previous: Option<Box<ResultView>>,
@@ -153,6 +155,7 @@ impl Panel {
             prior: Log::turn(line, pair, spot.board),
             history: false,
             reading: false,
+            changes: None,
             walk: None,
             hands: None,
             draft: None,
@@ -178,10 +181,26 @@ impl Panel {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) -> bool {
+        if let Some(list) = &mut self.changes
+            && let Screen::Ready(v) = &mut self.run
+        {
+            if let Some(answer) = list.show(ui, row, area) {
+                if let Some(hand) = answer {
+                    self.spot.pair = hand;
+                    v.spot.pair = hand;
+                }
+                self.changes = None;
+                ui.ctx().request_discard("Read the selected hand");
+            }
+            return false;
+        }
         if self.reading
             && let Screen::Ready(v) = &self.run
         {
-            if guide::show(ui, row, area, v) {
+            if guide::compare(ui, row) {
+                self.changes = Some(changes::List::new(v));
+                ui.ctx().request_discard("Compare the hands in this range");
+            } else if guide::show(ui, row, area, v) {
                 self.reading = false;
                 ui.ctx().request_discard("Restore both figures");
             }
