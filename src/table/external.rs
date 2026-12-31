@@ -3,7 +3,7 @@
 
 mod profile;
 pub use profile::{
-    Class, Decision, Options, Plan, Profile, Progress, Reach, Rule, Step, train,
+    Class, Deals, Decision, Draws, Options, Plan, Profile, Progress, Reach, Rule, Step, train,
     train_with_progress,
 };
 mod trace;
