@@ -42,6 +42,7 @@ impl Study {
         head: Rect,
         area: Rect,
         hand: [Card; 2],
+        past: &[Study],
     ) -> Option<usize> {
         if self.open_drill(ui, head) || self.open_report(ui, head) {
             return None;
@@ -84,6 +85,11 @@ impl Study {
         panel(ui, left);
         panel(ui, right_box);
         let b = left.shrink(20.);
+        if button(ui, b.with_min_y(b.bottom() - 41.), "Review line", None) || key(ui, Key::H) {
+            self.path = Some(history::Path::new(self, past));
+            ui.ctx().request_discard("Trace this hand");
+            return None;
+        }
         let at = |y| b.min + vec2(0., y);
         let info = format!("Pot {} bb", amount(pot));
         heading(ui, at(11.), who, 17., TEXT);
