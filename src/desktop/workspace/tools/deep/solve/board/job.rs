@@ -35,14 +35,20 @@ impl Drop for Job {
 }
 
 impl Page {
-    pub(super) fn start(line: &Line, cards: [Card; 3], live: usize, budget: Budget) -> Self {
+    pub(super) fn start(
+        line: &Line,
+        cards: [Card; 3],
+        live: usize,
+        budget: Budget,
+        practice: bool,
+    ) -> Self {
         match line.flop(cards, budget.sizes.levels(live), 20000) {
             Err(e) => Self::Error(e.into()),
-            Ok(board) => Self::run(board, budget),
+            Ok(board) => Self::run(board, budget, practice),
         }
     }
 
-    pub(super) fn run(board: Board, budget: Budget) -> Self {
+    pub(super) fn run(board: Board, budget: Budget, practice: bool) -> Self {
         let (config, draws) = budget.settings(&board);
         Self::calculate(move |cancel, report| {
             let fit = train(Arc::new(board), config, cancel, |p| {
@@ -53,7 +59,16 @@ impl Page {
             })?
             .ok_or("Study stopped.")?;
             report("Pricing choices with new deals".into());
-            Study::price(Arc::new(fit), 0, draws, cancel)
+            let mut study = Study::price(Arc::new(fit), 0, draws, cancel)?;
+            if practice {
+                report("Checking five practice hands before showing the prices".into());
+                let set = study
+                    .fit
+                    .practice(0, 0, draws.clamp(1024, 8192), cancel)?
+                    .ok_or("Practice stopped.")?;
+                study.drill = Some(super::drill::Round::ready(set));
+            }
+            Ok(study)
         })
     }
     pub(super) fn calculate(

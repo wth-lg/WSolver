@@ -252,8 +252,17 @@ impl Preview {
         readout(ui, go.translate(vec2(0., -35.)), "flop model", || {
             about.clone()
         });
-        if button(ui, go, "Solve flop", Some(MINT)) || key(ui, Key::S) {
-            self.page = Page::start(line, self.cards, masks, self.budget);
+        let practice =
+            button(ui, go.with_max_x(go.center().x - 4.), "Practice flop", None) || key(ui, Key::P);
+        if button(
+            ui,
+            go.with_min_x(go.center().x + 4.),
+            "Solve flop",
+            Some(MINT),
+        ) || key(ui, Key::S)
+            || practice
+        {
+            self.page = Page::start(line, self.cards, masks, self.budget, practice);
             ui.ctx().request_discard("Train flop actions");
         }
         true
