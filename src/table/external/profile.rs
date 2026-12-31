@@ -13,6 +13,8 @@ mod reach;
 pub use reach::{Reach, Step};
 mod price;
 pub use price::{Challenge, Chart, ClassPrice, Estimate, Payoff, Pricing, Scenario, Values};
+mod route;
+pub use route::{Refit, Route, Schedule, Stage};
 mod plan;
 use super::{History, Position, Trace, Visit, trace::ACTIONS};
 pub use crate::table::late::Rule;
