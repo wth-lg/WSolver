@@ -20,6 +20,7 @@ use wsolver::table::external::board::Board;
 use wsolver::table::{Action as Move, external::board::Line, streets::Level};
 
 pub(super) struct Start {
+    pub action: Move,
     line: Line,
     live: usize,
     name: String,
@@ -35,7 +36,12 @@ pub(super) fn starts(profile: &Profile, decision: &Decision) -> Vec<Start> {
             let paid = next.bets()[s] - start.bets()[s];
             let live = next.live_mask().count_ones() as usize;
             let name = title(a, paid);
-            let entry = Start { line, name, live };
+            let entry = Start {
+                line,
+                name,
+                live,
+                action: a,
+            };
             if a == Move::Fold {
                 out.push(entry)
             } else {
@@ -47,7 +53,7 @@ pub(super) fn starts(profile: &Profile, decision: &Decision) -> Vec<Start> {
 }
 
 pub(super) struct Preview {
-    selection: usize,
+    pub(super) selection: usize,
     hand: [Card; 2],
     cards: [Card; 3],
     slot: usize,
