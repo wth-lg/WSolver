@@ -92,7 +92,7 @@ pub(super) fn show(ui: &Ui, head: Rect, a: &mut Answer) -> bool {
         return true;
     }
     if a.selection != a.row && a.refined[a.selection].is_none() {
-        let update = rect(head.right() - 506., head.top(), 158., head.height());
+        let update = rect(head.right() - 846., head.top(), 133., head.height());
         if button(ui, update, "Refine prices", Some(GOLD)) || key(ui, Key::R) {
             a.pending = Some(start(a));
             ui.ctx().request_discard("Extra deals for one hand");

@@ -1,6 +1,7 @@
 mod details;
 mod grid;
 mod options;
+mod practice;
 mod refine;
 mod report;
 mod result;
@@ -26,6 +27,8 @@ use wsolver::table::{
 };
 
 struct Answer {
+    drill: Option<practice::Round>,
+    round: u64,
     cards: [Card; 2],
     row: usize,
     decision: Decision,
@@ -172,6 +175,12 @@ impl Study {
             return false;
         }
         if let Page::Result(a) = &mut self.page {
+            if let Some(mut drill) = a.drill.take() {
+                if drill.show(ui, head, area, spot, a) {
+                    a.drill = Some(drill);
+                }
+                return true;
+            }
             if !matches!(a.report, report::View::Closed) {
                 a.report = report::show(ui, head, area, spot, a);
                 return true;
@@ -199,7 +208,18 @@ impl Study {
             }
             if button(
                 ui,
-                rect(head.right() - 822., head.top(), 140., head.height()),
+                rect(head.right() - 281., head.top(), 132., head.height()),
+                "Practice five",
+                Some(MINT),
+            ) || key(ui, Key::P)
+            {
+                a.drill = Some(practice::Round::start(a));
+                ui.ctx().request_discard("Begin preflop practice");
+                return true;
+            }
+            if button(
+                ui,
+                rect(head.right() - 705., head.top(), 129., head.height()),
                 "Solve report",
                 None,
             ) || key(ui, Key::I)
@@ -210,7 +230,7 @@ impl Study {
             }
             if button(
                 ui,
-                rect(head.right() - 673., head.top(), 158., head.height()),
+                rect(head.right() - 568., head.top(), 142., head.height()),
                 "Compare prices",
                 None,
             ) || key(ui, Key::D)
@@ -221,9 +241,9 @@ impl Study {
             }
             if button(
                 ui,
-                rect(head.right() - 339., head.top(), 170., head.height()),
+                rect(head.right() - 418., head.top(), 129., head.height()),
                 "All 169 hands",
-                Some(MINT),
+                Some(BLUE),
             ) || key(ui, Key::G)
             {
                 a.grid = Some((a.selection, true));
@@ -233,7 +253,7 @@ impl Study {
         }
         if button(
             ui,
-            head.with_min_x(head.right() - 159.),
+            head.with_min_x(head.right() - 141.),
             "Back to moves",
             None,
         ) || key(ui, Key::Escape)
@@ -315,6 +335,8 @@ fn measure(
     let decision = price.decision().clone();
     drop(price);
     Ok(Answer {
+        drill: None,
+        round: 0,
         profile: Arc::new(fit),
         refined: vec![None; 169],
         pending: None,
