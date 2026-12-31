@@ -1,6 +1,8 @@
 //! Run with `demo`, `copy` or `open FILE`. Use - for standard input.
 //! A linked study fixes each earlier strategy. It never trains an
 //! earlier decision against bets from a later street.
+#[path = "linked_board/compare.rs"]
+mod compare;
 use chop_solver::{
     cards::{card_name, parse_board, parse_card},
     equity::combo_index,
@@ -24,8 +26,7 @@ use wsolver::{
     },
 };
 
-const USAGE: &str =
-    "Use demo [workers], copy, or open FILE [workers]. Use - to read standard input.";
+const USAGE: &str = "Use demo [workers], copy, or open FILE [workers]. Use - to read standard input. Or compare [series seats [board number]].";
 
 fn example() -> Result<BoardStudy, String> {
     let preflop = Study {
@@ -178,6 +179,11 @@ fn replay(study: &BoardStudy) -> Result<(), String> {
 
 fn main() -> Result<(), String> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "compare"
+    {
+        return compare::run(rest);
+    }
     let (mut study, rest) = match args.as_slice() {
         [cmd] if cmd == "copy" => {
             print!("{}", example()?.to_json()?);
