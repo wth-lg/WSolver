@@ -6,7 +6,8 @@ use super::{Book, Branch, Game, Options, Position, STACK, Sample, Trace, Visit};
 pub struct Plan {
     /// Principal buffers and worker stacks, excluding allocator and runtime overhead.
     pub reserved_bytes: usize,
-    /// Number of distinct (public position, starting class) keys.
+    /// Upper limit on distinct (public position, starting class) keys.
+    /// The word budget can fill sooner with long histories or many actions.
     pub max_rows: usize,
     /// Total preflop proposals in this fit.
     pub deals: u64,

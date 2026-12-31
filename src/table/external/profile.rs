@@ -273,7 +273,7 @@ fn run(
     let mut accepted = 0;
     let mut visits = 0;
     let tree = Branch::prefix(root, prefix)?;
-    let mut book = Book::new(o.rule, o.batches, bytes)?;
+    let mut book = Book::new(o.rule, o.batches, bytes, root)?;
     let mut traces = (0..lanes)
         .map(|_| Trace::new(capacity))
         .collect::<Result<Vec<_>, _>>()?;
