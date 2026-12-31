@@ -1,0 +1,225 @@
+//! A public preflop line. Cards have no place in the betting cursor.
+mod felt;
+use crate::desktop::paint::*;
+use eframe::egui::*;
+use wsolver::table::{Action as Move, Game, Menu, external::Position};
+
+#[derive(Clone)]
+struct Spot {
+    game: Game,
+    line: Vec<Move>,
+}
+
+impl Spot {
+    fn example(raises: usize) -> Self {
+        let game = Game {
+            stacks: vec![200; 6],
+            button: 3,
+            small_blind: 1,
+            big_blind: 2,
+            ante: 0,
+            raises: [5, 20, 48, 110]
+                .map(|to| Menu {
+                    to: vec![to],
+                    all_in: false,
+                })
+                .to_vec(),
+            allow_limps: true,
+        };
+        use Move::*;
+        let all = [RaiseTo(5), Fold, Fold, Fold, Fold, RaiseTo(20), RaiseTo(48)];
+        let line = all[..if raises == 0 { 0 } else { 4 + raises }].to_vec();
+        Self { game, line }
+    }
+    fn pos(&self) -> Position<'_> {
+        let mut p = Position::new(&self.game).expect("validated preflop game");
+        for &m in &self.line {
+            p = p
+                .play(p.actor().unwrap(), m)
+                .expect("recorded legal choice");
+        }
+        p
+    }
+    fn pot(&self, p: Position<'_>) -> u64 {
+        p.bets().iter().map(|b| u64::from(b + self.game.ante)).sum()
+    }
+}
+
+pub(super) struct Panel {
+    spot: Spot,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            spot: Spot::example(3),
+        }
+    }
+}
+
+fn amount(n: impl Into<u64>) -> String {
+    let n = n.into();
+    format!("{}{}", n / 2, if n.is_multiple_of(2) { "" } else { ".5" })
+}
+
+fn seat(n: usize, i: usize) -> &'static str {
+    match (n, n - i) {
+        (2, 2) => "Button",
+        (_, 1) => "Big blind",
+        (_, 2) => "Small blind",
+        (_, 3) => "Button",
+        (_, 4) => "Cutoff",
+        (_, 5) => "Hijack",
+        _ if i == 0 => "Under the gun",
+        (_, 6) => "Lojack",
+        (_, 7) => "UTG +2",
+        _ => "UTG +1",
+    }
+}
+
+fn title(m: Move, cost: u32) -> String {
+    match m {
+        Move::Call => format!("Call {} bb", amount(cost)),
+        Move::RaiseTo(to) => format!("Raise to {} bb", amount(to)),
+        Move::Check => "Check".into(),
+        Move::Fold => "Fold".into(),
+    }
+}
+fn key(ui: &Ui, k: Key) -> bool {
+    ui.memory(|m| m.allows_interaction(ui.layer_id()) && m.focused().is_none())
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
+}
+
+impl Panel {
+    pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        let ui = &mut ui.new_child(UiBuilder::new().id_salt("Deep preflop").max_rect(body));
+        let head = body.with_max_y(body.top() + 36.);
+        let area = body.with_min_y(head.bottom() + gap);
+        heading(ui, head.left_center(), "Deep preflop", 20., TEXT);
+        for (i, (name, k)) in [("First move", 0), ("Face an open", 1), ("Face a 4-bet", 3)]
+            .into_iter()
+            .enumerate()
+        {
+            let r = rect(head.left() + 168. + i as f32 * 125., head.top(), 117., 36.);
+            if button(ui, r, name, None) {
+                self.spot = Spot::example(k);
+            }
+        }
+        if !self.spot.line.is_empty()
+            && (button(
+                ui,
+                head.with_min_x(head.right() - 128.),
+                "Back one move",
+                None,
+            ) || key(ui, Key::ArrowLeft))
+        {
+            self.spot.line.pop();
+            ui.ctx().request_discard("Previous public move");
+        }
+        let x = area.left() + area.width() * 0.57;
+        let left = area.with_max_x(x - gap / 2.);
+        let right = area.with_min_x(x + gap / 2.);
+        let p = self.spot.pos();
+        felt::show(ui, left, &self.spot, p);
+        if let Some(m) = decide(ui, right, &self.spot, p) {
+            self.spot.line.push(m);
+            ui.ctx().request_discard("Preflop move");
+        }
+    }
+}
+fn decide(ui: &Ui, area: Rect, spot: &Spot, p: Position<'_>) -> Option<Move> {
+    panel(ui, area);
+    let b = area.shrink(20.);
+    let loc = |y| b.min + vec2(0., y);
+    let line = |y, h| rect(b.left(), b.top() + y, b.width(), h);
+    let Some(s) = p.actor() else {
+        let pots = p.pots().unwrap();
+        let end = if p.live_mask().count_ones() == 1 {
+            format!(
+                "{} wins",
+                seat(p.bets().len(), p.live_mask().trailing_zeros() as usize)
+            )
+        } else {
+            "Ready for the board".to_string()
+        };
+        heading(ui, loc(17.), &end, 21., TEXT);
+        let size = format!("{} bb in play", amount(pots.total()));
+        heading(ui, loc(62.), &size, 23., MINT);
+        let detail = if let Some((i, n)) = pots.uncalled {
+            format!(
+                "{} takes back {} bb that nobody matched.",
+                seat(p.bets().len(), i),
+                amount(n)
+            )
+        } else {
+            format!(
+                "{} players see the board. No further bets in this study.",
+                p.live_mask().count_ones()
+            )
+        };
+        paragraph(ui, line(98., 67.), &detail, TEXT);
+        let help = "Choose Back one move or press ← to try another action.";
+        paragraph(ui, line(180., 65.), help, MUTED);
+        readout(ui, b, "preflop done", || {
+            format!("{end}. {size}. {detail} {help}")
+        });
+        return None;
+    };
+    let n = p.bets().len();
+    let who = format!("{} to act", seat(n, s));
+    let due = p
+        .choices()
+        .find(|(a, _)| *a == Move::Call)
+        .map_or(0, |(_, x)| x.bets()[s] - p.bets()[s]);
+    let cost = if due > 0 {
+        format!("{} bb to call", amount(due))
+    } else {
+        "Free to check".into()
+    };
+    let text = format!(
+        "{} bb paid   ·   {} bb behind",
+        amount(p.bets()[s] + spot.game.ante),
+        amount(spot.game.stacks[s] - spot.game.ante - p.bets()[s])
+    );
+    heading(ui, loc(12.), &who, 19., TEXT);
+    heading(ui, loc(53.), &cost, 26., MINT);
+    label(ui, loc(87.), &text, 15., MUTED);
+    readout(ui, line(0., 106.), "public choice", || {
+        format!("{who}. {cost}. {text}")
+    });
+    let cnt = p.choices().count();
+    let h = ((b.height() - 185.) / cnt as f32).min(54.);
+    for (i, (a, _)) in p.choices().enumerate() {
+        let caption = title(a, due);
+        let col = match a {
+            Move::Call | Move::Check => Some(MINT),
+            Move::RaiseTo(_) => Some(GOLD),
+            Move::Fold => None,
+        };
+        let k = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+        ][i];
+        let y = 117. + h * i as f32;
+        label(ui, loc(y + h / 2. - 3.), i + 1, 15., MUTED);
+        if button(
+            ui,
+            line(y, h - 7.).with_min_x(b.left() + 25.),
+            &caption,
+            col,
+        ) || key(ui, k)
+        {
+            return Some(a);
+        }
+    }
+    let t = "Pick a move to follow it. Raise amounts include chips already paid before the flop.";
+    let foot = line(b.height() - 54., 54.);
+    paragraph(ui, foot, t, MUTED);
+    readout(ui, foot, "use totals", || t.into());
+    None
+}
