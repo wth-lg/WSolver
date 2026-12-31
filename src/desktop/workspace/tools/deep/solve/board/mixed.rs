@@ -2,8 +2,8 @@
 //! hand nor the board used to preview settings blocks any cards.
 use super::pending::Work;
 use super::*;
-use std::sync::{Arc, Mutex};
-use wsolver::table::external::board::{FlopDrill, Mixed};
+use std::sync::{Arc, Mutex, atomic::Ordering};
+use wsolver::table::external::board::{FlopDrill, Mixed, Question};
 
 #[derive(Clone)]
 enum Source {
@@ -20,11 +20,18 @@ impl Source {
     }
 }
 
+#[derive(Default)]
+struct Ready {
+    cards: Vec<[Card; 3]>,
+    questions: Vec<Question>,
+}
+
 pub(super) struct Session {
     source: Source,
     job: FlopDrill,
     work: Option<Work<Mixed>>,
     status: Arc<Mutex<String>>,
+    ready: Arc<Mutex<Ready>>,
     attempt: drill::Attempt,
 }
 
@@ -57,26 +64,38 @@ impl Session {
             job,
             work: None,
             status: Arc::default(),
+            ready: Arc::default(),
             attempt: drill::Attempt::default(),
         })
     }
 
     fn start(&mut self) {
         self.attempt = drill::Attempt::default();
+        self.ready = Arc::default();
+        let ready = Arc::clone(&self.ready);
         let status = Arc::clone(&self.status);
         *status.lock().unwrap() = "Dealing five flops from the preflop ranges…".to_string();
         let source = self.source.clone();
         let job = self.job;
         self.work = Some(Work::start(move |stop| {
             let total = job.config.batches;
-            job.run(source.board(), stop, |i, p| {
-                let step = if p.batches == total {
-                    "Checking prices twice".to_string()
-                } else {
-                    format!("Training batch {} of {total}", p.batches)
-                };
-                *status.lock().unwrap() = format!("Flop {} of 5    ·    {step}", i + 1);
-            })?
+            job.stream(
+                source.board(),
+                stop,
+                |i, p| {
+                    let step = if p.batches == total {
+                        "Checking prices twice".to_string()
+                    } else {
+                        format!("Training batch {} of {total}", p.batches)
+                    };
+                    *status.lock().unwrap() = format!("Flop {} of 5    ·    {step}", i + 1);
+                },
+                |_, flop, q| {
+                    let mut cache = ready.lock().unwrap();
+                    cache.cards.push(flop);
+                    cache.questions.push(q.clone());
+                },
+            )?
             .ok_or_else(|| "Practice stopped.".to_string())
         }));
     }
@@ -107,6 +126,45 @@ impl Session {
         };
         if self.attempt.leave_review(ui) {
             return false;
+        }
+        // The finished set takes over with the same attempt, even
+        // if the player has already answered one or more questions.
+        if let Work::Active(stop, handle) = work
+            && !stop.load(Ordering::Relaxed)
+            && !handle.as_ref().unwrap().is_finished()
+        {
+            let cache = self.ready.lock().unwrap();
+            let count = cache.questions.len();
+            if self.attempt.available(count) {
+                if button(ui, head.with_min_x(head.right() - 196.), back, None)
+                    || key(ui, Key::Escape)
+                {
+                    stop.store(true, Ordering::Relaxed);
+                    ui.ctx().request_discard("Stop remaining flops");
+                    return false;
+                }
+                let label_text = format!("{count} of 5 ready");
+                let bounds = head
+                    .with_min_x(head.right() - 350.)
+                    .with_max_x(head.right() - 215.);
+                right(ui, bounds.right_center(), &label_text, 14., MINT);
+                readout(ui, bounds, "received boards", || label_text.clone());
+                let board = self.source.board();
+                let node = board.tree().node(self.job.index).unwrap();
+                let actions = node.choices().map(|(a, _)| a).collect::<Vec<_>>();
+                let view = drill::View {
+                    board,
+                    index: self.job.index,
+                    actions: &actions,
+                    questions: &cache.questions,
+                    draws: self.job.draws,
+                    flops: Some(&cache.cards),
+                };
+                self.attempt.show(ui, head, area, view);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+                return false;
+            }
         }
         let message = self.status.lock().unwrap().clone();
         if work.update(ui, head, area, &message, back) {
