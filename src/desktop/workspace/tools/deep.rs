@@ -112,6 +112,9 @@ fn key(ui: &Ui, k: Key) -> bool {
 }
 
 impl Panel {
+    pub(super) fn on_board(&self) -> bool {
+        self.study.on_board()
+    }
     pub(super) fn setups(&mut self, ui: &Ui, b: Rect) -> bool {
         self.editor.is_none() && self.study.setups(ui, b)
     }
