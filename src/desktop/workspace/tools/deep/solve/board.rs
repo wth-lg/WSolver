@@ -2,6 +2,7 @@
 //! are a study selection and never narrow either player's range.
 
 mod budget;
+mod hands;
 mod job;
 mod limits;
 mod method;

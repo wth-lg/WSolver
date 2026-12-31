@@ -41,6 +41,17 @@ impl Study {
             _ => "River prices",
         };
         heading(ui, head.left_center(), title, 20., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 476., head.top(), 148., head.height()),
+            "Browse hands",
+            None,
+        ) || key(ui, Key::G)
+        {
+            self.hands = Some(super::hands::Chart::new(p, hand));
+            ui.ctx().request_discard("Review board range");
+            return None;
+        }
         let compare = rect(head.right() - 318., head.top(), 170., head.height());
         if button(ui, compare, "Compare moves", Some(BLUE)) || key(ui, Key::C) {
             self.comparison = Some(super::compare::Pair::new(selected));

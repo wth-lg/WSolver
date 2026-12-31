@@ -5,6 +5,7 @@ use wsolver::table::external::board::{Analysis, Fit, train};
 pub(super) struct Study {
     pub fit: Arc<Fit>,
     pub prices: Analysis,
+    pub hands: Option<super::hands::Chart>,
     pub comparison: Option<super::compare::Pair>,
 }
 
@@ -85,6 +86,7 @@ impl Study {
             fit,
             prices,
             comparison: None,
+            hands: None,
         })
     }
 }
@@ -125,6 +127,26 @@ impl Preview {
             paragraph(ui, b.with_min_y(b.top() + 58.), note, TEXT);
             readout(ui, b, "board work", || format!("{what} {msg}. {note}"));
             ui.ctx().request_repaint_after(Duration::from_millis(35));
+            return;
+        }
+        if let Page::Review(study) = &mut self.page
+            && let Some(chart) = &mut study.hands
+        {
+            if let Some(apply) = chart.show(
+                ui,
+                head,
+                area,
+                &mut self.hand,
+                study.fit.policy(),
+                &study.prices,
+            ) {
+                study.hands = None;
+                ui.ctx().request_discard(if apply {
+                    "Price this pair"
+                } else {
+                    "Return to the current pair"
+                });
+            }
             return;
         }
         if let Page::Review(study) = &mut self.page
