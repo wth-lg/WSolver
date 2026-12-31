@@ -5,6 +5,7 @@ use wsolver::table::external::board::{Analysis, Fit, train};
 pub(super) struct Study {
     pub fit: Arc<Fit>,
     pub prices: Analysis,
+    pub why: Option<explain::Guide>,
     pub path: Option<history::Path>,
     pub hands: Option<super::hands::Chart>,
     pub drill: Option<super::drill::Round>,
@@ -105,6 +106,7 @@ impl Study {
         Ok(Self {
             fit,
             prices,
+            why: None,
             path: None,
             drill: None,
             set: 0,
@@ -152,6 +154,15 @@ impl Preview {
             paragraph(ui, b.with_min_y(b.top() + 58.), note, TEXT);
             readout(ui, b, "board work", || format!("{what} {msg}. {note}"));
             ui.ctx().request_repaint_after(Duration::from_millis(35));
+            return;
+        }
+        if let Page::Review(study) = &mut self.page
+            && let Some(guide) = &mut study.why
+        {
+            if guide.show(ui, head, area) {
+                study.why = None;
+                ui.ctx().request_discard("Return to the hand price");
+            }
             return;
         }
         if let Page::Review(study) = &mut self.page
