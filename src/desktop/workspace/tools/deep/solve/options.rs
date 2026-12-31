@@ -1,0 +1,222 @@
+use super::{Options, Refit, Rule, Schedule, Spot, key};
+use crate::desktop::paint::*;
+use eframe::egui::*;
+use wsolver::table::external::Plan;
+
+#[derive(Clone, Copy)]
+pub(super) struct Choices {
+    rule: Rule,
+    batches: Option<u32>,
+    threads: usize,
+    memory: usize,
+}
+
+impl Default for Choices {
+    fn default() -> Self {
+        Self {
+            rule: Rule::Linear,
+            batches: None,
+            threads: 8,
+            memory: 640,
+        }
+    }
+}
+
+pub(super) fn name(rule: Rule) -> &'static str {
+    match rule {
+        Rule::Linear => "Linear CFR",
+        Rule::Discount => "DCFR",
+        Rule::Classic => "Classic CFR",
+        Rule::Plus => "CFR+",
+        Rule::DiscountPlus => "DCFR+",
+        Rule::LinearPlus => "Linear CFR+",
+    }
+}
+fn explanation(r: Rule) -> &'static str {
+    match r {
+        Rule::Linear => {
+            "Later batches count more. This rule performed well in our local tests of replies to earlier bets."
+        }
+        Rule::Discount => {
+            "Older regrets count less. Positive and negative regrets fade at different rates."
+        }
+        Rule::Classic => {
+            "Every batch counts equally. Early decisions can affect the average for longer."
+        }
+        Rule::Plus => {
+            "Set negative regrets to zero after each batch. Later strategies count more in the average."
+        }
+        Rule::DiscountPlus => {
+            "Clip negative regrets, discount older positive regrets and put much more weight on recent strategies."
+        }
+        Rule::LinearPlus => {
+            "Weight later batches more and clip negative regrets after each update."
+        }
+    }
+}
+
+fn select<T: Copy + PartialEq>(
+    ui: &Ui,
+    r: Rect,
+    values: &[T],
+    value: &mut T,
+    cols: usize,
+    display: impl Fn(T) -> String,
+) {
+    let w = (r.width() + 7.) / cols as f32;
+    for (i, &v) in values.iter().enumerate() {
+        let b = rect(
+            r.left() + w * (i % cols) as f32,
+            r.top() + 44. * (i / cols) as f32,
+            w - 7.,
+            36.,
+        );
+        if button(ui, b, &display(v), (*value == v).then_some(MINT)) {
+            *value = v;
+        }
+    }
+}
+
+impl Choices {
+    pub(super) fn schedule(self, spot: &Spot) -> Schedule {
+        Schedule {
+            opening: Options {
+                rule: self.rule,
+                threads: self.threads,
+                max_memory_mb: self.memory,
+                batches: 64,
+                ..Options::default()
+            },
+            refit: Refit::Thin,
+            reply_rule: self.rule,
+            reply_batches: self
+                .batches
+                .unwrap_or(if spot.line.is_empty() { 64 } else { 256 }),
+        }
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, head: Rect, b: Rect, spot: &Spot) -> Option<bool> {
+        heading(ui, head.left_center(), "Solve options", 20., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 470., head.top(), 148., 36.),
+            "Reset defaults",
+            None,
+        ) {
+            *self = Self::default();
+        }
+        if button(
+            ui,
+            rect(head.right() - 313., head.top(), 140., 36.),
+            "Cancel",
+            None,
+        ) || key(ui, Key::Escape)
+        {
+            return Some(false);
+        }
+        let x = b.left() + b.width() * 0.545;
+        let left = b.with_max_x(x - 6.);
+        let side = b.with_min_x(x + 6.);
+        panel(ui, left);
+        panel(ui, side);
+        let r = left.shrink(20.);
+        let at = |y| r.min + vec2(0., y);
+        let line = |y| r.with_min_y(r.top() + y);
+        heading(ui, at(11.), "How to update the strategy", 18., TEXT);
+        select(
+            ui,
+            line(38.),
+            &[
+                Rule::Linear,
+                Rule::Discount,
+                Rule::Classic,
+                Rule::Plus,
+                Rule::DiscountPlus,
+                Rule::LinearPlus,
+            ],
+            &mut self.rule,
+            3,
+            |v| name(v).into(),
+        );
+        let help = explanation(self.rule);
+        paragraph(ui, line(133.).with_max_y(r.top() + 205.), help, MUTED);
+        heading(ui, at(222.), "Batches for this decision", 17., TEXT);
+        select(
+            ui,
+            line(247.),
+            &[None, Some(64), Some(256), Some(1024), Some(4096)],
+            &mut self.batches,
+            5,
+            |x| x.map_or("Auto".into(), |x| x.to_string()),
+        );
+        heading(ui, at(321.), "Workers on this Mac", 17., TEXT);
+        select(
+            ui,
+            line(345.),
+            &[1, 2, 4, 8, 16],
+            &mut self.threads,
+            5,
+            |n| format!("{n}×"),
+        );
+        let tip = "A batch samples 1,024 deals. Training uses up to eight lanes. Pricing can use all selected workers.";
+        paragraph(ui, line(401.), tip, MUTED);
+        readout(ui, r, "update rule", || {
+            format!("{}. {help} {tip}", name(self.rule))
+        });
+        let r = side.shrink(20.);
+        let at = |y| r.min + vec2(0., y);
+        let line = |y| r.with_min_y(r.top() + y);
+        heading(ui, at(11.), "Training memory limit", 18., TEXT);
+        select(
+            ui,
+            line(38.),
+            &[256, 640, 1024, 2048],
+            &mut self.memory,
+            4,
+            |n| format!("{n} MiB"),
+        );
+        let cap = "The limit covers training buffers and thread stacks. The app uses extra memory. Wide raise menus can fill the limit before training finishes.";
+        paragraph(ui, line(95.).with_max_y(r.top() + 199.), cap, MUTED);
+        let schedule = self.schedule(spot);
+        let opts = Options {
+            batches: schedule.reply_batches,
+            ..schedule.opening
+        };
+        let plan = Plan::new(&spot.game, opts);
+        let summary = format!(
+            "{}   ·   {} batches   ·   {} worker{}",
+            name(opts.rule),
+            opts.batches,
+            opts.threads,
+            if opts.threads == 1 { "" } else { "s" }
+        );
+        heading(ui, at(224.), "This calculation", 17., TEXT);
+        label(ui, at(258.), &summary, 15., MINT);
+        let previous = if spot.line.is_empty() {
+            "This is the first move. Training starts with random hole cards for every player."
+        } else {
+            "Earlier decisions use the same method for 64 batches per solve. Changing methods also changes the ranges you face."
+        };
+        let info = match &plan {
+            Ok(p) => format!("{} sample deals at this decision. {previous}", p.deals),
+            Err(e) => e.clone(),
+        };
+        paragraph(ui, line(283.).with_max_y(r.top() + 385.), &info, TEXT);
+        let note = "Sampling cannot certify an equilibrium here. All players check to showdown after preflop.";
+        paragraph(ui, line(398.), note, GOLD);
+        readout(ui, r, "preflop budget", || {
+            format!("{} MiB. {cap} {summary}. {info} {note}", self.memory)
+        });
+        if plan.is_ok()
+            && (button(
+                ui,
+                head.with_min_x(head.right() - 164.),
+                "Apply options",
+                Some(MINT),
+            ) || key(ui, Key::Enter))
+        {
+            return Some(true);
+        }
+        None
+    }
+}

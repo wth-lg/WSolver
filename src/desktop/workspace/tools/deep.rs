@@ -179,6 +179,16 @@ impl Panel {
         if let Some(m) = decide(ui, right, &self.spot, p) {
             self.spot.line.push(m);
             ui.ctx().request_discard("Preflop move");
+        } else if p.actor().is_some()
+            && (button(
+                ui,
+                rect(right.right() - 165., right.top() + 16., 145., 36.),
+                "Solve options",
+                None,
+            ) || key(ui, Key::O))
+        {
+            self.study.configure();
+            ui.ctx().request_discard("Set preflop solve options");
         }
     }
 }
