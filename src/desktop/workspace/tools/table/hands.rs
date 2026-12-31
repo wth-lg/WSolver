@@ -11,7 +11,7 @@ pub(super) fn color(a: Action) -> Color32 {
     }
 }
 
-pub(super) fn action_color(actions: &[Action], a: Action) -> Color32 {
+pub(in super::super) fn action_color(actions: &[Action], a: Action) -> Color32 {
     if let Action::RaiseTo(to) = a
         && actions
             .iter()
@@ -33,14 +33,14 @@ pub(super) fn rate(p: f64) -> String {
     }
 }
 
-pub(super) struct Grid<'a> {
+pub(in super::super) struct Grid<'a> {
     pub actions: &'a [Action],
     pub focus: bool,
     pub pool: Option<&'a [bool; 169]>,
 }
 
 impl Grid<'_> {
-    pub(super) fn draw<'a>(
+    pub(in super::super) fn draw<'a>(
         &self,
         ui: &Ui,
         r: Rect,

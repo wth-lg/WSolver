@@ -3,7 +3,7 @@ use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::Action as Move;
 
-fn percent(v: f64) -> String {
+pub(super) fn percent(v: f64) -> String {
     if v > 0. && v < 0.00005 {
         "<0.01%".into()
     } else if (0.99995..1.).contains(&v) {
@@ -12,7 +12,7 @@ fn percent(v: f64) -> String {
         format!("{:.2}%", 100. * v)
     }
 }
-fn price(net: f64) -> String {
+pub(super) fn price(net: f64) -> String {
     if net.abs() < 0.00005 {
         "0.0000".into()
     } else {
@@ -31,9 +31,10 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
     panel(ui, left);
     panel(ui, table);
     let info = left.shrink(19.);
-    let row = &a.decision.classes[a.row];
+    let row = &a.decision.classes[a.selection];
+    let (cards, values) = super::grid::data(a, a.selection);
     let pos = |y| info.min + vec2(0., y);
-    for (i, c) in a.cards.into_iter().enumerate() {
+    for (i, c) in cards.into_iter().enumerate() {
         card(
             ui,
             rect(info.left() + i as f32 * 55., info.top(), 49., 68.),
@@ -48,7 +49,7 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
         ui,
         info.with_max_y(info.top() + 77.),
         "preflop hero",
-        || format!("Preflop reply. {who}. {}. {pot}.", card_names(&a.cards)),
+        || format!("Preflop reply. {who}. {}. {pot}.", card_names(&cards)),
     );
     let mix = row.strategy();
     let popular = mix.and_then(|m| m.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)));
@@ -66,7 +67,7 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
     label(ui, pos(127.), &visits, 14., MUTED);
     let note=match popular{
        Some((i,_)) if i>0 && a.decision.actions[0]==Move::Fold=>{
-           let v=a.hand.difference(i,0).unwrap();
+           let v=values.difference(i,0).unwrap();
            format!("The most common move changes your return by {} bb compared with folding. The {} bb you paid is already in the pot.",price(v.mean/2.),amount(paid))
        },
        Some(_)=>format!("From here ignores the {} bb already in the pot from your stack. Whole hand counts it. The cost of each choice is included.",amount(paid)),
@@ -118,17 +119,14 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
     for (i, &m) in a.decision.actions.iter().enumerate() {
         let y = 79. + step * (i as f32 + 0.40);
         let name = desc(i);
-        let v = a.hand.action(i).unwrap();
+        let v = values.action(i).unwrap();
         let net = price(v.mean / 2.);
         let now = price((v.mean + f64::from(paid)) / 2.);
         let se = format!("{:.4}", v.error / 2.);
         let range = percent(a.check.chart.frequencies[i]);
         let hand = mix.map_or_else(|| "Unknown".into(), |p| percent(p[i]));
-        let hue = match m {
-            Move::Fold => BLUE,
-            Move::RaiseTo(_) => GOLD,
-            _ => MINT,
-        };
+        let hue =
+            crate::desktop::workspace::tools::table::hands::action_color(&a.decision.actions, m);
         label(ui, at(0., y), &name, 15., hue);
         for ((ratio, _), t) in grid.into_iter().zip([&hand, &range, &net, &now, &se]) {
             right(
@@ -159,8 +157,8 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
     let foot = inside.with_min_y(inside.bottom() - 123.);
     let caption = format!(
         "{},{:03} fresh deals   ·   All prices in bb",
-        a.hand.samples / 1000,
-        a.hand.samples % 1000
+        values.samples / 1000,
+        values.samples % 1000
     );
     heading(ui, foot.min + vec2(0., 12.), &caption, 16., TEXT);
     let extra = format!(

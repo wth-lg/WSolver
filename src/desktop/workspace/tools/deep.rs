@@ -89,7 +89,7 @@ fn title(m: Move, cost: u32) -> String {
     }
 }
 fn key(ui: &Ui, k: Key) -> bool {
-    ui.memory(|m| m.allows_interaction(ui.layer_id()) && m.focused().is_none())
+    ui.memory(|m| m.allows_interaction(ui.layer_id()))
         && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
 }
 

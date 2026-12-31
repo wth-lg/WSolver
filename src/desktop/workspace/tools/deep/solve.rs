@@ -1,3 +1,4 @@
+mod grid;
 mod result;
 use super::{Spot, amount, key, seat, title};
 use crate::desktop::paint::*;
@@ -26,6 +27,8 @@ struct Answer {
     check: Challenge,
     hand: Values,
     fits: usize,
+    selection: usize,
+    grid: Option<(usize, bool)>,
     fallback: f64,
 }
 
@@ -117,6 +120,32 @@ impl Study {
         if matches!(self.page, Page::Off) {
             return false;
         }
+        if let Page::Result(a) = &mut self.page {
+            if let Some((mut h, focus)) = a.grid {
+                let action = grid::show(ui, head, area, spot, a, &mut h, focus);
+                if let Some(choose) = action {
+                    if choose {
+                        a.selection = h;
+                    }
+                    a.grid = None;
+                    ui.ctx().request_discard("Show preflop hand prices");
+                } else {
+                    a.grid = Some((h, false));
+                }
+                return true;
+            }
+            if button(
+                ui,
+                rect(head.right() - 339., head.top(), 170., head.height()),
+                "All 169 hands",
+                Some(MINT),
+            ) || key(ui, Key::G)
+            {
+                a.grid = Some((a.selection, true));
+                ui.ctx().request_discard("Choose a starting hand");
+                return true;
+            }
+        }
         if button(
             ui,
             head.with_min_x(head.right() - 159.),
@@ -207,6 +236,8 @@ fn measure(spot: Spot, stop: &AtomicBool, report: impl Fn(String)) -> Result<Ans
     Ok(Answer {
         cards,
         row: class_index(id).unwrap(),
+        selection: class_index(id).unwrap(),
+        grid: None,
         decision: price.decision().clone(),
         check,
         hand,

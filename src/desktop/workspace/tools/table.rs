@@ -1,5 +1,5 @@
 mod folded;
-mod hands;
+pub(super) mod hands;
 mod late;
 mod limps;
 mod play;
