@@ -34,16 +34,26 @@ impl Analysis {
     /// Sample from the remaining range after each pick. Repeated
     /// ranks with different suits are allowed on a public board.
     pub fn practice_five(&self, seed: u64) -> Result<[usize; 5], &'static str> {
+        self.practice_matching(seed, |_| true)
+    }
+
+    /// Restrict the questions, preserving relative weights among
+    /// matching hands. The predicate takes a physical combination.
+    pub fn practice_matching(
+        &self,
+        seed: u64,
+        include: impl Fn(usize) -> bool,
+    ) -> Result<[usize; 5], &'static str> {
         let mut rng = Random(seed);
         let mut weights = [0.; COMBOS];
         for (i, v) in self.hands() {
-            weights[i] = v.probability;
+            if include(i) {
+                weights[i] = v.probability;
+            }
         }
         let mut hands = [0; 5];
         for h in &mut hands {
-            *h = rng
-                .pick(weights.iter().copied())
-                .map_err(|_| "Fewer than five hands reached this decision. Try an earlier move.")?;
+            *h=rng.pick(weights.iter().copied()).map_err(|_|"Fewer than five hands reached this selection. Try a broader group or an earlier move.")?;
             weights[*h] = 0.;
         }
         Ok(hands)
@@ -60,6 +70,20 @@ impl Fit {
         round: u32,
         draws: u32,
         stop: &AtomicBool,
+    ) -> Result<Option<Exercise>, String> {
+        self.practice_matching(index, round, draws, stop, |_| true)
+    }
+
+    /// Draw only from the selected hands, then score against the
+    /// original strategies and ranges. Question probabilities refer
+    /// to the full range, before the filter and earlier picks.
+    pub fn practice_matching(
+        &self,
+        index: usize,
+        round: u32,
+        draws: u32,
+        stop: &AtomicBool,
+        include: impl Fn(usize) -> bool,
     ) -> Result<Option<Exercise>, String> {
         if !(256..=8192).contains(&draws) {
             return Err("Use 256 through 8192 draws per practice check.".into());
@@ -79,7 +103,7 @@ impl Fit {
         };
         let seed =
             self.policy().board().line().stream().0 ^ a.start ^ (index as u64).rotate_left(32);
-        let ids = a.practice_five(seed)?;
+        let ids = a.practice_matching(seed, include)?;
         let mut questions = ids.map(|hand| Question {
             hand,
             probability: a.hand(hand).unwrap().probability,
