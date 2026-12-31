@@ -170,10 +170,35 @@ pub(super) fn show(ui: &Ui, head: Rect, b: Rect, spot: &Spot, a: &Answer) {
         values.samples % 1000
     );
     heading(ui, foot.min + vec2(0., 12.), &caption, 16., TEXT);
+    let worst = (0..a.decision.actions.len())
+        .filter_map(|i| values.fallback(i))
+        .fold(0., f64::max);
     let extra = format!(
-        "Range weights each hand by how often it reaches this decision. {:.4}% has no measured choice. Error is one standard error from the new deals. It excludes training uncertainty and other bet sizes.",
+        "Range weights hands by how often they reach this spot. {:.4}% has no measured choice. Error covers deal sampling only.",
         a.check.chart.unobserved * 100.
     );
-    paragraph(ui, foot.with_min_y(foot.top() + 36.), &extra, MUTED);
-    readout(ui, foot, "reply notes", || format!("{caption}. {extra}"));
+    let msg = if worst > 0. {
+        format!(
+            "Up to {} of deals needed an untrained reply. Compare prices for details.",
+            percent(worst)
+        )
+    } else {
+        "No untrained replies observed. This does not establish convergence.".into()
+    };
+    paragraph(
+        ui,
+        foot.with_min_y(foot.top() + 34.)
+            .with_max_y(foot.top() + 78.),
+        &extra,
+        MUTED,
+    );
+    paragraph(
+        ui,
+        foot.with_min_y(foot.top() + 80.),
+        &msg,
+        if worst > 0. { GOLD } else { MUTED },
+    );
+    readout(ui, foot, "reply notes", || {
+        format!("{caption}. {extra} {msg}")
+    });
 }
