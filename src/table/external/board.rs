@@ -3,6 +3,8 @@
 //! The old fit assumed no further bets. These continuation values do
 //! not change that fit or guarantee safe subgame replacement.
 
+mod pay;
+pub use pay::Value;
 mod ranks;
 pub use ranks::{Opponents, Ranks};
 mod deck;
