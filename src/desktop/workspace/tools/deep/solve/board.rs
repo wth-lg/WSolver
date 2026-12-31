@@ -14,6 +14,7 @@ use budget::Budget;
 mod compare;
 mod pending;
 mod prices;
+mod report;
 mod reprice;
 use super::{Card, Decision, Profile, amount, key, seat, title};
 use crate::desktop::paint::*;
