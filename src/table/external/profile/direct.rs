@@ -141,6 +141,36 @@ impl Direct {
     /// Use a fresh proposal index on each draw. Weight every estimate
     /// by the returned factor and normalize means by the sum of factors.
     pub fn draw(&self, seed: u64, proposal: u64) -> Result<Assignment, &'static str> {
+        self.assign(seed, proposal, None)
+    }
+
+    /// Fix one physical pair before sampling anyone else. The returned
+    /// factor accounts for all *other* seats and their collisions with
+    /// this pair. For a range average, include the known hand's original
+    /// reach separately. This also supports queries about a folded seat.
+    pub fn given(
+        &self,
+        seed: u64,
+        proposal: u64,
+        seat: usize,
+        combo: u16,
+    ) -> Result<Assignment, &'static str> {
+        if seat >= self.0.len() || usize::from(combo) >= COMBOS {
+            return Err("Choose a seat at the table and a legal private hand.");
+        }
+        self.assign(
+            seed,
+            proposal,
+            Some((seat, combo_cards(usize::from(combo)))),
+        )
+    }
+
+    fn assign(
+        &self,
+        seed: u64,
+        proposal: u64,
+        fixed: Option<(usize, [Card; 2])>,
+    ) -> Result<Assignment, &'static str> {
         if proposal >= STREAM_END {
             return Err("Choose a proposal in the sampling stream.");
         }
@@ -149,13 +179,24 @@ impl Direct {
         let mut taken = [0; 2 * MAX_SEATS];
         let mut hands = [[0; 2]; MAX_SEATS];
         let mut weight = 1.;
-        for (s, r) in self.0.iter().enumerate() {
-            let legal = r.legal(&taken[..2 * s]);
+        let mut used = 0;
+        if let Some((seat, [a, b])) = fixed {
+            hands[seat] = [a, b];
+            taken[..2].copy_from_slice(&[a, b]);
+            used = 2;
+            deck ^= (1 << a) | (1 << b);
+        }
+        for r in &self.0 {
+            if fixed.is_some_and(|(s, _)| s == r.seat) {
+                continue;
+            }
+            let legal = r.legal(&taken[..used]);
             let id = r.pick(deck, legal, &mut rng)?;
             let [a, b] = combo_cards(id);
             deck ^= (1 << a) | (1 << b);
-            taken[2 * s] = a;
-            taken[2 * s + 1] = b;
+            taken[used] = a;
+            taken[used + 1] = b;
+            used += 2;
             hands[r.seat] = [a, b];
             // Proposal q(h)/legal. Target is proportional to the
             // original p(h). ratio=p/q in common per-seat units.
