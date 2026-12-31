@@ -6,9 +6,11 @@ use super::*;
 use wsolver::table::external::board::Reading;
 
 pub(super) struct Pair {
-    a: usize,
-    b: usize,
-    range: bool,
+    pub(super) a: usize,
+    pub(super) b: usize,
+    pub(super) range: bool,
+    pub(super) fresh: Option<pending::Work<wsolver::table::external::board::Analysis>>,
+    pub(super) viewing: bool,
 }
 
 impl Pair {
@@ -25,12 +27,17 @@ impl Pair {
             a: order[0],
             b: order[1],
             range: false,
+            fresh: None,
+            viewing: false,
         }
     }
 }
 
 impl Study {
     pub(super) fn compare(&mut self, ui: &Ui, head: Rect, area: Rect, hand: [Card; 2]) {
+        if self.check_prices(ui, head, area, hand) {
+            return;
+        }
         heading(ui, head.left_center(), "Compare moves", 19., TEXT);
         if button(
             ui,
