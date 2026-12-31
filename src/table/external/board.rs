@@ -3,12 +3,14 @@
 //! The old fit assumed no further bets. These continuation values do
 //! not change that fit or guarantee safe subgame replacement.
 
+mod deck;
 use super::{Action, Game, Profile, Reach};
 use crate::table::{
     heads_up::class_index,
     streets::{Level, Sizes, Street, Tree},
 };
 use chop_solver::{cards::Card, equity::COMBOS};
+pub use deck::{Deck, Draw};
 
 /// All earlier betting. The public line and the likelihoods for each
 /// seat remain inseparable, even when newly revealed cards block hands.

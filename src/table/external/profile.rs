@@ -5,7 +5,7 @@ mod feed;
 pub use feed::Dealing;
 use feed::{Feed, Weights};
 mod book;
-mod direct;
+pub(super) mod direct;
 pub use direct::{Assignment, Direct};
 mod draw;
 pub use draw::{Deals, Draws};

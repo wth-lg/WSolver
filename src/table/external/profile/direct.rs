@@ -2,7 +2,7 @@
 //! every hand, the next player can draw only from the cards left.
 //! Correct the changing normalizer as well as rounded ticket weights.
 
-use super::{CLASSES, Reach, Sample};
+use super::{Reach, Sample};
 use crate::{
     equity::multiway::sample::Stream,
     table::{MAX_SEATS, deals::sample::STREAM_END, heads_up::class_index},
@@ -18,24 +18,26 @@ struct Range {
     seat: usize,
     ends: [u64; COMBOS],
     single: [u64; 52],
-    ratio: [f64; CLASSES],
+    ratio: Box<[f64]>,
     concentration: f64,
 }
 
 impl Range {
-    fn new(seat: usize, row: &[f64; CLASSES]) -> Result<Self, &'static str> {
-        let top = row.iter().copied().fold(0., f64::max);
+    fn new(seat: usize, weight: impl Fn(usize) -> f64) -> Result<Self, &'static str> {
+        let top = (0..COMBOS).map(&weight).fold(0., f64::max);
         if !top.is_normal() {
             return Err("The requested line has no remaining range.");
         }
-        let scaled = row.map(|w| w / top * (1 << 24) as f64);
-        let q = scaled.map(|v| v.ceil().max(1.) as u64);
-        let ratio = std::array::from_fn(|h| scaled[h] / q[h] as f64);
+        let mut ratio = vec![0.; COMBOS].into_boxed_slice();
         let mut single = [0; 52];
         let mut sum = 0;
         let mut square = 0.;
         let ends = std::array::from_fn(|i| {
-            let value = q[class_index(i).unwrap()];
+            let scaled = weight(i) / top * (1 << 24) as f64;
+            let value = scaled.ceil() as u64;
+            if value > 0 {
+                ratio[i] = scaled / value as f64;
+            }
             sum += value;
             square += (value as f64).powi(2);
             for c in combo_cards(i) {
@@ -125,14 +127,30 @@ impl Reach {
             .weights
             .iter()
             .enumerate()
-            .map(|(s, row)| Range::new(s, row))
+            .map(|(s, row)| Range::new(s, |i| row[class_index(i).unwrap()]))
             .collect::<Result<Vec<_>, _>>()?;
         rows.sort_by(|a, b| b.concentration.total_cmp(&a.concentration));
         Ok(Direct(rows))
     }
 }
 
+pub(in crate::table::external) struct Partial {
+    pub hands: [[Card; 2]; MAX_SEATS],
+    pub board: [Card; 5],
+    pub weight: f64,
+}
+
 impl Direct {
+    pub(in crate::table::external) fn physical(rows: &[Vec<f64>]) -> Result<Self, &'static str> {
+        let mut ranges = rows
+            .iter()
+            .enumerate()
+            .map(|(s, w)| Range::new(s, |i| w[i]))
+            .collect::<Result<Vec<_>, _>>()?;
+        ranges.sort_by(|a, b| b.concentration.total_cmp(&a.concentration));
+        Ok(Self(ranges))
+    }
+
     /// Sampling order. Final hands and strengths always use seat order.
     pub fn order(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
         self.0.iter().map(|r| r.seat)
@@ -171,26 +189,56 @@ impl Direct {
         proposal: u64,
         fixed: Option<(usize, [Card; 2])>,
     ) -> Result<Assignment, &'static str> {
+        let Partial {
+            hands,
+            board,
+            weight,
+        } = self
+            .partial(seed, proposal, &[], 0, fixed)?
+            .ok_or("No legal private hand for this seat.")?;
+        let deal = Sample::score(board, &hands[..self.0.len()]);
+        Ok(Assignment {
+            deal,
+            board,
+            weight,
+        })
+    }
+
+    pub(in crate::table::external) fn partial(
+        &self,
+        seed: u64,
+        proposal: u64,
+        shown: &[Card],
+        skip: u16,
+        fixed: Option<(usize, [Card; 2])>,
+    ) -> Result<Option<Partial>, &'static str> {
         if proposal >= STREAM_END {
             return Err("Choose a proposal in the sampling stream.");
         }
         let mut rng = Stream::new(seed, proposal);
         let mut deck = (1u64 << 52) - 1;
-        let mut taken = [0; 2 * MAX_SEATS];
+        let mut taken = [0; 2 * MAX_SEATS + 5];
         let mut hands = [[0; 2]; MAX_SEATS];
         let mut weight = 1.;
-        let mut used = 0;
+        taken[..shown.len()].copy_from_slice(shown);
+        let mut used = shown.len();
+        for &c in shown {
+            deck ^= 1 << c;
+        }
         if let Some((seat, [a, b])) = fixed {
             hands[seat] = [a, b];
-            taken[..2].copy_from_slice(&[a, b]);
-            used = 2;
+            taken[used..used + 2].copy_from_slice(&[a, b]);
+            used += 2;
             deck ^= (1 << a) | (1 << b);
         }
         for r in &self.0 {
-            if fixed.is_some_and(|(s, _)| s == r.seat) {
+            if skip & (1 << r.seat) != 0 || fixed.is_some_and(|(s, _)| s == r.seat) {
                 continue;
             }
             let legal = r.legal(&taken[..used]);
+            if legal == 0 {
+                return Ok(None);
+            }
             let id = r.pick(deck, legal, &mut rng)?;
             let [a, b] = combo_cards(id);
             deck ^= (1 << a) | (1 << b);
@@ -200,13 +248,14 @@ impl Direct {
             hands[r.seat] = [a, b];
             // Proposal q(h)/legal. Target is proportional to the
             // original p(h). ratio=p/q in common per-seat units.
-            weight *= r.ratio[class_index(id).unwrap()] * (legal as f64 / r.total() as f64);
+            weight *= r.ratio[id] * (legal as f64 / r.total() as f64);
         }
         if !weight.is_normal() {
             return Err("The combined range weights are too small. Shorten the line.");
         }
         let mut board = [0; 5];
-        for c in &mut board {
+        board[..shown.len()].copy_from_slice(shown);
+        for c in &mut board[shown.len()..] {
             let mut bits = deck;
             let k = rng
                 .bounded(u64::from(deck.count_ones()), 16)
@@ -217,11 +266,10 @@ impl Direct {
             *c = bits.trailing_zeros() as Card;
             deck ^= 1 << *c;
         }
-        let deal = Sample::score(board, &hands[..self.0.len()]);
-        Ok(Assignment {
-            deal,
+        Ok(Some(Partial {
+            hands,
             board,
             weight,
-        })
+        }))
     }
 }
