@@ -12,6 +12,7 @@ mod play;
 mod sizes;
 use budget::Budget;
 mod compare;
+mod drill;
 mod pending;
 mod prices;
 mod report;
