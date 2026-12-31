@@ -84,6 +84,35 @@ fn select<T: Copy + PartialEq>(
 }
 
 impl Choices {
+    pub(super) fn loaded(s: Schedule) -> Result<Self, String> {
+        let o = s.opening;
+        if o.seed != Options::default().seed
+            || o.start != 0
+            || o.batch_size != 1024
+            || !matches!(o.threads, 1 | 2 | 4 | 8 | 16)
+            || !matches!(o.max_memory_mb, 256 | 640 | 1024 | 2048)
+            || !matches!(o.batches, 16 | 64 | 256 | 1024)
+            || !matches!(s.reply_batches, 64 | 256 | 1024 | 4096)
+        {
+            return Err(
+                "Use a setup with the batch, memory and worker choices available in Solve options."
+                    .into(),
+            );
+        }
+        Ok(Self {
+            rule: s.reply_rule,
+            batches: Some(s.reply_batches),
+            threads: o.threads,
+            memory: o.max_memory_mb,
+            start: earlier::Setup {
+                rule: Some(o.rule),
+                batches: o.batches,
+                refit: s.refit,
+            },
+            editing: None,
+        })
+    }
+
     fn automatic(self, spot: &Spot) -> u32 {
         if !spot.line.is_empty() {
             return 256;
