@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 use wsolver::table::{
-    external::{Challenge, Decision, Options, Profile, Rule, Schedule, Values},
+    external::{Challenge, Decision, Options, Profile, Rule, Schedule, Stage, Values},
     heads_up::class_index,
 };
 
@@ -33,11 +33,11 @@ struct Answer {
     profile: Arc<Profile>,
     refined: Vec<Option<Values>>,
     pending: Option<refine::Update>,
-    fits: usize,
+    stages: Vec<Stage>,
     selection: usize,
     grid: Option<(usize, bool)>,
     compare: Option<usize>,
-    report: bool,
+    report: report::View,
     fallback: f64,
 }
 
@@ -146,11 +146,8 @@ impl Study {
             return false;
         }
         if let Page::Result(a) = &mut self.page {
-            if a.report {
-                if report::show(ui, head, area, a) {
-                    a.report = false;
-                    ui.ctx().request_discard("Back to the selected hand");
-                }
+            if !matches!(a.report, report::View::Closed) {
+                a.report = report::show(ui, head, area, spot, a);
                 return true;
             }
             if let Some(i) = a.compare {
@@ -181,7 +178,7 @@ impl Study {
                 None,
             ) || key(ui, Key::I)
             {
-                a.report = true;
+                a.report = report::View::Summary;
                 ui.ctx().request_discard("Preflop training evidence");
                 return true;
             }
@@ -300,11 +297,11 @@ fn measure(
         selection: class_index(id).unwrap(),
         grid: None,
         compare: None,
-        report: false,
+        report: report::View::Closed,
         decision,
         check,
         hand,
-        fits: route.stages.len(),
+        stages: route.stages,
         fallback,
     })
 }
