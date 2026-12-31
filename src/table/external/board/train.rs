@@ -53,21 +53,29 @@ impl Lane {
         policy: &Policy,
         deck: &Deck<'_>,
         task: Task,
+        fixed: Option<&super::Ranks<'_>>,
     ) -> Result<(), &'static str> {
         self.visited.clear();
         self.supported = false;
         let b = &policy.board;
-        let Some(draw) = deck.draw(task.pair, b.line.seed, task.proposal)? else {
-            return Ok(());
+        let (draw, order);
+        let ranks = if let Some(r) = fixed {
+            r
+        } else {
+            let Some(d) = deck.draw(task.pair, b.line.seed, task.proposal)? else {
+                return Ok(());
+            };
+            draw = d;
+            order = draw.ranks();
+            &order
         };
         let [a, c] = task.pair;
-        let ranks = draw.ranks();
         ranks.sweep(&b.line.weights[c], false, |h, _, m| {
             self.supported |= m.total > 0. && b.line.weights[a][h] > 0.;
         });
         if self.supported {
             policy.pass(
-                &ranks,
+                ranks,
                 a,
                 c,
                 &mut self.delta,
@@ -76,7 +84,7 @@ impl Lane {
             );
             if task.both {
                 policy.pass(
-                    &ranks,
+                    ranks,
                     c,
                     a,
                     &mut self.delta,
@@ -142,34 +150,60 @@ pub fn train_at(
         .stack_size(STACK)
         .build()
         .map_err(|e| e.to_string())?;
+    // No hidden cards are sampled on a river with two dealt seats.
+    // Every proposal in a batch gives the same vector, even though
+    // the policy changes between batches. Keep the full interval.
+    let fixed = if board.exact_river() {
+        let t = plan.task(0, 0).unwrap();
+        Some(
+            deck.draw(t.pair, board.line.seed, t.proposal)?
+                .ok_or("Missing the two river ranges.")?,
+        )
+    } else {
+        None
+    };
+    let order = fixed.as_ref().map(|draw| draw.ranks());
+    let repeats = if order.is_some() { plan.per_batch() } else { 1 };
+    let tasks = plan.per_batch() / repeats;
     let mut progress = Progress::default();
     let mut seen = [false; crate::table::MAX_SEATS];
     for batch in 0..config.batches {
         delta.fill(0.);
-        for first in (0..plan.per_batch()).step_by(plan.workers) {
+        for first in (0..tasks).step_by(plan.workers) {
             if cancelled() {
                 return Ok(None);
             }
-            let k = plan.workers.min(plan.per_batch() - first);
+            let k = plan.workers.min(tasks - first);
             let wave = &mut lanes[..k];
             pool.install(|| {
                 wave.par_iter_mut().enumerate().try_for_each(|(i, lane)| {
-                    lane.collect(&policy, &deck, plan.task(batch, first + i).unwrap())
+                    lane.collect(
+                        &policy,
+                        &deck,
+                        plan.task(batch, first + i).unwrap(),
+                        order.as_ref(),
+                    )
                 })
             })?;
             for (i, lane) in wave.iter().enumerate() {
-                progress.draws += 1;
+                progress.draws += repeats as u64;
                 if lane.supported {
                     let task = plan.task(batch, first + i).unwrap();
                     seen[task.pair[0]] = true;
                     if task.both {
                         seen[task.pair[1]] = true;
                     }
-                    progress.supported += 1;
+                    progress.supported += repeats as u64;
                     for &base in &lane.visited {
                         let column = base..base + COMBOS;
-                        for (sum, &d) in delta[column.clone()].iter_mut().zip(&lane.delta[column]) {
-                            *sum += d;
+                        // Repeated additions match the original order,
+                        // including non-power-of-two batch sizes.
+                        let dst = &mut delta[column.clone()];
+                        let src = &lane.delta[column];
+                        for _ in 0..repeats {
+                            for (sum, &d) in dst.iter_mut().zip(src) {
+                                *sum += d;
+                            }
                         }
                     }
                 }
