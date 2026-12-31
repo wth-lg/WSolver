@@ -314,6 +314,12 @@ pub(super) const TASKS: &[Task] = &[
         "practice library manage saved drills replay again new hands resume collection postflop rename copy delete bookmark",
     ),
     task(
+        Calculator(Tool::Deep),
+        "Deep preflop",
+        "Face a 4-bet. Follow the chips and try each reply.",
+        "deep preflop four bet 4bet 4-bet 5bet five",
+    ),
+    task(
         Calculator(Tool::ThreeBets),
         "3-bet pots",
         "Face a raise and a call in the big blind. Try a squeeze.",
