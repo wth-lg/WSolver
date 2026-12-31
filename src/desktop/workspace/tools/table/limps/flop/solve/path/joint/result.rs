@@ -63,7 +63,7 @@ fn price(ui: &mut Ui, r: Rect, g: &Game, spot: Spot, title: &str, key: &str) {
 }
 
 impl ResultView {
-    pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) -> [bool; 2] {
         let spot = self.spot;
         let plan = self.both.solved.plan();
         let chips = plan.chips();
@@ -192,12 +192,24 @@ impl ResultView {
         let more = "The gap measures the whole game from this turn.";
         heading(ui, foot.min + vec2(14., 21.), &text, 15., TEXT);
         label(ui, foot.min + vec2(14., 49.), more, 14., MUTED);
-        readout(ui, foot, "read difference", || format!("{text} {more}"));
-        button(
+        readout(
+            ui,
+            foot.with_max_x(foot.right() - 140.),
+            "read difference",
+            || format!("{text} {more}"),
+        );
+        let history = button(
             ui,
             rect(a.right() - 137., a.bottom() - 75., 137., 35.),
             "Action history",
             None,
-        )
+        );
+        let guide = button(
+            ui,
+            rect(foot.right() - 133., foot.center().y - 19., 121., 38.),
+            "Read guide",
+            Some(BLUE),
+        );
+        [history, guide]
     }
 }

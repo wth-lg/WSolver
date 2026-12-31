@@ -1,4 +1,5 @@
 //! Same turn, different future decisions.
+mod guide;
 mod result;
 use super::super::super::play::timeline::Log;
 mod hands;
@@ -50,6 +51,7 @@ pub(super) struct Panel {
     walk: Option<Box<walk::Walk>>,
     prior: Log,
     history: bool,
+    reading: bool,
     hands: Option<Box<hands::GridView>>,
     draft: Option<Config>,
     previous: Option<Box<ResultView>>,
@@ -150,6 +152,7 @@ impl Panel {
             progress,
             prior: Log::turn(line, pair, spot.board),
             history: false,
+            reading: false,
             walk: None,
             hands: None,
             draft: None,
@@ -175,6 +178,15 @@ impl Panel {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, row: Rect, area: Rect) -> bool {
+        if self.reading
+            && let Screen::Ready(v) = &self.run
+        {
+            if guide::show(ui, row, area, v) {
+                self.reading = false;
+                ui.ctx().request_discard("Restore both figures");
+            }
+            return false;
+        }
         if self.history {
             let mid = area.center().x;
             if self.prior.show(
@@ -312,7 +324,11 @@ impl Panel {
                     ui.ctx().request_discard("Follow the betting");
                     return false;
                 }
-                if view.show(ui, row, area) || key(ui, Key::H) {
+                let [history, guide] = view.show(ui, row, area);
+                if guide || key(ui, Key::I) {
+                    self.reading = true;
+                    ui.ctx().request_discard("Explain the estimates");
+                } else if history || key(ui, Key::H) {
                     self.prior.reopen(view.spot.pair);
                     self.history = true;
                     ui.ctx().request_discard("Review the preflop and flop bets");
