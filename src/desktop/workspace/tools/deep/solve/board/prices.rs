@@ -18,6 +18,23 @@ pub(super) fn name(node: Node<'_>, action: Move) -> String {
     title(action, child.bets()[actor] - before[actor])
 }
 
+pub(super) const RARE: f64 = 0.0001;
+
+pub(super) fn share(ui: &Ui, pos: Pos2, prob: f64) -> String {
+    let rare = prob < RARE;
+    let rate = percent(prob);
+    let name = if rare { "Rare hand" } else { "Range share" };
+    heading(ui, pos, &rate, 18., if rare { GOLD } else { MINT });
+    label(
+        ui,
+        pos + vec2(0., 24.),
+        name,
+        14.,
+        if rare { GOLD } else { MUTED },
+    );
+    format!("{name}. This exact hand makes up {rate} of the range. ")
+}
+
 impl Study {
     pub(super) fn show(
         &mut self,
@@ -95,12 +112,23 @@ impl Study {
                 c,
             );
         }
+        let portion = own
+            .map(|v| {
+                share(
+                    ui,
+                    at(y + 56. + w * 0.7 - 12.) + vec2(2. * w + 31., 0.),
+                    v.probability,
+                )
+            })
+            .unwrap_or_default();
         let cost = format!("{} bb invested", amount(spent));
         let stats = format!("{:.1} effective draws", selected.effective());
         let start = y + 56. + w * 1.4;
         heading(ui, at(start + 32.), &cost, 17., MINT);
         label(ui, at(start + 57.), &stats, 14., MUTED);
-        let why = if own.is_some() && p.index != 0 {
+        let why = if own.is_some_and(|v| v.probability < RARE) {
+            "This exact hand appears on fewer than 1 in 10,000 deals for this player here. It has little weight in the range."
+        } else if own.is_some() && p.index != 0 {
             "The example shows what this player could do with these cards. They do not belong to the previous player."
         } else if own.is_some() {
             "Frequencies show how often to play each move. Prices include what you already put in."
@@ -110,7 +138,7 @@ impl Study {
         paragraph(ui, b.with_min_y(b.top() + start + 80.), why, TEXT);
         readout(ui, b, "flop hand", || {
             format!(
-                "{who}. {info}. Board {}. {label_hand} {}. {cost}. {stats}. {why}",
+                "{who}. {info}. Board {}. {label_hand} {}. {portion}{cost}. {stats}. {why}",
                 card_names(board.cards()),
                 card_names(&hand)
             )
