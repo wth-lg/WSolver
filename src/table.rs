@@ -4,6 +4,7 @@
 
 pub mod cash;
 pub mod deals;
+pub mod external;
 pub mod heads_up;
 pub mod late;
 pub mod sampled;
