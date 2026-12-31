@@ -1,4 +1,5 @@
 mod play;
+mod summary;
 use super::{Answer, Spot, key};
 use crate::desktop::paint::*;
 use eframe::egui::*;
@@ -25,6 +26,7 @@ pub(super) struct Round {
     job: Option<JoinHandle<Questions>>,
     hands: Questions,
     current: usize,
+    review: Option<usize>,
 }
 impl Drop for Round {
     fn drop(&mut self) {
@@ -40,6 +42,7 @@ impl Round {
             stop: stop.clone(),
             hands: Ok(Vec::new()),
             current: 0,
+            review: None,
         };
         match prepare(a, stop) {
             Ok(job) => result.job = Some(job),
@@ -48,13 +51,18 @@ impl Round {
         result
     }
 
-    pub fn show(&mut self, ui: &Ui, head: Rect, area: Rect, spot: &Spot, a: &Answer) -> bool {
+    pub fn show(&mut self, ui: &Ui, head: Rect, area: Rect, spot: &Spot, a: &mut Answer) -> bool {
+        let escape = key(ui, Key::Escape);
+        if escape && self.review.take().is_some() {
+            ui.ctx().request_discard("Review five hands");
+            return true;
+        }
         if button(
             ui,
             head.with_min_x(head.right() - 156.),
             "Back to prices",
             None,
-        ) || key(ui, Key::Escape)
+        ) || escape
         {
             ui.ctx().request_discard("Leave practice");
             return false;
@@ -85,7 +93,22 @@ impl Round {
             }
             Ok(hands) => hands,
         };
-        let i = self.current;
+        if self.current == 5 && self.review.is_none() {
+            match summary::show(ui, area, hands, spot, a) {
+                Some(summary::Pick::Review(i)) => self.review = Some(i),
+                Some(summary::Pick::Again) => {
+                    for item in hands {
+                        item.chosen = None;
+                    }
+                    self.current = 0;
+                }
+                Some(summary::Pick::More) => *self = Self::start(a),
+                None => return true,
+            }
+            ui.ctx().request_discard("Review preflop round");
+            return true;
+        }
+        let i = self.review.unwrap_or(self.current);
         let step = format!("Hand {} of 5", i + 1);
         let pos = head.center() - vec2(102., 0.);
         label(ui, pos, &step, 15., TEXT);
@@ -114,10 +137,18 @@ impl Round {
         super::super::felt::show(ui, area.with_max_x(x - 6.), spot, spot.pos());
         let side = area.with_min_x(x + 6.);
         panel(ui, side);
-        if play::show(ui, side.shrink(20.), spot, a, &mut hands[i], i == 4) {
-            self.current += 1;
+        let next = if self.review.is_some() {
+            "Return to summary"
+        } else if i == 4 {
+            "Finish"
+        } else {
+            "Next hand"
+        };
+        if play::show(ui, side.shrink(20.), spot, a, &mut hands[i], next) {
+            if self.review.take().is_none() {
+                self.current += 1;
+            }
             ui.ctx().request_discard("Next preflop hand");
-            return self.current < 5;
         }
         true
     }
