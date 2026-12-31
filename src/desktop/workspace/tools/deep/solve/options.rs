@@ -1,8 +1,9 @@
 mod earlier;
+use super::report::number;
 use super::{Options, Rule, Schedule, Spot, key};
 use crate::desktop::paint::*;
 use eframe::egui::*;
-use wsolver::table::external::Plan;
+use wsolver::table::external::{Plan, Refit};
 
 #[derive(Clone, Copy)]
 pub(super) struct Choices {
@@ -97,6 +98,22 @@ impl Choices {
             reply_batches: self
                 .batches
                 .unwrap_or(if spot.line.is_empty() { 64 } else { 256 }),
+        }
+    }
+
+    fn work(self, steps: usize, deals: u64, batch: usize) -> String {
+        if steps == 0 {
+            return format!("{} training deals", number(deals));
+        }
+        let per = u64::from(self.start.batches) * batch as u64;
+        let least = deals + per;
+        let most = deals + per * steps as u64;
+        match self.start.refit {
+            Refit::Never => format!("{} training deals in all", number(least)),
+            Refit::Thin if least != most => {
+                format!("{} to {} training deals", number(least), number(most))
+            }
+            _ => format!("{} training deals in all", number(most)),
         }
     }
 
@@ -206,6 +223,7 @@ impl Choices {
         paragraph(ui, line(95.).with_max_y(r.top() + 199.), cap, MUTED);
         let schedule = self.schedule(spot);
         let opts = Options {
+            rule: schedule.reply_rule,
             batches: schedule.reply_batches,
             ..schedule.opening
         };
@@ -217,8 +235,12 @@ impl Choices {
             opts.threads,
             if opts.threads == 1 { "" } else { "s" }
         );
-        heading(ui, at(224.), "This calculation", 17., TEXT);
-        label(ui, at(258.), &summary, 15., MINT);
+        let span = plan.as_ref().map_or_else(
+            |_| "Training budget".into(),
+            |p| self.work(spot.line.len(), p.deals, opts.batch_size),
+        );
+        heading(ui, at(217.), &span, 17., TEXT);
+        label(ui, at(251.), &summary, 15., MINT);
         let previous = if spot.line.is_empty() {
             "This is the first move. Each player starts with random hole cards.".into()
         } else {
@@ -228,11 +250,14 @@ impl Choices {
             Ok(p) => format!("{} sample deals at this decision. {previous}", p.deals),
             Err(e) => e.clone(),
         };
-        paragraph(ui, line(283.).with_max_y(r.top() + 385.), &info, TEXT);
+        paragraph(ui, line(278.).with_max_y(r.top() + 385.), &info, TEXT);
         let note = "Sampling cannot certify an equilibrium here. All players check to showdown after preflop.";
         paragraph(ui, line(398.), note, GOLD);
         readout(ui, r, "preflop budget", || {
-            format!("{} MiB. {cap} {summary}. {info} {note}", self.memory)
+            format!(
+                "{} MiB. {cap} {span}. {summary}. {info} {note}",
+                self.memory
+            )
         });
         if plan.is_ok()
             && (button(
