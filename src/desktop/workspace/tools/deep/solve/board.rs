@@ -3,6 +3,7 @@
 
 mod budget;
 mod job;
+mod limits;
 mod method;
 mod next;
 mod picker;
@@ -14,6 +15,7 @@ use super::{Card, Decision, Profile, amount, key, seat, title};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use job::{Page, Study};
+use wsolver::table::external::board::Board;
 use wsolver::table::{Action as Move, external::board::Line, streets::Level};
 
 pub(super) struct Start {
@@ -53,6 +55,7 @@ pub(super) struct Preview {
     streets: Vec<next::Deal>,
     budget: Budget,
     edit: Option<Budget>,
+    plan: Option<Result<Board, &'static str>>,
 }
 
 impl Preview {
@@ -73,6 +76,7 @@ impl Preview {
             streets: Vec::new(),
             budget: Budget::default(),
             edit: None,
+            plan: None,
         }
     }
 
@@ -92,12 +96,28 @@ impl Preview {
                 return true;
             }
         };
+        if self.edit.as_ref().is_some_and(|opt| opt.resources) {
+            let request = self.edit.unwrap();
+            if self.plan.is_none() {
+                self.plan = Some(self.trial(line, live));
+            }
+            let mut update = request;
+            update.machine(
+                ui,
+                head,
+                area,
+                self.plan.as_ref().unwrap().as_ref().map_err(|&e| e),
+            );
+            self.edit = Some(update);
+            return true;
+        }
         if let Some(change) = &mut self.edit {
             if let Some(keep) = change.show(ui, head, area, live, stage) {
                 if keep {
                     self.budget = *change;
                 }
                 self.edit = None;
+                self.plan = None;
                 ui.ctx().request_discard("Review board settings");
             }
             return true;

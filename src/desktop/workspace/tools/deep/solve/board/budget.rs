@@ -10,6 +10,8 @@ pub(super) struct Budget {
     depth: Depth,
     pub method: Option<Algorithm>,
     pub choosing: bool,
+    pub resources: bool,
+    pub limits: limits::Limits,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +67,15 @@ impl Budget {
         if self.choosing {
             self.select(ui, head, area, live, stage);
             return None;
+        }
+        if button(
+            ui,
+            rect(head.right() - 602., head.top(), 140., head.height()),
+            "Mac limits",
+            None,
+        ) {
+            self.resources = true;
+            ui.ctx().request_discard("Plan board resources");
         }
         if button(
             ui,
@@ -153,9 +164,16 @@ impl Budget {
         heading(ui, b.min + vec2(0., 10.), &detail, 17., MINT);
         let train = "Training changes how each player responds. With more players there are more possible moves, so the starting budget is smaller.";
         let eval = "After training, the solver holds those responses fixed and prices each move on new deals. A preview can put close moves in the wrong order.";
+        let unit = if self.limits.threads == 1 {
+            "worker"
+        } else {
+            "workers"
+        };
         let footer = format!(
-            "{}    ·    Up to 8 workers    ·    512 MiB training limit",
-            self.describe(live, stage)
+            "{}    ·    Up to {} {unit}    ·    {} MiB training limit",
+            self.describe(live, stage),
+            self.limits.threads,
+            self.limits.mb
         );
         paragraph(ui, b.with_min_y(b.top() + 44.), train, TEXT);
         paragraph(ui, b.with_min_y(b.top() + 100.), eval, TEXT);
