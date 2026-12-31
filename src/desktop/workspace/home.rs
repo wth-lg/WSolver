@@ -463,7 +463,7 @@ fn option(ui: &Ui, bounds: Rect, name: &str, selected: bool) -> bool {
 fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
     use tools::Tool;
     let left = r.left() + 93.;
-    let right = r.right() - 350.;
+    let right = r.right() - if r.width() < 1080. { 255. } else { 350. };
     if right - left < 431. {
         return None;
     }
@@ -489,6 +489,11 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             "Compare the same turn with and without river bets. Follow the action or try five hands.",
         ),
         (
+            Tool::Deep,
+            "Deep preflop",
+            "Start with a 4-bet, set up your own preflop table or return to your last calculation.",
+        ),
+        (
             Tool::SavedDrills,
             "Saved drills",
             "Continue a saved decision, replay the same questions or draw fresh hands.",
@@ -509,7 +514,13 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             tile.center(),
             Align2::CENTER_CENTER,
             title,
-            bold(if w < 107. { 14. } else { 15. }),
+            bold(if w < 92. {
+                13.
+            } else if w < 107. {
+                14.
+            } else {
+                15.
+            }),
             color,
         );
         if hot.has_focus() {
@@ -532,7 +543,12 @@ fn shortcuts(ui: &Ui, r: Rect, tiles: Rect, y: f32, resume_review: bool) -> Opti
     heading(ui, pos2(r.left(), y), "Explore", 19., TEXT);
     let x = r.right() - 192.;
 
-    right(ui, pos2(x - 12., y), "Deck this session", 14., MUTED);
+    let caption = if r.width() < 1080. {
+        "Deck"
+    } else {
+        "Deck this session"
+    };
+    right(ui, pos2(x - 12., y), caption, 14., MUTED);
     let deck = Deck::current(ui);
     for (mode, name, left, width) in [
         (Deck::Classic, "Classic", x, 84.),
