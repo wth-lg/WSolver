@@ -2,6 +2,8 @@
 //! profile per batch, with counterfactual changes for every player.
 //! No postflop bets, rake, or claim of multi-player convergence.
 mod book;
+mod reach;
+pub use reach::{Reach, Step};
 mod plan;
 use super::{History, Position, Trace, Visit, trace::ACTIONS};
 pub use crate::table::late::Rule;
