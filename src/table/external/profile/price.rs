@@ -1,5 +1,7 @@
 //! Compare one change of action, keeping everybody's later average
 //! strategy fixed. The same private hands and board back all choices.
+mod check;
+pub use check::Challenge;
 mod chart;
 pub use chart::{Chart, ClassPrice};
 mod estimate;
@@ -90,6 +92,12 @@ impl Pricing<'_> {
         let hero = self.decision.actor;
         let seed = self.profile.options.seed;
         let a = self.hands.given(seed, proposal, hero, combo)?;
+        self.play(a, proposal)
+    }
+
+    fn play(&self, a: super::Assignment, proposal: u64) -> Result<Scenario, &'static str> {
+        let hero = self.decision.actor;
+        let seed = self.profile.options.seed;
         let mut classes = [0; MAX_SEATS];
         let mut initial = [0.; MAX_SEATS];
         for (s, &id) in a.deal.combos().iter().enumerate() {
