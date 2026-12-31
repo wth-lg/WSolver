@@ -1,5 +1,7 @@
 //! Compare one change of action, keeping everybody's later average
 //! strategy fixed. The same private hands and board back all choices.
+mod chart;
+pub use chart::{Chart, ClassPrice};
 mod estimate;
 pub use estimate::{Estimate, Values};
 
