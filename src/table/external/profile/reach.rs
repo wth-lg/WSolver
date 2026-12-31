@@ -1,4 +1,4 @@
-use super::{Action, CLASSES, Profile};
+use super::{Action, CLASSES, Decision, Profile};
 
 /// Evidence for one earlier move, before removing other players' cards.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,6 +10,9 @@ pub struct Step {
     /// Fraction of this seat's remaining weight for this move that came
     /// from a uniform fallback. Applies to this move alone.
     pub fallback: f64,
+    /// Fraction coming from rows updated in fewer than eight batches,
+    /// including fallback. This is a coverage warning, not a precision bound.
+    pub thin: f64,
 }
 
 /// Per-combination likelihood of each seat's preceding actions. Folded
@@ -22,6 +25,50 @@ pub struct Reach {
 }
 
 impl Reach {
+    pub(super) fn push(&mut self, d: &Decision, action: Action) -> Result<Step, &'static str> {
+        let seat = d.actor;
+        let mut projected = self.weights[seat];
+        let a = d
+            .actions
+            .iter()
+            .position(|&x| x == action)
+            .ok_or("Select one of the available preflop actions.")?;
+        let mut sum = 0.;
+        let mut unseen = 0;
+        let mut thin = 0.;
+        let mut missing = 0.;
+        for (h, (weight, row)) in projected.iter_mut().zip(&d.classes).enumerate() {
+            *weight *= row.strategy().map_or(1. / d.actions.len() as f64, |w| w[a]);
+            let count = match (h / 13).cmp(&(h % 13)) {
+                std::cmp::Ordering::Less => 4.,
+                std::cmp::Ordering::Equal => 6.,
+                std::cmp::Ordering::Greater => 12.,
+            };
+            let mass = *weight * count;
+            sum += mass;
+            if row.updates < 8 {
+                thin += mass;
+            }
+            if row.strategy().is_none() {
+                missing += mass;
+                unseen += 1;
+            }
+        }
+        if !sum.is_normal() {
+            return Err("This action removes the entire range.");
+        }
+        self.weights[seat] = projected;
+        let step = Step {
+            seat,
+            action,
+            unseen,
+            fallback: missing / sum,
+            thin: thin / sum,
+        };
+        self.steps.push(step);
+        Ok(step)
+    }
+
     pub fn steps(&self) -> &[Step] {
         &self.steps
     }
@@ -47,38 +94,7 @@ impl Profile {
         let mut result = self.fixed.clone();
         for (i, &action) in line.iter().enumerate() {
             let d = self.decision(&line[..i])?;
-            let seat = d.actor;
-            let a = d
-                .actions
-                .iter()
-                .position(|&x| x == action)
-                .ok_or("Select one of the available preflop actions.")?;
-            let mut sum = 0.;
-            let mut unseen = 0;
-            let mut missing = 0.;
-            for (h, (weight, row)) in result.weights[seat].iter_mut().zip(d.classes).enumerate() {
-                *weight *= row.strategy().map_or(1. / d.actions.len() as f64, |w| w[a]);
-                let count = match (h / 13).cmp(&(h % 13)) {
-                    std::cmp::Ordering::Less => 4.,
-                    std::cmp::Ordering::Equal => 6.,
-                    std::cmp::Ordering::Greater => 12.,
-                };
-                let mass = *weight * count;
-                sum += mass;
-                if row.visits == 0 {
-                    missing += mass;
-                    unseen += 1;
-                }
-            }
-            if !sum.is_normal() {
-                return Err("This action removes the entire range.");
-            }
-            result.steps.push(Step {
-                seat,
-                action,
-                unseen,
-                fallback: missing / sum,
-            });
+            result.push(&d, action)?;
         }
         self.decision(line)?;
         Ok(result)
