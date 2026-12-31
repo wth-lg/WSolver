@@ -157,9 +157,18 @@ impl Preview {
         if let Page::Review(study) = &mut self.page
             && let Some(path) = &mut study.path
         {
-            if path.show(ui, head, area) {
-                study.path = None;
-                ui.ctx().request_discard("Back to this decision");
+            if let Some(choice) = path.show(ui, head, area) {
+                match choice {
+                    history::Choice::Back => study.path = None,
+                    history::Choice::Replay(index) => {
+                        // Reuse the original decision. Keep the deal that
+                        // opened this street, even at its first decision.
+                        self.past.truncate(index + 1);
+                        self.streets.retain(|deal| deal.depth <= index);
+                        self.page = Page::Review(Box::new(self.past.pop().unwrap()));
+                    }
+                }
+                ui.ctx().request_discard("Show the selected decision");
             }
             return;
         }

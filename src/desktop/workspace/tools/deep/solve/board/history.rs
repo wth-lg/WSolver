@@ -18,7 +18,13 @@ struct Round {
     cards: Vec<Card>,
 }
 
+pub(super) enum Choice {
+    Back,
+    Replay(usize),
+}
+
 pub(super) struct Path {
+    selected: Option<usize>,
     rounds: Vec<Round>,
     current: usize,
     offset: usize,
@@ -97,11 +103,12 @@ impl Path {
             rounds,
             current,
             offset,
+            selected: None,
             next: seat(n, study.prices.seat),
         }
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> Option<Choice> {
         heading(ui, head.left_center(), "Betting history", 20., TEXT);
         if button(
             ui,
@@ -110,7 +117,7 @@ impl Path {
             None,
         ) || key(ui, Key::Escape)
         {
-            return true;
+            return Some(Choice::Back);
         }
         let split = area.left() + area.width() * 0.255;
         let left = area.with_max_x(split - 6.);
@@ -130,12 +137,44 @@ impl Path {
             if button(ui, row, name, (i == self.current).then_some(BLUE)) || key(ui, shortcut) {
                 self.current = i;
                 self.offset = 0;
+                self.selected = None;
                 ui.ctx().request_discard("Open betting round");
             }
         }
-        let info = "Added shows what went in on this move. Behind is the stack that player had left. All amounts are in big blinds.";
-        paragraph(ui, nav.with_min_y(nav.top() + 266.), info, MUTED);
-        readout(ui, nav, "history guide", || info.into());
+        let mut replay = None;
+        let on_board = self.current > 0;
+        let info = if let Some(i) = self.selected {
+            let entry = &self.rounds[self.current].moves[i];
+            let index = self.rounds[1..self.current]
+                .iter()
+                .map(|r| r.moves.len())
+                .sum::<usize>()
+                + i;
+            let replay_here = button(
+                ui,
+                nav.with_min_y(nav.bottom() - 43.),
+                "Replay from here",
+                Some(MINT),
+            );
+            if replay_here {
+                replay = Some(Choice::Replay(index));
+            }
+            format!(
+                "Before {} · {}. Replaying replaces this move and everything after it, including later cards.",
+                entry.player, entry.action
+            )
+        } else if on_board {
+            "Added is the amount paid. Behind is the stack left. Choose a move to replay it. All amounts are in big blinds.".into()
+        } else {
+            "Added is the amount paid. Behind is the stack left. All amounts are in big blinds. Preflop moves stay fixed here.".into()
+        };
+        paragraph(ui, nav.with_min_y(nav.top() + 266.), &info, MUTED);
+        readout(
+            ui,
+            nav.with_max_y(nav.bottom() - 48.),
+            "history guide",
+            || info.clone(),
+        );
         let r = right_box.shrink(20.);
         let round = &self.rounds[self.current];
         let street = NAMES[self.current];
@@ -185,6 +224,20 @@ impl Path {
             );
             let y = line.center().y - r.top();
             ui.painter().rect_filled(line, 7, WELL);
+            if on_board {
+                let target = hit(ui, line, ("review a move", self.current, i));
+                let title = format!("Revisit {} · {} · move {}", e.player, e.action, i + 1);
+                target.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
+                if target.clicked() {
+                    self.selected = Some(i);
+                    ui.ctx().request_discard("Confirm replay");
+                }
+                if self.selected == Some(i) {
+                    outline(ui, line, 7, MINT);
+                } else if target.hovered() || target.has_focus() {
+                    outline(ui, line, 7, BLUE);
+                }
+            }
             heading(ui, column(0.02, y), e.player, 15., TEXT);
             label(ui, column(0.29, y), &e.action, 15., TEXT);
             right(ui, column(0.66, y), amount(e.added), 15., MUTED);
@@ -206,6 +259,7 @@ impl Path {
             && (button(ui, bar.with_max_x(bar.left() + 142.), "Earlier moves", None)
                 || key(ui, Key::ArrowLeft))
         {
+            self.selected = None;
             self.offset -= PAGE;
             ui.ctx().request_discard("Previous moves");
         }
@@ -213,9 +267,10 @@ impl Path {
             && (button(ui, bar.with_min_x(bar.right() - 142.), "More moves", None)
                 || key(ui, Key::ArrowRight))
         {
+            self.selected = None;
             self.offset += PAGE;
             ui.ctx().request_discard("Later moves");
         }
-        false
+        replay
     }
 }
