@@ -6,6 +6,15 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
+- Open **Deep preflop** on Home. **Practice first** (**P**) gives you
+  [five choices before the answer](preflop-focus.md#play-before-seeing-the-prices).
+  **Solve here** (**S**) estimates a reply for the player to act. Compare
+  all moves (**D**), open the range (**G**) or inspect earlier choices
+  (**I**, then **H**). **Table setup** (**T**) changes the seats, stacks,
+  ante and legal raises. **Solve options** (**O**) controls the training
+  budget, workers and methods. [Keep up to 24 tables](preflop-focus.md#change-the-game-or-save-a-setup)
+  locally. This cash study uses two to nine players, no rake and a board
+  dealt without further bets.
 - Open **Study turn** on Home to [train the turn and river
   together](two-streets.md). Use **Read guide → Compare hands**
   to find the hands behind a change in betting. Choose **Follow
@@ -2737,10 +2746,10 @@ opens finished reports you can study or practice.
 
 **Before updating**, keep the app that made your save. To
 resume 0.74 progress or an earlier run, use the exact build that saved
-it. Keep that app in its own Finder folder and unpack 0.82 elsewhere.
-Those older builds share one slot. WSolver 0.82 leaves it alone.
-Versions 0.75 through 0.82 share eight newer slots. Stock works in all
-eight versions. The other eight methods require 0.76 through 0.82.
+it. Keep that app in its own Finder folder and unpack 0.83 elsewhere.
+Those older builds share one slot. WSolver 0.83 leaves it alone.
+Versions 0.75 through 0.83 share eight newer slots. Stock works in all
+nine versions. The other eight methods require 0.76 through 0.83.
 
 #### Save your first round
 
