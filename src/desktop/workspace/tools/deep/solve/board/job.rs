@@ -49,7 +49,7 @@ impl Page {
     pub(super) fn start(line: &Line, cards: [Card; 3], live: usize, budget: Budget) -> Self {
         match line.flop(cards, levels(live), 20000) {
             Err(e) => Self::Error(e.into()),
-            Ok(board) => Self::run(board, budget.counts(live), budget.current()),
+            Ok(board) => Self::run(board, budget.counts(live), budget.current(live, 3)),
         }
     }
 

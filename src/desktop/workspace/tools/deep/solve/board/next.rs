@@ -72,8 +72,10 @@ impl Preview {
         let pot = format!("{} bb in play", amount(node.pots().unwrap().total()));
         heading(ui, pos, &pot, 18., TEXT);
         label(ui, pos + vec2(0., 34.), &what, 16., MINT);
-        let note = "New bets on this street only. Earlier prices stay fixed.";
-        label(ui, pos + vec2(0., 69.), note, 14., MUTED);
+        let live = node.live_mask().count_ones() as usize;
+        let rule = self.budget.describe(live, cards.len() + 1);
+        let note = format!("{rule}    ·    New bets on this street only");
+        label(ui, pos + vec2(0., 69.), &note, 14., MUTED);
         readout(ui, top, "reveal", || {
             format!(
                 "{heading_text}. Board {}. {what}. {pot}. {note}",
@@ -92,13 +94,16 @@ impl Preview {
         if let Some(c) = deal.card
             && (button(ui, go, label, Some(MINT)) || key(ui, Key::S))
         {
-            let live = node.live_mask().count_ones() as usize;
             let study = previous
                 .fit
                 .advance(deal.index, c, job::levels(live), 20000);
             self.streets.push(*deal);
             self.page = match study {
-                Ok(b) => Page::run(b, self.budget.counts(live), self.budget.current()),
+                Ok(b) => Page::run(
+                    b,
+                    self.budget.counts(live),
+                    self.budget.current(live, cards.len() + 1),
+                ),
                 Err(e) => Page::Error(e.into()),
             };
             ui.ctx().request_discard("Open the next street");
