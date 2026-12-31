@@ -6,6 +6,15 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
+- Open **Study turn** on Home to [train the turn and river
+  together](two-streets.md). Use **Read guide → Compare hands**
+  to find the hands behind a change in betting. Choose **Follow
+  bets**, check twice and open **River report**. Compare the
+  whole range with **This hand**. Return to an action and press
+  **P** to practise that spot. The starting example uses one
+  half-pot bet per street, with no raises or rake. Earlier
+  six-seat strategies stay fixed. [Reproduce the comparison
+  in Rust](two-streets.md#repeat-all-runs).
 - On Home, [try five hands](call-drill.md) with **Call or fold?**.
   Press **H** for history, **E** for the estimates after you play
   and **S** for first choices. In **Follow actions**, press **P**
@@ -2728,10 +2737,10 @@ opens finished reports you can study or practice.
 
 **Before updating**, keep the app that made your save. To
 resume 0.74 progress or an earlier run, use the exact build that saved
-it. Keep that app in its own Finder folder and unpack 0.81 elsewhere.
-Those older builds share one slot. WSolver 0.81 leaves it alone.
-Versions 0.75 through 0.81 share eight newer slots. Stock works in all
-seven versions. The other eight methods require 0.76 through 0.81.
+it. Keep that app in its own Finder folder and unpack 0.82 elsewhere.
+Those older builds share one slot. WSolver 0.82 leaves it alone.
+Versions 0.75 through 0.82 share eight newer slots. Stock works in all
+eight versions. The other eight methods require 0.76 through 0.82.
 
 #### Save your first round
 

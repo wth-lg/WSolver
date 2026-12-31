@@ -12,13 +12,22 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.81.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.82.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 through 0.81 share eight newer slots.
-For studies using any method besides Stock, open 0.76 through 0.81.
+can resume it. Versions 0.75 through 0.82 share eight newer slots.
+For studies using any method besides Stock, open 0.76 through 0.82.
 
 ## Mac quick start
+
+**See why the next card matters.** Choose **Study turn** on Home.
+You have K♣ Q♦ on Q♠ 8♥ 3♣ 4♠. How often should you bet 23 bb into
+46 bb? **Read guide** compares two answers. With a river bet allowed,
+the estimate is 65.81%. When the river must check through, it is 99.88%.
+Press **H** to replay the pot. Choose **Follow bets → Practice here**
+to try the same decision with five hands. [Follow a hand to the
+river](docs/two-streets.md) or [compare the nine methods](docs/two-streets.md#how-the-nine-methods-did).
+This lesson keeps the earlier bets and ranges fixed.
 
 **Try a decision in one click.** Choose **Call or fold?** on Home
 or press **Command-K** and type `call drill`. The bet is 11.5 bb.
@@ -539,7 +548,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.81.0, build 85).
+The script builds and verifies `target/WSolver.app` (0.82.0, build 86).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
