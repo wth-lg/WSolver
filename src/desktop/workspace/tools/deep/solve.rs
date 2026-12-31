@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 use wsolver::table::{
-    external::{Challenge, Decision, Options, Profile, Refit, Rule, Schedule, Values},
+    external::{Challenge, Decision, Options, Profile, Rule, Schedule, Values},
     heads_up::class_index,
 };
 
@@ -132,7 +132,7 @@ impl Study {
             panel(ui, area);
             let inside = area.shrink(28.);
             heading(ui, inside.min + vec2(0., 20.), &msg, 22., MINT);
-            let why = "Each fit keeps the earlier actions fixed. A move with little evidence can get a fresh fit before the final reply. All remaining players check through to showdown.";
+            let why = "Each calculation holds the earlier actions fixed. An extra calculation can revisit an earlier move before training the reply. Remaining players check to showdown.";
             paragraph(ui, inside.with_min_y(inside.top() + 59.), why, TEXT);
             readout(ui, inside, "preflop work", || {
                 format!("{doing} {msg}. {why}")

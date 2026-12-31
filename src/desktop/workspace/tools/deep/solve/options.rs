@@ -1,4 +1,5 @@
-use super::{Options, Refit, Rule, Schedule, Spot, key};
+mod earlier;
+use super::{Options, Rule, Schedule, Spot, key};
 use crate::desktop::paint::*;
 use eframe::egui::*;
 use wsolver::table::external::Plan;
@@ -9,6 +10,8 @@ pub(super) struct Choices {
     batches: Option<u32>,
     threads: usize,
     memory: usize,
+    start: earlier::Setup,
+    editing: Option<earlier::Setup>,
 }
 
 impl Default for Choices {
@@ -18,6 +21,8 @@ impl Default for Choices {
             batches: None,
             threads: 8,
             memory: 640,
+            start: earlier::Setup::default(),
+            editing: None,
         }
     }
 }
@@ -81,13 +86,13 @@ impl Choices {
     pub(super) fn schedule(self, spot: &Spot) -> Schedule {
         Schedule {
             opening: Options {
-                rule: self.rule,
+                rule: self.start.rule.unwrap_or(self.rule),
                 threads: self.threads,
                 max_memory_mb: self.memory,
-                batches: 64,
+                batches: self.start.batches,
                 ..Options::default()
             },
-            refit: Refit::Thin,
+            refit: self.start.refit,
             reply_rule: self.rule,
             reply_batches: self
                 .batches
@@ -96,6 +101,28 @@ impl Choices {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, b: Rect, spot: &Spot) -> Option<bool> {
+        if let Some(page) = &mut self.editing {
+            if let Some(keep) = page.show(ui, head, b, spot, self.rule) {
+                if keep {
+                    self.start = *page;
+                }
+                self.editing = None;
+                ui.ctx().request_discard("Finish earlier play options");
+            }
+            return None;
+        }
+        if !spot.line.is_empty()
+            && (button(
+                ui,
+                rect(head.right() - 634., head.top(), 155., 36.),
+                "Earlier play",
+                None,
+            ) || key(ui, Key::E))
+        {
+            self.editing = Some(self.start);
+            ui.ctx().request_discard("Change earlier play");
+            return None;
+        }
         heading(ui, head.left_center(), "Solve options", 20., TEXT);
         if button(
             ui,
@@ -193,9 +220,9 @@ impl Choices {
         heading(ui, at(224.), "This calculation", 17., TEXT);
         label(ui, at(258.), &summary, 15., MINT);
         let previous = if spot.line.is_empty() {
-            "This is the first move. Training starts with random hole cards for every player."
+            "This is the first move. Each player starts with random hole cards.".into()
         } else {
-            "Earlier decisions use the same method for 64 batches per solve. Changing methods also changes the ranges you face."
+            self.start.summary()
         };
         let info = match &plan {
             Ok(p) => format!("{} sample deals at this decision. {previous}", p.deals),
