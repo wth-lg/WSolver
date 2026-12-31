@@ -124,6 +124,20 @@ impl Study {
     }
     pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, spot: &mut Spot) -> bool {
         if let Some(t) = &mut self.transfer {
+            if let Some(load) = &mut t.load {
+                if let Some(out) = load.show(ui, head, area) {
+                    if let Some((next, prefs, a)) = out {
+                        *spot = next;
+                        self.prefs = prefs;
+                        self.page = Page::Result(a);
+                        self.transfer = None;
+                    } else {
+                        t.load = None;
+                    }
+                    ui.ctx().request_discard("Leave board import");
+                }
+                return true;
+            }
             if let Some(out) = t.show(ui, head, area, spot, self.prefs) {
                 if let Some((next, prefs)) = out {
                     *spot = next;
