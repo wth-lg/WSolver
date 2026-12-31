@@ -22,12 +22,23 @@ pub(super) fn show(
     let lower = b.with_min_y(b.bottom() - 45.);
     let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
     let x = |f| b.left() + b.width() * f;
+    let mixed = view.flops.is_some();
+    let [hand, choice, result_col, one, two] = if mixed {
+        [0.217, 0.295, 0.489, 0.617, 0.789]
+    } else {
+        [0.106, 0.205, 0.44, 0.595, 0.765]
+    };
+    if mixed {
+        label(ui, pos2(x(0.046), b.top() + 73.), "Flop", 14., MUTED);
+        label(ui, pos2(x(hand) - 26., b.top() + 73.), "Hand", 14., MUTED);
+    } else {
+        label(ui, pos2(x(0.016), b.top() + 73.), "Hand", 14., MUTED);
+    }
     let cols = [
-        (0.016, "Hand"),
-        (0.205, "Your choice"),
-        (0.44, "Result"),
-        (0.595, "Set 1"),
-        (0.765, "Set 2"),
+        (choice, "Your choice"),
+        (result_col, "Result"),
+        (one, "Set 1"),
+        (two, "Set 2"),
     ];
     for (f, name) in cols {
         label(ui, pos2(x(f), b.top() + 73.), name, 14., MUTED);
@@ -58,15 +69,21 @@ pub(super) fn show(
         }
         let at = |f| pos2(x(f), r.center().y);
         heading(ui, at(0.016), (i + 1).to_string(), 15., MUTED);
-        combo(ui, Rect::from_center_size(at(0.106), vec2(69., 26.)), cards);
-        heading(ui, at(0.205), &a, 15., TEXT);
-        heading(ui, at(0.44), grade, 15., tone);
+        if let Some(flops) = view.flops {
+            for (j, &c) in flops[i].iter().enumerate() {
+                let pos = at(0.046) + vec2(j as f32 * 39., -12.);
+                card_badge(ui, Rect::from_min_size(pos, vec2(35., 24.)), c);
+            }
+        }
+        combo(ui, Rect::from_center_size(at(hand), vec2(69., 26.)), cards);
+        heading(ui, at(choice), &a, 15., TEXT);
+        heading(ui, at(result_col), grade, 15., tone);
         let values = result.map_or_else(
             |_| ["—".into(), "—".into()],
             |item| item.gaps.map(|v| format!("{} bb", price(v.ticks / 2.))),
         );
-        label(ui, at(0.595), &values[0], 15., TEXT);
-        label(ui, at(0.765), &values[1], 15., TEXT);
+        label(ui, at(one), &values[0], 15., TEXT);
+        label(ui, at(two), &values[1], 15., TEXT);
         right(ui, r.right_center() - vec2(14., 0.), "›", 21., MINT);
         readout(ui, r, ("board review", i), || {
             format!(
