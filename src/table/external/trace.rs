@@ -1,0 +1,171 @@
+//! One external-sampling pass. Opponent actions are already sampled
+//! from their policies, so their reach must not multiply the regret again.
+
+use super::{History, Position};
+use crate::{
+    play::Random,
+    table::{MAX_SEATS, MAX_SIZES, deals::sample::Sample, heads_up::class_index},
+};
+
+pub(super) const ACTIONS: usize = MAX_SIZES + 3; // Fold, call, totals and all-in.
+const ROOT: u32 = u32::MAX;
+
+/// Regret changes from one visit, in public action order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Visit {
+    pub history: History,
+    /// The traversing seat's starting hand in the 13 by 13 grid.
+    pub class: u8,
+    parent: u32,
+    action: u8,
+    len: u8,
+    change: [f64; ACTIONS],
+}
+
+impl Visit {
+    /// Index of the previous choice by this seat in this pass, and the
+    /// action it took to get here. Parents always precede their children.
+    pub fn previous(&self) -> Option<(usize, usize)> {
+        (self.parent != ROOT).then_some((self.parent as usize, self.action as usize))
+    }
+
+    /// Net ticks relative to the value of the played mixture.
+    pub fn changes(&self) -> &[f64] {
+        &self.change[..self.len as usize]
+    }
+}
+
+/// Reusable, bounded scratch space. Stores no opponent hands or ranks.
+pub struct Trace {
+    pub(super) visits: Vec<Visit>,
+    capacity: usize,
+}
+
+impl Trace {
+    pub fn new(capacity: usize) -> Result<Self, &'static str> {
+        if !(1..=262_144).contains(&capacity) {
+            return Err("Choose room for 1 to 262144 decisions per sampling buffer.");
+        }
+        let mut visits = Vec::new();
+        visits
+            .try_reserve_exact(capacity)
+            .map_err(|_| "Cannot allocate the sampling buffer.")?;
+        Ok(Self { visits, capacity })
+    }
+
+    pub fn visits(&self) -> &[Visit] {
+        &self.visits
+    }
+
+    /// Estimate one player's value on a fixed deal. The policy must be
+    /// a fixed function of the public position and the acting player's
+    /// own starting class. Fill in nonnegative action weights, initially
+    /// all equal. Supply independent seeds for independent passes.
+    pub fn sample(
+        &mut self,
+        start: Position<'_>,
+        deal: &Sample,
+        player: usize,
+        seed: u64,
+        policy: impl Fn(Position<'_>, usize, &mut [f64]),
+    ) -> Result<f64, &'static str> {
+        self.visits.clear();
+        if deal.combos().len() != start.game.stacks.len() || player >= deal.combos().len() {
+            return Err("Match the cards and the player to the table.");
+        }
+        let result = self.append(start, deal, player, seed, &policy);
+        if result.is_err() {
+            self.visits.clear();
+        }
+        result
+    }
+
+    pub(super) fn append(
+        &mut self,
+        start: Position<'_>,
+        deal: &Sample,
+        player: usize,
+        seed: u64,
+        policy: &impl Fn(Position<'_>, usize, &mut [f64]),
+    ) -> Result<f64, &'static str> {
+        let mut classes = [0; MAX_SEATS];
+        for (h, &id) in classes.iter_mut().zip(deal.combos()) {
+            *h = class_index(id as usize).unwrap() as u8;
+        }
+        Walk {
+            player,
+            ranks: deal.ranks(),
+            classes,
+            policy,
+            random: Random(seed),
+            trace: self,
+        }
+        .value(start, ROOT, 0)
+    }
+}
+
+struct Walk<'a, F> {
+    player: usize,
+    ranks: &'a [u8],
+    classes: [u8; MAX_SEATS],
+    policy: &'a F,
+    random: Random,
+    trace: &'a mut Trace,
+}
+
+impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
+    fn value(&mut self, pos: Position<'_>, parent: u32, action: u8) -> Result<f64, &'static str> {
+        if pos.live_mask() & (1 << self.player) == 0 {
+            return Ok(-f64::from(pos.bets()[self.player] + pos.game.ante));
+        }
+        let Some(actor) = pos.actor() else {
+            return Ok(pos.settle(self.ranks)?.net[self.player] as f64);
+        };
+        let class = self.classes[actor];
+        let mut next = [pos; ACTIONS];
+        let mut len = 0;
+        for (_, child) in pos.choices() {
+            next[len] = child;
+            len += 1;
+        }
+        let mut weights = [1.; ACTIONS];
+        let weights = &mut weights[..len];
+        (self.policy)(pos, class as usize, weights);
+        if weights.iter().any(|v| *v < 0. || !v.is_finite()) {
+            return Err("Action weights must be finite and nonnegative.");
+        }
+        if actor != self.player {
+            let a = self.random.pick(weights.iter().copied())?;
+            return self.value(next[a], parent, action);
+        }
+        let total = weights.iter().sum::<f64>();
+        if !total.is_normal() {
+            return Err("Use a positive, representable total action weight.");
+        }
+        let index = self.trace.visits.len();
+        if index == self.trace.capacity {
+            return Err(
+                "The sampling buffer is full. Reduce the betting options or increase memory.",
+            );
+        }
+        let mut change = [0.; ACTIONS];
+        self.trace.visits.push(Visit {
+            history: pos.history(),
+            class,
+            parent,
+            action,
+            len: len as u8,
+            change,
+        });
+        let mut value = 0.;
+        for i in 0..len {
+            change[i] = self.value(next[i], index as u32, i as u8)?;
+            value += (weights[i] / total) * change[i];
+        }
+        for x in &mut change[..len] {
+            *x -= value;
+        }
+        self.trace.visits[index].change = change;
+        Ok(value)
+    }
+}
