@@ -89,8 +89,19 @@ impl Study {
                 );
             }
         }
+        let portion = if range {
+            String::new()
+        } else {
+            prices::share(
+                ui,
+                top + vec2(2. * w + 31., y + 42. + w * 0.7),
+                values.probability,
+            )
+        };
         let explain = if range {
             "Compare what would happen if every hand here chose the same move, then returned to the trained strategy."
+        } else if values.probability < prices::RARE {
+            "This compares one rare hand. Switch to the range to see what the difference looks like for this player overall."
         } else {
             "Both choices face the same deals. This helps separate the price difference from a lucky draw."
         };
@@ -107,7 +118,7 @@ impl Study {
         };
         readout(ui, b, "pair subject", || {
             format!(
-                "{who}. Board {}. {intro}. {cards}. {explain}",
+                "{who}. Board {}. {intro}. {cards}. {portion}{explain}",
                 card_names(board.cards())
             )
         });

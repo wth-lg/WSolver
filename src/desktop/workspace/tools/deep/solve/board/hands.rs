@@ -264,7 +264,20 @@ impl Chart {
             action_color(&p.actions, p.actions[i]),
         );
         label(ui, b.left_bottom() - vec2(0., 33.), &value, 14., TEXT);
-        let text = format!("Selected {}. {common}. {value}.", card_names(&cards));
+        let rare = v.probability < prices::RARE;
+        let rarity = if rare { "Rare hand" } else { "This hand" };
+        let share = format!("{rarity}    ·    {}", percent(v.probability));
+        right(
+            ui,
+            b.right_bottom() - vec2(0., 33.),
+            &share,
+            14.,
+            if rare { GOLD } else { MUTED },
+        );
+        let text = format!(
+            "Selected {}. {common}. {value}. {share} of the range.",
+            card_names(&cards)
+        );
         readout(
             ui,
             b.with_min_y(b.bottom() - 88.),
