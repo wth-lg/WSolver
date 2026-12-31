@@ -21,6 +21,7 @@ mod transfer;
 pub(super) use open::Open;
 mod compare;
 mod drill;
+mod mixed;
 mod pending;
 mod report;
 mod reprice;
@@ -67,6 +68,7 @@ pub(super) fn starts(profile: &Profile, decision: &Decision) -> Vec<Start> {
 pub(super) struct Preview {
     source: wsolver::table::external::Study,
     file: Option<transfer::Export>,
+    series: Option<Box<mixed::Session>>,
     pub(super) selection: usize,
     hand: [Card; 2],
     cards: [Card; 3],
@@ -90,6 +92,7 @@ impl Preview {
         Self {
             source,
             file: None,
+            series: None,
             selection: 0,
             hand,
             cards,
@@ -104,6 +107,13 @@ impl Preview {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
+        if let Some(series) = &mut self.series {
+            if series.show(ui, head, area) {
+                self.series = None;
+                ui.ctx().request_discard("Return from five flops");
+            }
+            return true;
+        }
         if let Some(file) = &mut self.file {
             if file.show(ui, head, area) {
                 self.file = None;
@@ -191,6 +201,21 @@ impl Preview {
             return true;
         }
         heading(ui, head.left_center(), "Choose a flop", 20., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 522., head.top(), 175., head.height()),
+            "Five new flops",
+            None,
+        ) || key(ui, Key::J)
+        {
+            match line.flop(self.cards, self.budget.sizes.levels(live), 20000) {
+                Ok(board) => self.series = Some(mixed::Session::new(board, self.budget)),
+                Err(e) => self.page = Page::Error(e.into()),
+            }
+            ui.ctx()
+                .request_discard("Try the same line on five new flops");
+            return true;
+        }
         if button(
             ui,
             head.with_min_x(head.right() - 157.),

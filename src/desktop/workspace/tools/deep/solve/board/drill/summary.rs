@@ -10,12 +10,13 @@ pub(super) enum Pick {
 pub(super) fn show(
     ui: &Ui,
     area: Rect,
-    questions: &[Question; 5],
+    view: &View<'_>,
     answers: &[Option<usize>; 5],
     node: Node<'_>,
-    actions: &[Move],
-    board: &[Card],
 ) -> Option<Pick> {
+    let questions = view.questions;
+    let actions = view.actions;
+    let board = view.board.cards();
     panel(ui, area);
     let b = area.shrink(23.);
     let lower = b.with_min_y(b.bottom() - 45.);
@@ -46,7 +47,10 @@ pub(super) fn show(
         let cards = combo_cards(q.hand);
         let r = rect(b.left(), b.top() + 96. + h * i as f32, b.width(), h - 5.);
         let hit = hit(ui, r, ("review board hand", i));
-        let label_text = format!("Review hand {}. {}", i + 1, card_names(&cards));
+        let mut label_text = format!("Review hand {}. {}", i + 1, card_names(&cards));
+        if let Some(flops) = view.flops {
+            label_text.push_str(&format!(". Flop {}", card_names(&flops[i])));
+        }
         hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label_text));
         ui.painter().rect_filled(r, 9, WELL);
         if hit.has_focus() || hit.hovered() {
@@ -79,17 +83,29 @@ pub(super) fn show(
         5 - ahead - behind
     );
     heading(ui, b.min + vec2(0., 16.), &result, 20., TEXT);
-    for (i, &card_id) in board.iter().enumerate() {
-        card_badge(
+    let detail = if view.flops.is_some() {
+        right(
             ui,
-            rect(b.right() - 245. + i as f32 * 50., b.top() + 2., 45., 28.),
-            card_id,
+            b.right_top() + vec2(0., 16.),
+            "Five different flops",
+            16.,
+            MINT,
         );
-    }
+        "Five different flops".to_string()
+    } else {
+        for (i, &card_id) in board.iter().enumerate() {
+            card_badge(
+                ui,
+                rect(b.right() - 245. + i as f32 * 50., b.top() + 2., 45., 28.),
+                card_id,
+            );
+        }
+        format!("Board {}", card_names(board))
+    };
     let note = "Choose a row to review the two moves and their difference.";
     label(ui, lower.left_center(), note, 14., MUTED);
     readout(ui, b.with_max_y(b.top() + 87.), "exercise results", || {
-        format!("{result}. Board {}. {note}", card_names(board))
+        format!("{result}. {detail}. {note}")
     });
     let try_again = rect(lower.right() - 405., lower.top(), 201., 45.);
     if button(ui, try_again, "Retry these hands", None) || key(ui, Key::R) {
@@ -98,7 +114,11 @@ pub(super) fn show(
     if button(
         ui,
         lower.with_min_x(lower.right() - 192.),
-        "Five new hands",
+        if view.flops.is_some() {
+            "Five new flops"
+        } else {
+            "Five new hands"
+        },
         Some(MINT),
     ) || key(ui, Key::N)
     {

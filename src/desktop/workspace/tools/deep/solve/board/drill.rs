@@ -110,6 +110,7 @@ impl Study {
         let view = View {
             board: self.fit.policy().board(),
             index: self.prices.index,
+            flops: None,
             actions: &self.prices.actions,
             questions: &set.questions,
             draws: set.draws,
@@ -127,6 +128,7 @@ pub(super) struct View<'a> {
     pub index: usize,
     pub actions: &'a [Move],
     pub questions: &'a [Question; 5],
+    pub flops: Option<&'a [[Card; 3]; 5]>,
     pub draws: u32,
 }
 
@@ -147,19 +149,12 @@ impl Attempt {
             actions,
             questions,
             draws,
+            flops,
         } = view;
         let node = board.tree().node(index).unwrap();
         let player = node.actor().unwrap();
         if self.current == 5 && self.reviewing.is_none() {
-            match summary::show(
-                ui,
-                area,
-                questions,
-                &self.answers,
-                node,
-                actions,
-                board.cards(),
-            ) {
+            match summary::show(ui, area, &view, &self.answers, node) {
                 Some(summary::Pick::Hand(j)) => self.reviewing = Some(j),
                 Some(summary::Pick::Retry) => {
                     self.current = 0;
@@ -173,6 +168,7 @@ impl Attempt {
         }
         let i = self.reviewing.unwrap_or(self.current);
         let question = &questions[i];
+        let public = flops.map_or(board.cards(), |f| f[i].as_slice());
         let chosen = self.answers[i];
         let info = format!("Hand {} of 5", i + 1);
         let start = head.center() - vec2(109., 0.);
@@ -216,7 +212,7 @@ impl Attempt {
             }
         };
         let cards = combo_cards(question.hand);
-        deal(board.cards(), -w * 0.7 - 22.);
+        deal(public, -w * 0.7 - 22.);
         deal(&cards, w * 0.7 + 22.);
         ui.painter()
             .text(center, Align2::CENTER_CENTER, "Your hand", bold(14.), MINT);
@@ -224,7 +220,7 @@ impl Attempt {
         let behind = amount(board.line().game().stacks[player] - node.committed()[player]);
         let chips = format!("{paid} bb invested    ·    {behind} bb behind");
         label(ui, b.left_bottom() - vec2(0., 66.), &chips, 15., TEXT);
-        let scope = if board.cards().len() == 5 {
+        let scope = if public.len() == 5 {
             "River bets only. No rake."
         } else {
             "Bets this round, then check to showdown. No rake."
@@ -233,7 +229,7 @@ impl Attempt {
         readout(ui, b, "practice subject", || {
             format!(
                 "{info}. {who}. {stakes}. Board {}. Your hand {}. {chips}. {scope}",
-                card_names(board.cards()),
+                card_names(public),
                 card_names(&cards)
             )
         });
