@@ -41,6 +41,9 @@ impl Fit {
 struct Lane {
     work: Vec<f64>,
     delta: Vec<f64>,
+    // A pair updates disjoint action columns. Record which were
+    // visited so old entries in this worker never enter a reduction.
+    visited: Vec<usize>,
     supported: bool,
 }
 
@@ -51,7 +54,7 @@ impl Lane {
         deck: &Deck<'_>,
         task: Task,
     ) -> Result<(), &'static str> {
-        self.delta.fill(0.);
+        self.visited.clear();
         self.supported = false;
         let b = &policy.board;
         let Some(draw) = deck.draw(task.pair, b.line.seed, task.proposal)? else {
@@ -63,9 +66,23 @@ impl Lane {
             self.supported |= m.total > 0. && b.line.weights[a][h] > 0.;
         });
         if self.supported {
-            policy.pass(&ranks, a, c, &mut self.delta, &mut self.work);
+            policy.pass(
+                &ranks,
+                a,
+                c,
+                &mut self.delta,
+                &mut self.work,
+                Some(&mut self.visited),
+            );
             if task.both {
-                policy.pass(&ranks, c, a, &mut self.delta, &mut self.work);
+                policy.pass(
+                    &ranks,
+                    c,
+                    a,
+                    &mut self.delta,
+                    &mut self.work,
+                    Some(&mut self.visited),
+                );
             }
         }
         Ok(())
@@ -107,8 +124,14 @@ pub fn train_at(
     let len = board.scratch_len();
     let mut lanes = (0..plan.workers)
         .map(|_| {
+            // The lane budget includes one index per tree node.
+            let mut visited = Vec::new();
+            visited
+                .try_reserve_exact(n / COMBOS)
+                .map_err(|_| "Could not reserve visited board actions.")?;
             Ok(Lane {
                 delta: zeros(n)?,
+                visited,
                 work: zeros(len)?,
                 supported: false,
             })
@@ -143,8 +166,11 @@ pub fn train_at(
                         seen[task.pair[1]] = true;
                     }
                     progress.supported += 1;
-                    for (sum, &d) in delta.iter_mut().zip(&lane.delta) {
-                        *sum += d;
+                    for &base in &lane.visited {
+                        let column = base..base + COMBOS;
+                        for (sum, &d) in delta[column.clone()].iter_mut().zip(&lane.delta[column]) {
+                            *sum += d;
+                        }
                     }
                 }
             }

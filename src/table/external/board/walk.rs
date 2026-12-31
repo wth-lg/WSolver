@@ -64,7 +64,7 @@ impl Policy {
         let mut delta = zeros(self.data.len())?;
         let mut work = zeros(n)?;
         let weights = &self.board.line.weights[opp];
-        self.pass(&ranks, seat, opp, &mut delta, &mut work);
+        self.pass(&ranks, seat, opp, &mut delta, &mut work, None);
         let mut root = vec![Value::default(); COMBOS];
         ranks.sweep(weights, false, |i, _, m| {
             root[i] = Value {
@@ -80,7 +80,7 @@ impl Policy {
         }))
     }
 
-    /// Add one seat's differences to a reusable accumulation buffer.
+    /// Write one seat's differences to a reusable buffer. Skipped actions must start at zero unless recording the visited columns.
     pub(super) fn pass(
         &self,
         ranks: &Ranks<'_>,
@@ -88,6 +88,7 @@ impl Policy {
         opp: usize,
         delta: &mut [f64],
         work: &mut [f64],
+        visited: Option<&mut Vec<usize>>,
     ) {
         let (out, rest) = work.split_at_mut(COMBOS);
         Walk {
@@ -96,6 +97,7 @@ impl Policy {
             seat,
             opp,
             delta,
+            visited,
         }
         .visit(
             self.board.tree.root(),
@@ -113,6 +115,7 @@ pub(super) struct Walk<'a, 'd> {
     pub(super) seat: usize,
     pub(super) opp: usize,
     pub(super) delta: &'a mut [f64],
+    pub(super) visited: Option<&'a mut Vec<usize>>,
 }
 
 impl Walk<'_, '_> {
@@ -142,10 +145,13 @@ impl Walk<'_, '_> {
                     out[h] += child[h] * p[h];
                 }
                 if !self.delta.is_empty() {
-                    let delta = &mut self.delta[start(i)..start(i) + COMBOS];
-                    for (d, &x) in delta.iter_mut().zip(child.iter()) {
-                        *d += x;
+                    // Each action has exactly one parent and one actor.
+                    // It can be written only once for this draw.
+                    let base = start(i);
+                    if let Some(list) = &mut self.visited {
+                        list.push(base);
                     }
+                    self.delta[base..base + COMBOS].copy_from_slice(child);
                 }
             } else {
                 if actor == self.opp {
