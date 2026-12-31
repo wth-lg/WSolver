@@ -1,0 +1,146 @@
+use super::super::{
+    combo_index,
+    result::{percent, price},
+};
+use super::*;
+use wsolver::table::streets::Node;
+
+fn name(node: Node<'_>, action: Move) -> String {
+    let actor = node.actor().unwrap();
+    let before = node.bets();
+    let child = node.play(actor, action).unwrap();
+    if let Move::RaiseTo(to) = action
+        && before.iter().all(|&v| v == 0)
+    {
+        return format!("Bet {} bb", amount(to));
+    }
+    title(action, child.bets()[actor] - before[actor])
+}
+
+impl Study {
+    pub(super) fn show(&self, ui: &Ui, head: Rect, area: Rect, hand: [Card; 2]) {
+        let fit = &self.fit;
+        let board = fit.policy().board();
+        let node = board.tree().node(self.prices.index).unwrap();
+        let who = seat(board.line().game().stacks.len(), self.prices.seat);
+        let pot = node.committed().iter().map(|&v| u64::from(v)).sum::<u64>();
+        let spent = node.committed()[self.prices.seat];
+        let p = &self.prices;
+        let own = p.hand(combo_index(hand[0], hand[1]));
+        let selected = own.unwrap_or(&p.range);
+        heading(ui, head.left_center(), "Flop prices", 20., TEXT);
+        let mid = area.left() + area.width() * 0.36;
+        let left = area.with_max_x(mid - 6.);
+        let right_box = area.with_min_x(mid + 6.);
+        panel(ui, left);
+        panel(ui, right_box);
+        let b = left.shrink(20.);
+        let at = |y| b.min + vec2(0., y);
+        let info = format!("Pot {} bb", amount(pot));
+        heading(ui, at(11.), who, 17., TEXT);
+        right(ui, at(11.) + vec2(b.width(), 0.), &info, 15., MINT);
+        let w = (b.width() / 5. - 6.).min(65.);
+        for (i, &c) in board.cards().iter().enumerate() {
+            card(
+                ui,
+                rect(b.left() + i as f32 * (w + 7.), b.top() + 39., w, w * 1.4),
+                c,
+            );
+        }
+        let y = 39. + w * 1.4;
+        let label_hand = if own.is_some() {
+            "Example hand"
+        } else {
+            "Hand outside this range"
+        };
+        heading(ui, at(y + 33.), label_hand, 16., TEXT);
+        for (i, c) in hand.into_iter().enumerate() {
+            card(
+                ui,
+                rect(
+                    b.left() + i as f32 * (w + 7.),
+                    b.top() + y + 56.,
+                    w,
+                    w * 1.4,
+                ),
+                c,
+            );
+        }
+        let cost = format!("{} bb invested", amount(spent));
+        let stats = format!("{:.1} effective draws", selected.effective());
+        let start = y + 56. + w * 1.4;
+        heading(ui, at(start + 32.), &cost, 17., MINT);
+        label(ui, at(start + 57.), &stats, 14., MUTED);
+        let why = if own.is_some() {
+            "Frequencies show how often to play each move. Prices include what you already put in."
+        } else {
+            "No weight for this hand on the sampled deals. Showing the full range instead."
+        };
+        paragraph(ui, b.with_min_y(b.top() + start + 80.), why, TEXT);
+        readout(ui, b, "flop hand", || {
+            format!(
+                "{who}. {info}. Board {}. {label_hand} {}. {cost}. {stats}. {why}",
+                card_names(board.cards()),
+                card_names(&hand)
+            )
+        });
+        let r = right_box.shrink(20.);
+        let top = if own.is_some() {
+            "What is each move worth?"
+        } else {
+            "Prices for the whole range"
+        };
+        heading(ui, r.min + vec2(0., 10.), top, 19., TEXT);
+        let boxes = r.with_min_y(r.top() + 44.).with_max_y(r.bottom() - 150.);
+        let h = ((boxes.height() + 10.) / p.actions.len() as f32).min(136.);
+        for (i, &m) in p.actions.iter().enumerate() {
+            let row = rect(
+                boxes.left(),
+                boxes.top() + h * i as f32,
+                boxes.width(),
+                h - 10.,
+            );
+            let title = name(node, m);
+            let rate = percent(selected.strategy()[i]);
+            let avg = percent(p.range.strategy()[i]);
+            let cost = selected.price(i).unwrap().ticks / 2.;
+            let net = format!("{} bb", price(cost));
+            let now = format!("From here {} bb", price(cost + f64::from(spent) / 2.));
+            let range = format!("Range {avg}");
+            let color = match m {
+                Move::Fold => BLUE,
+                Move::Call | Move::Check => MINT,
+                Move::RaiseTo(_) => CORAL,
+            };
+            ui.painter().rect_filled(row, 11, WELL);
+            let at = |x, y| pos2(row.left() + x, row.center().y + y);
+            let x = row.width() - 16.;
+            heading(ui, at(16., -14.), &title, 17., TEXT);
+            heading(ui, at(row.width() * 0.39, -14.), &rate, 18., color);
+            right(ui, at(x, -14.), &net, 17., TEXT);
+            label(ui, at(16., 11.), &range, 14., MUTED);
+            right(ui, at(x, 11.), &now, 14., MUTED);
+            let track = rect(row.left() + 16., row.bottom() - 12., x - 16., 4.);
+            ui.painter().rect_filled(track, 2, rgb(49, 59, 74));
+            ui.painter().rect_filled(
+                track.with_max_x(track.left() + track.width() * selected.strategy()[i] as f32),
+                2,
+                color,
+            );
+            readout(ui, row, ("flop price", i), || {
+                format!("{title}. {rate}. {range}. Net {net}. {now}.")
+            });
+        }
+        let count = fit.plan().config().batches;
+        let method = format!(
+            "Linear CFR    ·    {count} batches    ·    {} pricing draws",
+            p.draws
+        );
+        heading(ui, r.left_bottom() - vec2(0., 108.), &method, 15., MINT);
+        let note = "Earlier play stays fixed. Flop bets only, then check to showdown. No rake. Close prices can switch order on new deals.";
+        paragraph(ui, r.with_min_y(r.bottom() - 82.), note, MUTED);
+        readout(ui, r.with_min_y(r.bottom() - 130.), "flop rules", || {
+            format!("{top} {method}. {note}")
+        });
+    }
+}

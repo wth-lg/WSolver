@@ -1,0 +1,147 @@
+use super::super::{Arc, AtomicBool, Builder, Duration, JoinHandle, Mutex, Ordering, Rule};
+use super::*;
+use wsolver::table::{
+    external::board::{Analysis, Board, Config, Fit, train},
+    streets::Size,
+};
+
+pub(super) struct Study {
+    pub fit: Arc<Fit>,
+    pub prices: Analysis,
+}
+
+pub(super) enum Page {
+    Pick,
+    Busy(Job),
+    Review(Box<Study>),
+    Error(String),
+}
+
+pub(super) struct Job {
+    stop: Arc<AtomicBool>,
+    status: Arc<Mutex<String>>,
+    thread: Option<JoinHandle<Result<Study, String>>>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn levels(live: usize) -> Vec<Level> {
+    let mut bets = vec![Size::Pot(5000)];
+    if live <= 4 {
+        bets.push(Size::Times(250));
+    }
+    bets.into_iter()
+        .map(|size| Level {
+            common: vec![size],
+            overrides: vec![],
+        })
+        .collect()
+}
+
+impl Page {
+    pub(super) fn start(line: &Line, cards: [Card; 3], live: usize) -> Self {
+        match line.flop(cards, levels(live), 20000) {
+            Err(e) => Self::Error(e.into()),
+            Ok(board) => Self::run(board),
+        }
+    }
+
+    fn run(board: Board) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(Mutex::new("Preparing possible hands".into()));
+        let (cancel, msg) = (stop.clone(), status.clone());
+        let config = Config {
+            batches: 128,
+            draws: 16,
+            rule: Rule::Linear.into(),
+            threads: 8,
+            max_memory_mb: 512,
+        };
+        let result = Builder::new().name("Board study".into()).spawn(move || {
+            let report = |s: String| *msg.lock().unwrap() = s;
+            let fit = train(Arc::new(board), config, &cancel, |p| {
+                report(format!(
+                    "Training choices    ·    {} of {} batches",
+                    p.batches, config.batches
+                ));
+            })?
+            .ok_or("Study stopped.")?;
+            report("Pricing choices with new deals".into());
+            let prices = fit.analyze(0, 0, 512, &cancel)?.ok_or("Pricing stopped.")?;
+            Ok(Study {
+                fit: Arc::new(fit),
+                prices,
+            })
+        });
+        match result {
+            Err(e) => Self::Error(e.to_string()),
+            Ok(thread) => Self::Busy(Job {
+                stop,
+                status,
+                thread: Some(thread),
+            }),
+        }
+    }
+}
+
+impl Preview {
+    pub(super) fn review(&mut self, ui: &Ui, head: Rect, area: Rect) {
+        if let Page::Busy(job) = &mut self.page {
+            if job.thread.as_ref().unwrap().is_finished() {
+                let res = job.thread.take().unwrap().join();
+                self.page = if job.stop.load(Ordering::Relaxed) {
+                    Page::Pick
+                } else {
+                    match res {
+                        Ok(Ok(s)) => Page::Review(Box::new(s)),
+                        Ok(Err(e)) => Page::Error(e),
+                        Err(_) => Page::Error("The board calculation stopped.".into()),
+                    }
+                };
+                ui.ctx().request_discard("Board calculation ended");
+                return;
+            }
+            if button(ui, head.with_min_x(head.right() - 138.), "Cancel", None)
+                || key(ui, Key::Escape)
+            {
+                job.stop.store(true, Ordering::Relaxed);
+            }
+            let what = if job.stop.load(Ordering::Relaxed) {
+                "Stopping…"
+            } else {
+                "Solving on this Mac…"
+            };
+            heading(ui, head.left_center(), what, 19., TEXT);
+            panel(ui, area);
+            let msg = job.status.lock().unwrap().clone();
+            let b = area.shrink(28.);
+            heading(ui, b.min + vec2(0., 20.), &msg, 21., MINT);
+            let note = "Earlier decisions stay fixed. Only this betting round allows new bets. Later cards are dealt to showdown.";
+            paragraph(ui, b.with_min_y(b.top() + 58.), note, TEXT);
+            readout(ui, b, "board work", || format!("{what} {msg}. {note}"));
+            ui.ctx().request_repaint_after(Duration::from_millis(35));
+            return;
+        }
+        if button(ui, head.with_min_x(head.right() - 138.), "Edit flop", None)
+            || key(ui, Key::Escape)
+        {
+            self.page = Page::Pick;
+            ui.ctx().request_discard("Review flop cards");
+            return;
+        }
+        match &mut self.page {
+            Page::Error(e) => {
+                heading(ui, head.left_center(), "Try another board", 19., TEXT);
+                panel(ui, area);
+                paragraph(ui, area.shrink(24.), e.as_str(), CORAL);
+                readout(ui, area, "board error", || e.clone());
+            }
+            Page::Review(study) => study.show(ui, head, area, self.hand),
+            _ => {}
+        }
+    }
+}
