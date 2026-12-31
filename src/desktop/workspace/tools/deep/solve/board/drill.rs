@@ -1,4 +1,5 @@
 mod answer;
+mod summary;
 use super::pending::Work;
 use super::*;
 use chop_solver::equity::combo_cards;
@@ -14,6 +15,7 @@ pub(super) struct Round {
     work: Work<Exercise>,
     answers: [Option<usize>; 5],
     current: usize,
+    reviewing: Option<usize>,
 }
 
 impl Study {
@@ -40,6 +42,7 @@ impl Study {
             work,
             answers: [None; 5],
             current: 0,
+            reviewing: None,
         });
     }
 
@@ -47,6 +50,11 @@ impl Study {
         let round = self.drill.as_mut().unwrap();
         heading(ui, head.left_center(), "Board practice", 20., TEXT);
         let msg = "Drawing five hands from this player’s range and checking each move on two sets of deals…";
+        if round.reviewing.is_some() && key(ui, Key::Escape) {
+            round.reviewing = None;
+            ui.ctx().request_discard("Return to board summary");
+            return;
+        }
         if round.work.update(ui, head, area, msg, "Back to prices") {
             self.drill = None;
             ui.ctx().request_discard("Leave board practice");
@@ -55,7 +63,33 @@ impl Study {
         let Work::Done(set) = &round.work else {
             return;
         };
-        let i = round.current;
+        if round.current == 5 && round.reviewing.is_none() {
+            let board = self.fit.policy().board();
+            let node = board.tree().node(self.prices.index).unwrap();
+            match summary::show(
+                ui,
+                area,
+                set,
+                &round.answers,
+                node,
+                &self.prices.actions,
+                board.cards(),
+            ) {
+                Some(summary::Pick::Hand(j)) => round.reviewing = Some(j),
+                Some(summary::Pick::Retry) => {
+                    round.current = 0;
+                    round.answers = [None; 5];
+                }
+                Some(summary::Pick::New) => {
+                    self.set += 1;
+                    self.new_set();
+                }
+                None => return,
+            }
+            ui.ctx().request_discard("Review this board exercise");
+            return;
+        }
+        let i = round.reviewing.unwrap_or(round.current);
         let question = &set.questions[i];
         let chosen = round.answers[i];
         let info = format!("Hand {} of 5", i + 1);
@@ -127,11 +161,15 @@ impl Study {
         let b = right_box.shrink(22.);
         if let Some(m) = chosen {
             answer::show(ui, b, question, m, node, &p.actions, set.draws);
-            let next = if i == 4 { "Finish" } else { "Next hand" };
+            let next = if round.reviewing.is_some() {
+                "Back to results"
+            } else if i == 4 {
+                "See results"
+            } else {
+                "Next hand"
+            };
             if button(ui, b.with_min_y(b.bottom() - 46.), next, Some(MINT)) || key(ui, Key::N) {
-                if i == 4 {
-                    self.drill = None;
-                } else {
+                if round.reviewing.take().is_none() {
                     round.current += 1;
                 }
                 ui.ctx().request_discard("Advance board exercise");
