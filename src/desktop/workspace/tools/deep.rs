@@ -169,7 +169,7 @@ impl Panel {
         if self.spot.pos().actor().is_some() {
             let go = rect(head.right() - 296., head.top(), 159., 36.);
             if button(ui, go, "Solve here", Some(MINT)) || key(ui, Key::S) {
-                self.study.start(self.spot.clone());
+                self.study.start(self.spot.clone(), false);
                 ui.ctx().request_discard("Calculate the preflop reply");
                 return;
             }
@@ -192,6 +192,16 @@ impl Panel {
         {
             self.study.configure();
             ui.ctx().request_discard("Set preflop solve options");
+        } else if p.actor().is_some()
+            && (button(
+                ui,
+                rect(right.right() - 165., right.top() + 60., 145., 36.),
+                "Practice first",
+                Some(BLUE),
+            ) || key(ui, Key::P))
+        {
+            self.study.start(self.spot.clone(), true);
+            ui.ctx().request_discard("Practice before seeing prices");
         }
     }
 }

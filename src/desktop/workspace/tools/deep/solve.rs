@@ -47,6 +47,7 @@ struct Answer {
 }
 
 struct Job {
+    practice: bool,
     stop: Arc<AtomicBool>,
     message: Arc<Mutex<String>>,
     thread: Option<JoinHandle<Result<Answer, String>>>,
@@ -89,7 +90,7 @@ impl Study {
     pub(super) fn configure(&mut self) {
         self.page = Page::Options(self.prefs);
     }
-    pub(super) fn start(&mut self, spot: Spot) {
+    pub(super) fn start(&mut self, spot: Spot, practice: bool) {
         let schedule = self.prefs.schedule(&spot);
         let stop = Arc::new(AtomicBool::new(false));
         let message = Arc::new(Mutex::new("Setting up the game".into()));
@@ -99,6 +100,7 @@ impl Study {
             .spawn(move || measure(spot, schedule, &cancel, |s| *status.lock().unwrap() = s))
         {
             Ok(thread) => Page::Busy(Job {
+                practice,
                 thread: Some(thread),
                 stop,
                 message,
@@ -141,7 +143,12 @@ impl Study {
                     Page::Off
                 } else {
                     match out {
-                        Ok(a) => Page::Result(Box::new(a)),
+                        Ok(mut a) => {
+                            if job.practice {
+                                a.drill = Some(practice::Round::start(&mut a));
+                            }
+                            Page::Result(Box::new(a))
+                        }
                         Err(e) => Page::Error(e),
                     }
                 };
@@ -156,6 +163,8 @@ impl Study {
             }
             let doing = if job.stop.load(Ordering::Relaxed) {
                 "Stopping…"
+            } else if job.practice {
+                "Preparing practice…"
             } else {
                 "Solving on this Mac…"
             };
