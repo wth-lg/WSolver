@@ -122,7 +122,7 @@ impl Pricing<'_> {
                     break -i64::from(pos.bets()[hero] + self.profile.game.ante);
                 }
                 let Some(s) = pos.actor() else {
-                    break pos.settle(a.deal.ranks())?.net[hero];
+                    break pos.net(hero, a.deal.ranks())?;
                 };
                 let n = pos.choices().count();
                 let row = self

@@ -179,7 +179,7 @@ impl<F: Fn(Position<'_>, usize, &mut [f64])> Walk<'_, F> {
             return Ok(-f64::from(pos.bets()[self.player] + pos.game.ante));
         }
         let Some(actor) = pos.actor() else {
-            return Ok(pos.settle(self.ranks)?.net[self.player] as f64);
+            return Ok(pos.net(self.player, self.ranks)? as f64);
         };
         let class = self.classes[actor];
         let mut local;

@@ -104,6 +104,43 @@ impl<'a> Position<'a> {
         Pots::at(&self.state, self.bets(), self.game.ante, 0)
     }
 
+    /// Net payoff of one seat, including all antes and blinds. Equal
+    /// live contributions with an outright winner need just one pot.
+    /// Delegate all other live cases to the full distribution.
+    pub fn net(self, seat: usize, ranks: &[u8]) -> Result<i64, &'static str> {
+        let bets = self.bets();
+        if self.actor().is_some() || ranks.len() != bets.len() || seat >= bets.len() {
+            return Err("Choose a seat and give one rank per player at showdown.");
+        }
+        let paid = bets[seat];
+        let loss = -i64::from(paid + self.game.ante);
+        if self.live_mask() & (1 << seat) == 0 {
+            return Ok(loss);
+        }
+        let mut won = i64::from(self.game.ante) * (bets.len() as i64 - 1);
+        let mut other = self.live_mask() & !(1 << seat);
+        while other != 0 {
+            let i = other.trailing_zeros() as usize;
+            // This stronger hand can contest every chip we paid.
+            if ranks[i] > ranks[seat] && bets[i] >= paid {
+                return Ok(loss);
+            }
+            if bets[i] != paid || ranks[i] == ranks[seat] {
+                return Ok(self.settle(ranks)?.net[seat]);
+            }
+            other &= other - 1;
+        }
+        for (i, &b) in bets.iter().enumerate() {
+            if b > paid {
+                return Ok(self.settle(ranks)?.net[seat]);
+            }
+            if i != seat {
+                won += i64::from(b);
+            }
+        }
+        Ok(won)
+    }
+
     /// Higher ranks win. Use one strength per seat, including folds.
     pub fn settle<T: Ord>(self, ranks: &[T]) -> Result<Settlement, &'static str> {
         Settlement::from_bets(
