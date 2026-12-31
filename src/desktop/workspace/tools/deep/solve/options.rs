@@ -84,6 +84,49 @@ fn select<T: Copy + PartialEq>(
 }
 
 impl Choices {
+    fn automatic(self, spot: &Spot) -> u32 {
+        if !spot.line.is_empty() {
+            return 256;
+        }
+        let seats = spot.game.stacks.len();
+        let menus = &spot.game.raises;
+        // Separate one round of raises from games with several sizes
+        // at each level. This is a starting budget, never a precision test.
+        if menus.len() <= 1 {
+            return if seats <= 6 {
+                4096
+            } else if self.memory >= 640 {
+                1024
+            } else {
+                256
+            };
+        }
+        let simple = menus.len() <= 4
+            && menus
+                .iter()
+                .all(|m| m.to.len() + usize::from(m.all_in) <= 1);
+        if seats == 2 && menus.len() <= 4 {
+            return 4096;
+        }
+        if simple {
+            return if (seats <= 6 && self.memory >= 640) || self.memory >= 2048 {
+                1024
+            } else if seats <= 6 || self.memory >= 640 {
+                256
+            } else {
+                64
+            };
+        }
+        if seats <= 6 && self.memory >= 2048 && menus.len() <= 4 {
+            return 1024;
+        }
+        if self.memory >= 640 && menus.len() <= 4 {
+            256
+        } else {
+            64
+        }
+    }
+
     pub(super) fn schedule(self, spot: &Spot) -> Schedule {
         Schedule {
             opening: Options {
@@ -95,9 +138,7 @@ impl Choices {
             },
             refit: self.start.refit,
             reply_rule: self.rule,
-            reply_batches: self
-                .batches
-                .unwrap_or(if spot.line.is_empty() { 64 } else { 256 }),
+            reply_batches: self.batches.unwrap_or_else(|| self.automatic(spot)),
         }
     }
 
@@ -242,7 +283,13 @@ impl Choices {
         heading(ui, at(217.), &span, 17., TEXT);
         label(ui, at(251.), &summary, 15., MINT);
         let previous = if spot.line.is_empty() {
-            "This is the first move. Each player starts with random hole cards.".into()
+            if self.batches.is_none() {
+                "This is the first move. Auto uses player count, raise sizes and memory. Use 64 for a fast preview.".into()
+            } else if schedule.reply_batches == 64 {
+                "This is the first move. A short preview can miss later replies. Try Auto before relying on these prices.".into()
+            } else {
+                "This is the first move. Each player starts with random hole cards.".into()
+            }
         } else {
             self.start.summary()
         };
