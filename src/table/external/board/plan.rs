@@ -100,7 +100,8 @@ impl Board {
         let fixed = 4 * bytes + (1 << 20);
         let lane = bytes + self.scratch_len() * size_of::<f64>() + STACK + (128 << 10);
         let slots = (config.max_memory_mb << 20).saturating_sub(fixed) / lane;
-        let workers = config.threads.min(tasks).min(slots);
+        let distinct = if self.exact_river() { 1 } else { tasks };
+        let workers = config.threads.min(distinct).min(slots);
         if workers == 0 {
             return Err("Reduce the number of bet sizes or raise the memory limit for this board.");
         }
