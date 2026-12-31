@@ -1,4 +1,5 @@
 mod grid;
+mod refine;
 mod result;
 use super::{Spot, amount, key, seat, title};
 use crate::desktop::paint::*;
@@ -16,7 +17,7 @@ use std::{
     time::Duration,
 };
 use wsolver::table::{
-    external::{Challenge, Decision, Options, Refit, Rule, Schedule, Values},
+    external::{Challenge, Decision, Options, Profile, Refit, Rule, Schedule, Values},
     heads_up::class_index,
 };
 
@@ -26,6 +27,9 @@ struct Answer {
     decision: Decision,
     check: Challenge,
     hand: Values,
+    profile: Arc<Profile>,
+    refined: Vec<Option<Values>>,
+    pending: Option<refine::Update>,
     fits: usize,
     selection: usize,
     grid: Option<(usize, bool)>,
@@ -134,6 +138,10 @@ impl Study {
                 }
                 return true;
             }
+            if refine::show(ui, head, a) {
+                result::show(ui, head, area, spot, a);
+                return true;
+            }
             if button(
                 ui,
                 rect(head.right() - 339., head.top(), 170., head.height()),
@@ -233,12 +241,17 @@ fn measure(spot: Spot, stop: &AtomicBool, report: impl Fn(String)) -> Result<Ans
         .iter()
         .map(|s| s.fallback)
         .fold(0., f64::max);
+    let decision = price.decision().clone();
+    drop(price);
     Ok(Answer {
+        profile: Arc::new(fit),
+        refined: vec![None; 169],
+        pending: None,
         cards,
         row: class_index(id).unwrap(),
         selection: class_index(id).unwrap(),
         grid: None,
-        decision: price.decision().clone(),
+        decision,
         check,
         hand,
         fits: route.stages.len(),
