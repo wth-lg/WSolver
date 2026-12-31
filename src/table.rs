@@ -22,7 +22,8 @@ pub const MAX_NODES: usize = 262_144;
 /// Absolute live bets in increasing order. Oversized and illegal targets are
 /// omitted. An exact stack target is legal even for a short raise. `all_in`
 /// adds the stack as a target if it isn't already present.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Menu {
     pub to: Vec<u32>,
     pub all_in: bool,
@@ -36,7 +37,8 @@ impl Menu {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Game {
     /// Starting stacks before all forced bets. Everyone must cover their posts.
     pub stacks: Vec<u32>,

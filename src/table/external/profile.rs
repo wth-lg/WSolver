@@ -32,7 +32,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STACK: usize = 1 << 20;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Options {
     pub seed: u64,
     /// First proposal. Keep the end at or below 2^31 per seed.
