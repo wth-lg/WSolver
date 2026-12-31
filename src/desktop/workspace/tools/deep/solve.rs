@@ -1,3 +1,4 @@
+mod details;
 mod grid;
 mod refine;
 mod result;
@@ -33,6 +34,7 @@ struct Answer {
     fits: usize,
     selection: usize,
     grid: Option<(usize, bool)>,
+    compare: Option<usize>,
     fallback: f64,
 }
 
@@ -125,6 +127,10 @@ impl Study {
             return false;
         }
         if let Page::Result(a) = &mut self.page {
+            if let Some(i) = a.compare {
+                a.compare = details::show(ui, head, area, spot, a, i);
+                return true;
+            }
             if let Some((mut h, focus)) = a.grid {
                 let action = grid::show(ui, head, area, spot, a, &mut h, focus);
                 if let Some(choose) = action {
@@ -140,6 +146,17 @@ impl Study {
             }
             if refine::show(ui, head, a) {
                 result::show(ui, head, area, spot, a);
+                return true;
+            }
+            if button(
+                ui,
+                rect(head.right() - 673., head.top(), 158., head.height()),
+                "Compare prices",
+                None,
+            ) || key(ui, Key::D)
+            {
+                a.compare = Some(0);
+                ui.ctx().request_discard("Compare prices for this hand");
                 return true;
             }
             if button(
@@ -251,6 +268,7 @@ fn measure(spot: Spot, stop: &AtomicBool, report: impl Fn(String)) -> Result<Ans
         row: class_index(id).unwrap(),
         selection: class_index(id).unwrap(),
         grid: None,
+        compare: None,
         decision,
         check,
         hand,
