@@ -78,27 +78,22 @@ impl Preview {
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
         let line = &lines[self.selection].line;
-        let live = match &self.page {
-            Page::Deal(d) => self
-                .past
-                .last()
-                .unwrap()
-                .fit
-                .policy()
-                .board()
-                .tree()
-                .node(d.index)
-                .unwrap()
-                .live_mask()
-                .count_ones() as usize,
-            Page::Pick => lines[self.selection].live,
+        let (live, stage) = match &self.page {
+            Page::Deal(d) => {
+                let board = self.past.last().unwrap().fit.policy().board();
+                (
+                    board.tree().node(d.index).unwrap().live_mask().count_ones() as usize,
+                    board.cards().len() + 1,
+                )
+            }
+            Page::Pick => (lines[self.selection].live, 3),
             _ => {
                 self.review(ui, head, area);
                 return true;
             }
         };
         if let Some(change) = &mut self.edit {
-            if let Some(keep) = change.show(ui, head, area, live) {
+            if let Some(keep) = change.show(ui, head, area, live, stage) {
                 if keep {
                     self.budget = *change;
                 }
@@ -190,14 +185,15 @@ impl Preview {
         });
         let desc = b.with_min_y(b.top() + 275.);
         heading(ui, desc.min, "What carries over?", 16., TEXT);
-        let note = "Every move changes the hands each player is likely to hold. Folded players still remove cards. The example hand only selects what you see.";
+        let note = "Earlier moves narrow the ranges. Folded cards stay out of play. This study allows flop bets only, with no rake.";
         paragraph(ui, desc.with_min_y(desc.top() + 22.), note, MUTED);
         readout(ui, desc, "linked ranges", || {
             format!("What carries over? {note}")
         });
         let go = b.with_min_y(b.bottom() - 43.);
         let (batches, _) = self.budget.counts(masks);
-        let about = format!("{batches} batches   ·   Flop only   ·   No rake");
+        let method = self.budget.describe(masks, 3);
+        let about = format!("{method}   ·   {batches} batches");
         label(ui, go.min - vec2(0., 21.), &about, 14., MUTED);
         readout(ui, go.translate(vec2(0., -35.)), "flop model", || {
             about.clone()

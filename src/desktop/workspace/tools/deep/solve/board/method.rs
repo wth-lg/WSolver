@@ -45,7 +45,7 @@ fn note(method: Algorithm) -> &'static str {
 }
 
 impl Budget {
-    pub(super) fn select(&mut self, ui: &Ui, head: Rect, area: Rect) {
+    pub(super) fn select(&mut self, ui: &Ui, head: Rect, area: Rect, live: usize, stage: usize) {
         heading(ui, head.left_center(), "How the solver learns", 19., TEXT);
         if button(
             ui,
@@ -57,6 +57,16 @@ impl Budget {
             self.choosing = false;
             ui.ctx().request_discard("Review board options");
             return;
+        }
+        if button(
+            ui,
+            rect(head.right() - 354., head.top(), 169., head.height()),
+            "Use automatic",
+            self.method.is_none().then_some(BLUE),
+        ) {
+            self.method = None;
+            ui.ctx()
+                .request_discard("Restore the default for this street");
         }
         let items = [
             Rule::Linear.into(),
@@ -75,7 +85,7 @@ impl Budget {
         panel(ui, area);
         let b = area.shrink(23.);
         let pos = |x, y| b.min + vec2(x, y);
-        let intro = "Each method uses the same legal bets and deal sequence. Changing it affects the next solve only.";
+        let intro = "Auto picks a method for each street. A manual choice stays on for later cards until you return to Auto.";
         label(ui, pos(0., 12.), intro, 15., TEXT);
         let w = (b.width() + 9.) / 4.;
         for (i, m) in items.into_iter().enumerate() {
@@ -85,7 +95,7 @@ impl Budget {
                 ui,
                 rect(x, y, w - 9., 49.),
                 name(m),
-                (m == self.current()).then_some(BLUE),
+                (m == self.current(live, stage)).then_some(BLUE),
             ) {
                 self.method = Some(m);
                 ui.ctx().request_discard("Choose the update");
@@ -94,11 +104,17 @@ impl Budget {
         let detail = b.with_min_y(b.top() + 246.);
         ui.painter().rect_filled(detail, 12, WELL);
         let p = detail.shrink(22.);
-        let method = self.current();
-        let title = name(method);
+        let method = self.current(live, stage);
+        let title = self.describe(live, stage);
         let text = note(method);
-        let scope = "Prediction uses the last local regret for each move. All seats update together after each batch. Compare prices and run a longer study before relying on a small difference.";
-        heading(ui, p.min + vec2(0., 10.), title, 18., MINT);
+        let scope = if self.method.is_none() && live > 3 {
+            "Larger multiway tables use Linear CFR as a starting point. The comparison did not cover four or more live players."
+        } else if self.method.is_none() {
+            "Based on local comparisons on sample boards. Results depend on the cards, the game and the number of batches."
+        } else {
+            "Prediction uses the last local regret for each move. All seats update together after each batch. Run a longer study before relying on a small difference."
+        };
+        heading(ui, p.min + vec2(0., 10.), &title, 18., MINT);
         paragraph(ui, p.with_min_y(p.top() + 39.), text, TEXT);
         paragraph(ui, p.with_min_y(p.top() + 97.), scope, MUTED);
         readout(ui, p, "method", || {

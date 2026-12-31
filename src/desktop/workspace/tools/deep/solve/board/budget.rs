@@ -1,6 +1,9 @@
 use super::*;
 
-use wsolver::table::external::{Rule, board::Algorithm};
+use wsolver::{
+    postflop::update::Predictive,
+    table::external::{Rule, board::Algorithm},
+};
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Budget {
@@ -18,8 +21,22 @@ enum Depth {
 }
 
 impl Budget {
-    pub(super) fn current(self) -> Algorithm {
-        self.method.unwrap_or_else(|| Rule::Linear.into())
+    pub(super) fn current(self, live: usize, stage: usize) -> Algorithm {
+        self.method.unwrap_or_else(|| match (stage, live) {
+            (4, 2) if self.counts(live).0 >= 1024 => Algorithm::Stock,
+            (4 | 5, 2) => Algorithm::Predictive(Predictive::Half),
+            (4 | 5, 3) => Algorithm::Predictive(Predictive::PdcfrPlus),
+            _ => Rule::Linear.into(),
+        })
+    }
+
+    pub(super) fn describe(self, live: usize, stage: usize) -> String {
+        let title = method::name(self.current(live, stage));
+        if self.method.is_some() {
+            title.to_string()
+        } else {
+            format!("Auto · {title}")
+        }
     }
     pub(super) fn counts(self, live: usize) -> (u32, u32) {
         let base = match live {
@@ -37,9 +54,16 @@ impl Budget {
         (batches, (batches * 4).max(128))
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, live: usize) -> Option<bool> {
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        head: Rect,
+        area: Rect,
+        live: usize,
+        stage: usize,
+    ) -> Option<bool> {
         if self.choosing {
-            self.select(ui, head, area);
+            self.select(ui, head, area, live, stage);
             return None;
         }
         if button(
@@ -131,7 +155,7 @@ impl Budget {
         let eval = "After training, the solver holds those responses fixed and prices each move on new deals. A preview can put close moves in the wrong order.";
         let footer = format!(
             "{}    ·    Up to 8 workers    ·    512 MiB training limit",
-            method::name(self.current())
+            self.describe(live, stage)
         );
         paragraph(ui, b.with_min_y(b.top() + 44.), train, TEXT);
         paragraph(ui, b.with_min_y(b.top() + 100.), eval, TEXT);
