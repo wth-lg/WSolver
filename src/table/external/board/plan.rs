@@ -51,6 +51,12 @@ impl Board {
     }
 
     pub fn plan(&self, config: Config) -> Result<Plan, &'static str> {
+        self.plan_at(config, 0)
+    }
+
+    /// Reserve an explicit offset within this street's sampling interval.
+    /// Keep earlier decisions and private ranges fixed across repetitions.
+    pub fn plan_at(&self, config: Config, offset: u64) -> Result<Plan, &'static str> {
         if !(1..=100000).contains(&config.batches)
             || !(1..=256).contains(&config.draws)
             || !(1..=16).contains(&config.threads)
@@ -71,7 +77,7 @@ impl Board {
         }
         let tasks = config.draws * actors.len().div_ceil(2);
         let count = u64::from(config.batches) * tasks as u64;
-        let start = self.proposals().start;
+        let start = self.proposals().start.saturating_add(offset);
         if start
             .checked_add(count)
             .is_none_or(|end| end > self.proposals().end)
@@ -109,6 +115,9 @@ impl Plan {
     }
     pub fn per_batch(&self) -> usize {
         self.actors.len().div_ceil(2) * self.config.draws
+    }
+    pub fn start(&self) -> u64 {
+        self.start
     }
     pub fn end(&self) -> u64 {
         self.start + u64::from(self.config.batches) * self.per_batch() as u64

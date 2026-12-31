@@ -11,7 +11,7 @@ pub use report::{Analysis, Figure, Reading};
 mod quote;
 pub use quote::{Prices, Quote};
 mod train;
-pub use train::{Fit, Progress, train};
+pub use train::{Fit, Progress, train, train_at};
 mod plan;
 pub use plan::{Config, Plan, Task};
 mod walk;
