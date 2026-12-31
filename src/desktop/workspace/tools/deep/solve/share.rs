@@ -1,4 +1,4 @@
-mod local;
+pub(super) mod local;
 use super::{
     Spot, amount, key,
     options::{Choices, name},
