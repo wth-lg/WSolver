@@ -208,7 +208,7 @@ impl Start {
     ///
     /// Quote physical Compact Stock with one worker, half-pot bets on the
     /// flop (95% stack threshold), no raises, later checks and no rake.
-    /// The 1–2048 MiB budget includes reports. Run off the UI thread.
+    /// The local memory limit includes reports. Run off the UI thread.
     /// This does not solve or grade the hand.
     pub fn study(
         &self,
@@ -220,8 +220,11 @@ impl Start {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        if !(1..=2048).contains(&memory_mib) {
-            return Err("Choose a Compact Study budget from 1 to 2048 MiB.".into());
+        if !(1..=wsolver::MAX_SOLVE_MIB).contains(&memory_mib) {
+            return Err(format!(
+                "Choose a local Study budget from 1 to {} MiB.",
+                wsolver::MAX_SOLVE_MIB
+            ));
         }
         if oop.len() + ip.len() + self.template.board.len() > wsolver::MAX_INPUT_BYTES {
             return Err("The flop and ranges exceed 1 MiB.".into());

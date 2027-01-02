@@ -48,6 +48,7 @@ pub struct Panel {
     start: Check<Arc<Arrival>>,
     ranges: [String; 2],
     preview: Option<Check<Preview>>,
+    local_budget: bool,
     page: Page,
     focus: bool,
     revision: u64,
@@ -74,6 +75,7 @@ impl Panel {
             start: Check::new(job),
             ranges: Default::default(),
             preview: None,
+            local_budget: false,
             page: Page::Ranges,
             focus: true,
             revision: ctx.cumulative_pass_nr(),
@@ -106,7 +108,7 @@ impl Panel {
             .frame(Frame::new().fill(PANEL).inner_margin(24).corner_radius(14))
             .backdrop_color(BG)
             .show(ctx, |ui| {
-                ui.set_width(792.);
+                ui.set_width((ui.ctx().content_rect().width() - 96.).clamp(792., 952.));
                 ui.set_height(520.);
                 ui.spacing_mut().item_spacing.y = 8.;
                 let back_label = if self.page != Page::Ranges {
@@ -386,11 +388,32 @@ impl Panel {
                 }
             }
         }
-        if control(ui, "Preview Study", Some(MINT)) {
+        let preview = ui
+            .horizontal(|ui| {
+                let preview = control(ui, "Preview Study", Some(MINT));
+                ui.add_space(14.);
+                ui.label("Study memory limit");
+                if control(ui, "128 MiB", (!self.local_budget).then_some(MINT)) {
+                    self.local_budget = false;
+                    ui.ctx().request_discard("Use the standard budget");
+                }
+                if control(ui, "8 GiB local", self.local_budget.then_some(MINT)) {
+                    self.local_budget = true;
+                    ui.ctx().request_discard("Increase the local budget");
+                }
+                preview
+            })
+            .inner;
+        if preview {
+            let memory = if self.local_budget {
+                wsolver::MAX_SOLVE_MIB
+            } else {
+                128
+            };
             let ranges = self.ranges.clone();
             self.revision = ui.ctx().cumulative_pass_nr();
             self.preview = Some(Check::new(Job::start(ui.ctx().clone(), move |stop| {
-                quote::prepare(&arrival.start, ranges, stop)
+                quote::prepare(&arrival.start, ranges, memory, stop)
             })));
         }
         None
