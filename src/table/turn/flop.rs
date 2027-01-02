@@ -3,6 +3,9 @@
 
 use super::{AtomicBool, Card, Chance, Ordering, ThreadPool, combo_cards};
 
+mod distribution;
+pub use distribution::Distribution;
+
 /// Reach supplied by each seat, before blocking any other player's cards.
 pub struct Deal {
     flop: [Card; 3],
