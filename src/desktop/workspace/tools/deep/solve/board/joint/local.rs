@@ -1,4 +1,5 @@
 use super::super::super::share::local::book::{Book, Item, MAX};
+use super::super::super::share::local::edit::Editor as Manage;
 use super::*;
 use crate::desktop::store::private::ArchiveFile;
 use reopen::Setup;
@@ -129,6 +130,7 @@ pub(super) struct Shelf {
     page: usize,
     selected: Option<usize>,
     warning: Option<String>,
+    manage: Option<Manage>,
 }
 
 impl Default for Shelf {
@@ -138,6 +140,7 @@ impl Default for Shelf {
             page: 0,
             selected: None,
             warning: None,
+            manage: None,
         }
     }
 }
@@ -150,6 +153,25 @@ impl Shelf {
         area: Rect,
         session: &mut Option<Session>,
     ) -> bool {
+        if let Some(edit) = &mut self.manage
+            && let Some(index) = self.selected
+            && let Ok(book) = &mut self.book
+        {
+            let (a, b) = panels(ui, area);
+            let n = book.entries.len();
+            book.entries[index].study.setup.preview(ui, a);
+            if edit.show(ui, head, b, book, index) {
+                self.manage = None;
+                if n != book.entries.len() {
+                    self.selected = None;
+                    self.page = self
+                        .page
+                        .min(book.entries.len().saturating_sub(1) / PER_PAGE);
+                }
+                ui.ctx().request_discard("Review saved turns");
+            }
+            return false;
+        }
         heading(ui, head.left_center(), "Saved turns", 20., TEXT);
         if button(ui, head.with_min_x(head.right() - 150.), "Examples", None)
             || key(ui, Key::Escape)
@@ -270,7 +292,21 @@ impl Shelf {
             let setup = &book.entries[i].study.setup;
             let action = b.with_min_y(b.bottom() - 44.);
             setup.preview(ui, b.with_max_y(action.top() - 16.));
-            if button(ui, action, "Open turn", Some(MINT)) {
+            if button(
+                ui,
+                action.with_max_x(action.center().x - 6.),
+                "Manage",
+                None,
+            ) {
+                self.manage = Some(Manage::new(&book.entries[i].name));
+                ui.ctx().request_discard("Manage saved turn");
+            }
+            if button(
+                ui,
+                action.with_min_x(action.center().x + 6.),
+                "Open turn",
+                Some(MINT),
+            ) {
                 if let Err(e) = book.check() {
                     self.warning = Some(e);
                     self.selected = None;
