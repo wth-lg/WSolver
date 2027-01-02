@@ -76,7 +76,7 @@ pub struct MethodScore {
     /// Index into the solver's METHODS registry.
     pub index: usize,
     pub rounds: u32,
-    /// Best-response gap as a percentage of this turn's starting pot.
+    /// Best-response gap as a percentage of the starting pot.
     pub gap_pct: f64,
     /// Probability over all compatible deals at the root.
     pub checks: f64,
