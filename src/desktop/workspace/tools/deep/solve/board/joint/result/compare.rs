@@ -358,7 +358,8 @@ fn explain(
     prices: Option<&[wsolver::table::turn::Price]>,
 ) -> String {
     let Some(prices) = prices else {
-        return "The hand has no compatible opponents. Only range frequencies are available.".into();
+        return "The hand has no compatible opponents. Only range frequencies are available."
+            .into();
     };
     let mut moves = prices.iter().collect::<Vec<_>>();
     moves.sort_by(|x, y| x.loss.total_cmp(&y.loss));
