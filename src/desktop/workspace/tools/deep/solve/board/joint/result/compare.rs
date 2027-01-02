@@ -16,6 +16,7 @@ enum View {
 
 pub(super) struct Compare {
     trial: Arc<Trial>,
+    river: Option<River>,
     tuning: Tuning,
     stop: Arc<AtomicBool>,
     view: View,
@@ -39,8 +40,32 @@ impl Compare {
         Self {
             trial: Arc::new(a.solution.trial(None).expect("same tree")),
             tuning,
+            river: None,
             stop: Arc::default(),
             view: View::Choose,
+        }
+    }
+
+    fn change_river(&mut self, first: &Answer) {
+        use wsolver::table::streets::Sizes;
+        let river = if matches!(first.info.river, River::Forced | River::Cached) {
+            River::Single
+        } else {
+            River::Forced
+        };
+        let menu = Sizes {
+            turn: first.turn_sizes.levels(2),
+            river: river.levels(first.turn_sizes),
+            ..Sizes::default()
+        };
+        match first.solution.trial(Some(&menu)) {
+            Ok(trial) => {
+                self.river = Some(river);
+                self.trial = Arc::new(trial);
+                self.tuning = first.tuning;
+                self.view = View::Choose;
+            }
+            Err(e) => self.view = View::Error(e.into()),
         }
     }
 
@@ -97,20 +122,35 @@ impl Compare {
             View::Running(_) => {
                 panel(ui, area);
                 let status = format!(
-                    "Training {} with the same hands and bets…",
+                    "Training {} from the same private hands…",
                     self.tuning.label()
                 );
                 heading(ui, area.left_center() + vec2(26., 0.), &status, 18., MINT);
                 readout(ui, area, "comparison job", || status.clone());
             }
             View::Report(r) => {
-                if button(ui, slot, "Another method", None) {
+                if button(
+                    ui,
+                    slot,
+                    if self.river.is_some() {
+                        "Compare again"
+                    } else {
+                        "Another method"
+                    },
+                    None,
+                ) {
                     self.view = View::Choose;
                     ui.ctx().request_discard("Pick another method");
                     return false;
                 }
                 let top = area.with_max_y(area.top() + (area.height() * 0.29).clamp(138., 181.));
-                first.info.top(ui, top, Some(&first.reading));
+                if self.river.is_some() {
+                    first
+                        .info
+                        .cards(ui, top, Some(&first.reading), "Only river bets change");
+                } else {
+                    first.info.top(ui, top, Some(&first.reading));
+                }
                 let b = area.with_min_y(top.bottom() + 12.);
                 let a = 100. * first.solution.evaluation().gap() / f64::from(first.info.chips.pot);
                 let root = first.solution.plan().tree().root();
@@ -146,7 +186,11 @@ impl Compare {
                     let quality = format!("Gap {gap:.5}% of pot");
                     heading(ui, point(0., 10.), title, 19., color);
                     right(ui, point(1., 10.), &quality, 16., TEXT);
-                    let detail = format!("{got} of {limit} rounds");
+                    let mut detail = format!("{got} of {limit} rounds");
+                    if let Some(river) = self.river {
+                        let menu = if side == 0 { first.info.river } else { river };
+                        detail += &format!("    ·    {}", menu.label());
+                    }
                     label(ui, point(0., 40.), &detail, 15., MUTED);
                     let mut speech = format!("{title}. {quality}. {detail}.");
                     label(ui, point(0., 78.), "Move", 14., MUTED);
@@ -185,9 +229,24 @@ impl Compare {
                 }
             }
             View::Choose | View::Error(_) => {
+                let switch = rect(slot.left() - 187., head.top(), 178., head.height());
+                let name = if self.river.is_some() {
+                    "Change method"
+                } else {
+                    "Change river"
+                };
+                if button(ui, switch, name, None) {
+                    if self.river.is_some() {
+                        *self = Self::new(first)
+                    } else {
+                        self.change_river(first)
+                    }
+                    ui.ctx().request_discard("Switch comparison");
+                    return false;
+                }
                 self.choose(ui, area, first);
                 if self.trial.bytes() <= self.tuning.bytes()
-                    && self.tuning.index != first.tuning.index
+                    && (self.river.is_some() || self.tuning.index != first.tuning.index)
                     && (button(ui, slot, "Run comparison", Some(MINT)) || key(ui, Key::S))
                 {
                     self.run(ui.ctx(), first);
@@ -207,31 +266,60 @@ impl Compare {
             first.rounds()
         );
         heading(ui, put(11.), &source, 19., MINT);
-        let note = "Pick a second method. It starts from scratch with the same cards, bet sizes, round limit and stopping rule.";
-        paragraph(ui, b.with_min_y(put(37.).y), note, TEXT);
-        let w = (b.width() + 8.) / 3.;
-        let h = ((b.height() - 198.) / 3.).min(98.);
-        for (j, &(_, name, _)) in METHODS.iter().enumerate() {
-            let tile = rect(
-                b.left() + (j % 3) as f32 * w,
-                b.top() + 85. + (j / 3) as f32 * h,
-                w - 8.,
-                h - 9.,
-            );
-            if j == first.tuning.index {
-                ui.painter().rect_filled(tile, 9, WELL);
-                ui.painter().text(
-                    tile.center(),
-                    Align2::CENTER_CENTER,
-                    format!("{name}   ·   Current"),
-                    bold(16.),
-                    MUTED,
-                );
-            } else if button(ui, tile, name, (j == self.tuning.index).then_some(GOLD)) {
-                self.tuning.index = j;
-                ui.ctx().request_discard("Select second method");
+        let note = if let Some(river) = self.river {
+            let note = "Keep the same turn bets and method. Change only what the players can do on the river.";
+            paragraph(ui, b.with_min_y(put(37.).y), note, TEXT);
+            let h = ((b.height() - 198.) / 2.).min(121.);
+            for (index, kind, menu, tint) in [
+                (0, "Current river", first.info.river, MINT),
+                (1, "Second river", river, GOLD),
+            ] {
+                let y = 85. + index as f32 * h;
+                let field = rect(b.left(), b.top() + y, b.width(), h - 10.);
+                ui.painter().rect_filled(field, 9, WELL);
+                let detail = if let River::Custom(menu) = menu {
+                    menu.summary(2)
+                } else if menu == River::Same {
+                    first.info.menu.clone()
+                } else {
+                    menu.label().to_owned()
+                };
+                heading(ui, field.left_center() + vec2(20., 0.), kind, 17., tint);
+                label(ui, field.left_center() + vec2(186., 0.), &detail, 16., TEXT);
+                readout(ui, field, ("alternate river", index), || {
+                    format!("{kind}. {detail}")
+                });
             }
-        }
+            note
+        } else {
+            let note = "Pick a second method. It starts from scratch with the same cards, bet sizes, round limit and stopping rule.";
+            paragraph(ui, b.with_min_y(put(37.).y), note, TEXT);
+            let w = (b.width() + 8.) / 3.;
+            let h = ((b.height() - 198.) / 3.).min(98.);
+            for (j, &(_, name, _)) in METHODS.iter().enumerate() {
+                let tile = rect(
+                    b.left() + (j % 3) as f32 * w,
+                    b.top() + 85. + (j / 3) as f32 * h,
+                    w - 8.,
+                    h - 9.,
+                );
+                if j == first.tuning.index {
+                    ui.painter().rect_filled(tile, 9, WELL);
+                    ui.painter().text(
+                        tile.center(),
+                        Align2::CENTER_CENTER,
+                        format!("{name}   ·   Current"),
+                        bold(16.),
+                        MUTED,
+                    );
+                } else if button(ui, tile, name, (j == self.tuning.index).then_some(GOLD)) {
+                    self.tuning.index = j;
+                    ui.ctx().request_discard("Select second method");
+                }
+            }
+
+            note
+        };
         let t = self.tuning;
         let needed = self.trial.bytes() as f64 / 1048576.;
         let fits = self.trial.bytes() <= t.bytes();

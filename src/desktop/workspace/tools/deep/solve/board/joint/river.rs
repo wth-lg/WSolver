@@ -20,7 +20,7 @@ impl River {
             Self::Cached => "River checks through    ·    Cached",
         }
     }
-    fn levels(self, turn: sizes::Menu) -> Vec<Level> {
+    pub(super) fn levels(self, turn: sizes::Menu) -> Vec<Level> {
         match self {
             Self::Custom(menu) => menu.levels(2),
             Self::Same => turn.levels(2),

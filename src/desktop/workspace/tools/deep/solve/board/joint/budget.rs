@@ -6,6 +6,15 @@ fn mib(bytes: usize) -> String {
 
 impl Info {
     pub(super) fn top(&self, ui: &Ui, area: Rect, reading: Option<&wsolver::table::turn::Reading>) {
+        self.cards(ui, area, reading, self.river.label());
+    }
+    pub(super) fn cards(
+        &self,
+        ui: &Ui,
+        area: Rect,
+        reading: Option<&wsolver::table::turn::Reading>,
+        later: &str,
+    ) {
         let river = reading.and_then(|r| r.decision().card);
         let street = if river.is_some() { "River" } else { "Turn" };
         ui.painter().rect_filled(area, 14, rgb(16, 51, 52));
@@ -44,7 +53,7 @@ impl Info {
             || "The river is still hidden".to_string(),
             |r| format!("{} bb left to play", r.left()),
         );
-        let later = self.river.label();
+
         heading(ui, pos2(x, b.center().y - 29.), &pot, 23., TEXT);
         label(ui, pos2(x, b.center().y + 2.), &note, 16., MINT);
         label(ui, pos2(x, b.center().y + 31.), later, 15., TEXT);
