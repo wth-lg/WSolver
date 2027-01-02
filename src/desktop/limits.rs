@@ -446,7 +446,12 @@ impl Draft {
         {
             changed |= super::field(
                 ui,
-                rect(x + i as f32 * 246., y + 96., 228., 37.),
+                rect(
+                    x + i as f32 * 246.,
+                    y + 96.,
+                    if i == 2 { 116. } else { 228. },
+                    37.,
+                ),
                 title,
                 value,
                 false,
@@ -456,6 +461,23 @@ impl Draft {
                     .accesskit_node_builder(ui.make_persistent_id(title), |node| {
                         node.set_label(title);
                     });
+            }
+        }
+        let local = ceiling.to_string();
+        let selected = self.memory == local;
+        if button(
+            ui,
+            rect(x + 616., y + 96., 104., 37.),
+            &format!("Use {} GiB", ceiling / 1024),
+            selected.then_some(MINT),
+        ) && !selected
+        {
+            self.memory = local;
+            changed = true;
+            ui.ctx().request_discard("Set the local memory allowance");
+            if matches!(&self.preview, Preview::Done(_)) && blocked.is_none() && !pending {
+                self.preview = Preview::Idle;
+                return self.limits().ok().map(Action::Estimate);
             }
         }
         let expanded = self.memory.len() <= fields::INLINE_BYTES
