@@ -12,13 +12,20 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.85.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.86.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 through 0.85 share eight newer slots.
-For studies using any method besides Stock, open 0.76 through 0.85.
+can resume it. Versions 0.75 through 0.86 share eight newer slots.
+For studies using any method besides Stock, open 0.76 through 0.86.
 
 ## Mac quick start
+
+**Would you bet now if an ace might come next?** Press **⌘K** and
+open **Flop lab → 4-bet pot → Check memory**. Choose **8 · Quick →
+Solve all three** and [follow K♣ Q♦ to the river](docs/flop-lab.md).
+Check how much the answer changes [as the solver learns](docs/flop-methods.md).
+A short run is a first look. Local solves can use up to 8 GiB of
+solver arrays. Leave space for the app and macOS.
 
 **What changes when the pot gets bigger?** Open **Turn lab → Open
 4-bet pot → Solve both**. With K♣ Q♦, try checking first. Then play the
@@ -571,7 +578,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.85.0, build 89).
+The script builds and verifies `target/WSolver.app` (0.86.0, build 90).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
