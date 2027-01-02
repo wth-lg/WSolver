@@ -149,6 +149,13 @@ impl Layout {
             river,
         } = self;
         let pay = super::prices::outcomes(&tree)?;
+        let exits = rows
+            .iter()
+            .flatten()
+            .filter(|r| !r.river())
+            .flat_map(|r| r.children.clone())
+            .filter(|&j| rows[j].as_ref().is_none_or(Choice::river))
+            .collect();
         Ok(Plan {
             cards,
             chips,
@@ -157,6 +164,7 @@ impl Layout {
             river,
             rows,
             pay,
+            exits,
             cache: None,
         })
     }
@@ -177,6 +185,7 @@ pub struct Plan {
     pub(super) tree: Tree,
     pub(super) chips: Chips,
     pub(super) rows: Vec<Option<Choice>>,
+    pub(super) exits: Vec<usize>,
     pub(super) cache: Option<super::checkdown::Cache>,
     pub(super) pay: [Vec<super::prices::Pay>; 2],
     pub(super) turn: usize,
