@@ -6,15 +6,30 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Per seat, after canonicalization and public blockers.
 pub const MAX_HANDS: usize = 1024;
-/// Maximum ordered deals after public and private blockers.
+/// Standard maximum after public and private blockers. See [Scope::Local].
 pub const MAX_WORLDS: usize = 1 << 20;
 const STACK: usize = 2 << 20;
+const LOCAL_BYTES: usize = crate::MAX_SOLVE_MIB << 20;
+
+// Even at the local ceiling, u32 indexes cover all legal worlds.
+const _: () =
+    assert!(LOCAL_BYTES / (size_of::<World>() + 2 * size_of::<u32>()) < u32::MAX as usize);
+
+/// Choose how a single deal plan is bounded. Both paths preserve all runouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// The free functions [shape] and [exact] enforce [MAX_WORLDS].
+    Standard,
+    /// Admit a larger plan if the build fits the local byte ceiling.
+    /// Training and analysis should also account for the retained plan.
+    Local,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// Workers in a private pool, from 1 to 16.
     pub threads: usize,
-    /// Limit on [Estimate::build_bytes]. The world cap always applies.
+    /// Limit on [Estimate::build_bytes]. Both scopes honor this limit.
     pub max_bytes: usize,
 }
 
@@ -118,7 +133,7 @@ fn parse(board: &str, ranges: [&str; 2], threads: usize) -> Result<Input, String
     let live = if refine { compatible(&hands) } else { pairs };
     let world_bound = live * runouts_per_pair;
     // Wide inputs keep the list of compatible hands only while dealing.
-    // There are at most 639 such pairs on a flop or 26,214 on a turn.
+    // The list has at most MAX_HANDS squared entries.
     let pair_bytes = if refine {
         live * size_of::<[u16; 2]>()
     } else {
@@ -295,8 +310,14 @@ fn support(
 }
 
 impl Estimate {
-    fn check_worlds(self) -> Result<(), String> {
-        if self.world_bound > MAX_WORLDS {
+    fn check_worlds(self, scope: Scope) -> Result<(), String> {
+        if scope == Scope::Local && self.build_bytes > LOCAL_BYTES {
+            return Err(format!(
+                "Omaha deal plan needs up to {} bytes, above the local limit.",
+                self.build_bytes
+            ));
+        }
+        if scope == Scope::Standard && self.world_bound > MAX_WORLDS {
             return Err(format!(
                 "Up to {} worlds exceed {MAX_WORLDS}. Narrow the ranges.",
                 self.world_bound
@@ -385,12 +406,22 @@ pub fn shape(
     threads: usize,
     cancel: &AtomicBool,
 ) -> Result<Option<Shape>, String> {
+    Scope::Standard.shape(board, ranges, threads, cancel)
+}
+
+fn shape_in(
+    scope: Scope,
+    board: &str,
+    ranges: [&str; 2],
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<Shape>, String> {
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
     let input = parse(board, ranges, threads)?;
     let e = input.estimate;
-    e.check_worlds()?;
+    e.check_worlds(scope)?;
     let oop = input.slots(Seat::Oop);
     let ip = input.slots(Seat::Ip);
     let Some(info) = support(&oop, &ip, e.runouts_per_pair, None, cancel)? else {
@@ -425,13 +456,23 @@ pub fn exact(
     options: Options,
     cancel: &AtomicBool,
 ) -> Result<Option<Plan>, String> {
+    Scope::Standard.exact(board, ranges, options, cancel)
+}
+
+fn exact_in(
+    scope: Scope,
+    board: &str,
+    ranges: [&str; 2],
+    options: Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Plan>, String> {
     let cancelled = || cancel.load(Ordering::Relaxed);
     if cancelled() {
         return Ok(None);
     }
     let input = parse(board, ranges, options.threads)?;
     let e = input.estimate;
-    e.check_worlds()?;
+    e.check_worlds(scope)?;
     if e.build_bytes > options.max_bytes {
         return Err(format!(
             "Omaha deal plan needs up to {} bytes, budget is {}.",
@@ -507,9 +548,33 @@ pub fn exact(
 
     debug_assert_eq!(worlds.len(), support.worlds);
     Ok((!cancelled()).then_some(Plan {
+        scope,
         start: input.start,
         hands: input.hands,
         worlds,
         members,
     }))
+}
+
+impl Scope {
+    /// Like [shape], applying the selected limit before counting visible groups.
+    pub fn shape(
+        self,
+        board: &str,
+        ranges: [&str; 2],
+        threads: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Shape>, String> {
+        shape_in(self, board, ranges, threads, cancel)
+    }
+    /// Like [exact], applying the selected limit before ranking or allocating the deal arrays.
+    pub fn exact(
+        self,
+        board: &str,
+        ranges: [&str; 2],
+        options: Options,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Plan>, String> {
+        exact_in(self, board, ranges, options, cancel)
+    }
 }

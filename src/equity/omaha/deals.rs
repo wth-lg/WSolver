@@ -12,7 +12,7 @@
 //! 40 possible rivers from a turn, or one outcome on a fixed river.
 
 mod build;
-pub use build::{Estimate, MAX_HANDS, MAX_WORLDS, Options, Shape, estimate, exact, shape};
+pub use build::{Estimate, MAX_HANDS, MAX_WORLDS, Options, Scope, Shape, estimate, exact, shape};
 
 use super::Combo;
 use chop_solver::cards::Card;
@@ -95,6 +95,7 @@ pub struct Group<'a> {
 }
 
 pub struct Plan {
+    scope: Scope,
     hands: [Box<[Combo]>; 2],
     worlds: Vec<World>,
     members: [Vec<u32>; 2],
@@ -102,6 +103,9 @@ pub struct Plan {
 }
 
 impl Plan {
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
     pub fn start(&self) -> Street {
         self.start
     }
