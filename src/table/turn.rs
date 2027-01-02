@@ -127,6 +127,7 @@ impl Folded {
 /// Both live hands are coupled by their own blockers and any folded
 /// cards. Multiplying two marginal probabilities would lose this dependence.
 pub struct Chance {
+    players: usize,
     board: [Card; 4],
     seats: [usize; 2],
     hands: [Vec<Hand>; 2],
@@ -219,6 +220,7 @@ impl Chance {
             }
         }
         Ok(Some(Self {
+            players: ranges.len(),
             board,
             seats,
             hands,

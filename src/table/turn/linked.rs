@@ -1,6 +1,6 @@
-use super::Plan;
 use super::{AtomicBool, Card, Chance, Chips, ThreadPool};
 use super::{Cost, plan::Layout};
+use super::{Plan, Runouts};
 use crate::table::streets::{Level, Sizes};
 use crate::table::{external::board::Board, streets::Street};
 use std::sync::Arc;
@@ -114,9 +114,8 @@ impl Linked<'_> {
         let cost = layout.cost(&chance);
         Ok(Some(Prepared {
             chips: self.chips,
-            players: self.source.line().game().stacks.len(),
             turn: self.source.sizes().turn.clone(),
-            chance,
+            cards: StartingCards::New(Box::new(chance)),
             layout,
             cost,
         }))
@@ -142,11 +141,49 @@ impl Linked<'_> {
 /// and betting tree on which the budget was calculated.
 pub struct Prepared {
     chips: Chips,
-    players: usize,
     turn: Vec<Level>,
-    chance: Chance,
+    cards: StartingCards,
     layout: Layout,
     cost: Cost,
+}
+
+enum StartingCards {
+    New(Box<Chance>),
+    Shared(Arc<Runouts>),
+}
+
+impl Plan {
+    /// Edit bets while keeping the initial ranges, earlier folds, hand
+    /// ranks and removal matrices. Menus use the original table seats.
+    /// The new budget assumes that the old policy is released before
+    /// training. Use Solution::trial to train and keep both results.
+    pub fn prepare_again(
+        &self,
+        turn: Vec<Level>,
+        river: Vec<Level>,
+        cache: bool,
+    ) -> Result<Prepared, &'static str> {
+        let chance = self.cards.chance();
+        let sizes = Sizes {
+            turn: turn.clone(),
+            river,
+            ..Sizes::default()
+        }
+        .last_two(chance.players, chance.seats())?;
+        let layout = Layout::new(chance, self.chips, &sizes)?;
+        let cost = if cache {
+            layout.cached_cost(chance)?
+        } else {
+            layout.cost(chance)
+        };
+        Ok(Prepared {
+            chips: self.chips,
+            turn,
+            cards: StartingCards::Shared(Arc::clone(&self.cards)),
+            layout,
+            cost,
+        })
+    }
 }
 
 impl Prepared {
@@ -169,12 +206,12 @@ impl Prepared {
             river,
             ..Sizes::default()
         }
-        .last_two(self.players, self.chance.seats())?;
-        let layout = Layout::new(&self.chance, self.chips, &sizes)?;
+        .last_two(self.chance().players, self.chance().seats())?;
+        let layout = Layout::new(self.chance(), self.chips, &sizes)?;
         let cost = if cache {
-            layout.cached_cost(&self.chance)?
+            layout.cached_cost(self.chance())?
         } else {
-            layout.cost(&self.chance)
+            layout.cost(self.chance())
         };
         self.turn = turn;
         self.layout = layout;
@@ -186,9 +223,9 @@ impl Prepared {
     /// always clears this selection, including for another empty menu.
     pub fn cache_checkdown(&mut self, enabled: bool) -> Result<Cost, &'static str> {
         self.cost = if enabled {
-            self.layout.cached_cost(&self.chance)?
+            self.layout.cached_cost(self.chance())?
         } else {
-            self.layout.cost(&self.chance)
+            self.layout.cost(self.chance())
         };
         Ok(self.cost)
     }
@@ -197,7 +234,10 @@ impl Prepared {
         self.cost
     }
     pub fn chance(&self) -> &Chance {
-        &self.chance
+        match &self.cards {
+            StartingCards::New(q) => q,
+            StartingCards::Shared(r) => r.chance(),
+        }
     }
 
     pub fn build(
@@ -212,10 +252,16 @@ impl Prepared {
         if self.cost.bytes() > limit {
             return Err("This turn and river need more memory. Try fewer bet sizes or raises.");
         }
-        let Some(cards) = self.chance.runouts(self.cost.matrices, pool, stop)? else {
-            return Ok(None);
+        let cards = match self.cards {
+            StartingCards::Shared(r) => r,
+            StartingCards::New(q) => {
+                let Some(cards) = q.runouts(self.cost.matrices, pool, stop)? else {
+                    return Ok(None);
+                };
+                Arc::new(cards)
+            }
         };
-        let plan = self.layout.finish(Arc::new(cards))?;
+        let plan = self.layout.finish(cards)?;
         if self.cost.checkdown > 0 {
             plan.cache_checkdown(self.cost.checkdown, pool, stop)
         } else {
