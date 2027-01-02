@@ -135,6 +135,7 @@ impl Solve {
         a: Rect,
         mut d: FlopStudy,
         p: &Arc<Prepared>,
+        resources: &mut bool,
     ) -> bool {
         let row = |y: f32, h: f32| rect(a.left(), a.bottom() - y, a.width(), h);
         let rounds = self.long.unwrap_or(32);
@@ -166,7 +167,11 @@ impl Solve {
             label(
                 ui,
                 row(83., 27.).left_center(),
-                "DCFR+  ·  8 workers  ·  Compact history",
+                format!(
+                    "DCFR+  ·  {}  ·  {} history",
+                    resources::workers(&d),
+                    resources::precision(&d)
+                ),
                 14.,
                 MUTED,
             );
@@ -176,6 +181,13 @@ impl Solve {
         if button(ui, foot.with_max_x(x - 5.), "Change pot", None) || key(ui, Key::Escape) {
             self.error = None;
             return true;
+        }
+        if !resources::fits(&d, p) {
+            if button(ui, foot.with_min_x(x + 5.), "Adjust limit", Some(GOLD)) {
+                *resources = true;
+                ui.ctx().request_discard("Review the allowance");
+            }
+            return false;
         }
         if button(ui, foot.with_min_x(x + 5.), "Solve all three", Some(MINT)) || key(ui, Key::S) {
             self.error = None;
