@@ -1,3 +1,4 @@
+mod range;
 use super::super::{
     class_index, combo_index,
     result::{percent, price},
@@ -8,6 +9,8 @@ use crate::desktop::{
     workspace::tools::table::hands::{Grid, action_color},
 };
 use chop_solver::equity::combo_cards;
+pub(super) use range::Range;
+use std::sync::Arc;
 use wsolver::table::external::board::{Analysis, Policy};
 
 #[derive(Default)]
@@ -24,6 +27,7 @@ pub(super) enum Change {
 }
 
 pub(super) struct Chart {
+    source: Arc<Range>,
     bands: Option<bands::Bands>,
     filtering: bool,
     which: usize,
@@ -92,11 +96,11 @@ fn legend(ui: &Ui, g: Rect, actions: &[Move]) -> String {
 }
 
 impl Chart {
-    pub(super) fn new(p: &Analysis, hand: [Card; 2]) -> Self {
-        Self::select(p, hand, None, 0)
+    pub(super) fn new(p: Range, hand: [Card; 2]) -> Self {
+        Self::select(Arc::new(p), hand, None, 0)
     }
 
-    fn select(p: &Analysis, hand: [Card; 2], bands: Option<bands::Bands>, which: usize) -> Self {
+    fn select(p: Arc<Range>, hand: [Card; 2], bands: Option<bands::Bands>, which: usize) -> Self {
         let mut groups = (0..169).map(|_| Row::default()).collect::<Vec<_>>();
         let mut total = 0;
         let mut keep = [false; 1326];
@@ -105,16 +109,16 @@ impl Chart {
                 keep[id] = true;
             }
         }
-        for (h, v) in p.hands() {
+        for (h, weight) in p.hands() {
             if which != 0 && !keep[h] {
                 continue;
             }
             let row = &mut groups[class_index(h).unwrap()];
             row.hands.push(h);
-            row.mass += v.probability;
+            row.mass += weight;
             row.freq.resize(p.actions.len(), 0.);
-            for (sum, &x) in row.freq.iter_mut().zip(v.strategy()) {
-                *sum += v.probability * x;
+            for (sum, &[x, _]) in row.freq.iter_mut().zip(p.moves(h)) {
+                *sum += weight * x;
             }
             total += 1;
         }
@@ -123,11 +127,7 @@ impl Chart {
                 *v /= row.mass;
             }
             row.hands.sort_unstable_by(|&a, &b| {
-                p.hand(b)
-                    .unwrap()
-                    .probability
-                    .total_cmp(&p.hand(a).unwrap().probability)
-                    .then_with(|| b.cmp(&a))
+                p.weight(b).total_cmp(&p.weight(a)).then_with(|| b.cmp(&a))
             });
         }
         let id = combo_index(hand[0], hand[1]);
@@ -146,6 +146,7 @@ impl Chart {
             .position(|&h| h == id)
             .unwrap_or(0);
         Self {
+            source: p,
             groups,
             class,
             chosen,
@@ -163,9 +164,8 @@ impl Chart {
         head: Rect,
         area: Rect,
         hand: &mut [Card; 2],
-        policy: &Policy,
-        p: &Analysis,
     ) -> Option<Change> {
+        let p = &self.source;
         if self.filtering {
             if let Some(choice) = self
                 .bands
@@ -179,7 +179,7 @@ impl Chart {
                         .get(self.chosen)
                         .map(|&h| combo_cards(h))
                         .unwrap_or(*hand);
-                    *self = Self::select(p, cards, self.bands.take(), i);
+                    *self = Self::select(p.clone(), cards, self.bands.take(), i);
                 }
                 self.filtering = false;
                 ui.ctx().request_discard("Review the selected hands");
@@ -220,9 +220,9 @@ impl Chart {
         }
         let total = format!("{} two-card hands", self.total);
         let key_text = legend(ui, g, &p.actions);
-        let board = policy.board();
+
         let dx = if self.which > 0 { 45. } else { 52. };
-        for (i, &c) in board.cards().iter().enumerate() {
+        for (i, &c) in p.cards.iter().enumerate() {
             card_badge(
                 ui,
                 rect(
@@ -265,7 +265,7 @@ impl Chart {
         let weight = format!("{} of the range", percent(row.mass));
         heading(ui, at(13.), &title, 22., TEXT);
         right(ui, b.right_top() + vec2(0., 12.), &weight, 15., MINT);
-        let who = seat(board.line().game().stacks.len(), p.seat);
+        let who = p.who;
         let sets = format!("{who}    ·    {count} available");
         label(ui, at(48.), &sets, 15., MUTED);
         let filter = rect(b.right() - 147., b.top() + 31., 147., 34.);
@@ -276,8 +276,7 @@ impl Chart {
             (self.which != 0).then_some(BLUE),
         ) || key(ui, Key::F)
         {
-            self.bands
-                .get_or_insert_with(|| bands::Bands::new(p, policy));
+            self.bands.get_or_insert_with(|| bands::Bands::new(p));
             self.filtering = true;
             ui.ctx().request_discard("View made hands and draws");
             return None;
@@ -296,7 +295,7 @@ impl Chart {
             || {
                 format!(
                     "{total}. {title}. {weight}. {sets}. Board {}. Bars from left to right. {key_text}. {explain}",
-                    card_names(board.cards())
+                    card_names(&p.cards)
                 )
             },
         );
@@ -345,16 +344,16 @@ impl Chart {
         }
         let id = row.hands[self.chosen];
         let cards = combo_cards(id);
-        let v = p.hand(id).unwrap();
-        let (i, &freq) = v
-            .strategy()
+        let weight = p.weight(id);
+        let (i, &[freq, net]) = p
+            .moves(id)
             .iter()
             .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
+            .max_by(|a, b| a.1[0].total_cmp(&b.1[0]))
             .unwrap();
-        let action = prices::name(board.tree().node(p.index).unwrap(), p.actions[i]);
+        let action = &p.names[i];
         let common = format!("{action}    ·    {}", percent(freq));
-        let value = format!("{} bb net", price(v.price(i).unwrap().ticks / 2.));
+        let value = format!("{} bb net", price(net));
         heading(
             ui,
             b.left_bottom() - vec2(0., 68.),
@@ -363,9 +362,9 @@ impl Chart {
             action_color(&p.actions, p.actions[i]),
         );
         label(ui, b.left_bottom() - vec2(0., 33.), &value, 14., TEXT);
-        let rare = v.probability < prices::RARE;
+        let rare = weight < prices::RARE;
         let rarity = if rare { "Rare hand" } else { "This hand" };
-        let share = format!("{rarity}    ·    {}", percent(v.probability));
+        let share = format!("{rarity}    ·    {}", percent(weight));
         right(
             ui,
             b.right_bottom() - vec2(0., 33.),
