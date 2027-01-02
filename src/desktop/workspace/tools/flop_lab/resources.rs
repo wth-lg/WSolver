@@ -29,7 +29,7 @@ pub(super) fn buttons<T: Copy + PartialEq>(
         }
     }
 }
-pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &Prepared) -> bool {
+pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &mut Arc<Prepared>) -> bool {
     let row = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
     let label_at = |ui: &mut Ui, y, text| label(ui, row(y, 23.).left_center(), text, 15., MUTED);
     heading(ui, row(0., 27.).left_center(), "Resources", 21., TEXT);
@@ -96,16 +96,64 @@ pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &Prepared) -> boo
         ],
         &mut d.workers,
     );
-    let note = if !good && minimum > 16384 {
+    let plan = p.budget();
+    let mut storage = String::new();
+    if plan.folds != 0 {
+        let cost = |shared| plan.storage_bytes(shared, d.compact).div_ceil(1 << 20);
+        let direct = format!("Direct rows   ·   {} MiB", cost(false));
+        let shared = format!("Shared weights   ·   {} MiB", cost(true));
+        let mut selected = plan.indexed;
+        buttons(
+            ui,
+            row(287., 37.),
+            &[(false, direct.as_str()), (true, shared.as_str())],
+            &mut selected,
+        );
+        if selected != plan.indexed
+            && let Some(next) = Arc::get_mut(p)
+        {
+            next.share_weights(selected);
+            d.shared_weights = Some(selected);
+        }
+        storage = format!(
+            " {direct}. {shared}. Selected {}.",
+            if p.budget().indexed {
+                "shared weights"
+            } else {
+                "direct rows"
+            }
+        );
+    }
+    let note = if !good
+        && !plan.indexed
+        && plan.storage_bytes(true, d.compact) <= d.memory_mib << 20
+    {
+        "Over your limit. Shared weights fit with exactly the same cards and ranges."
+    } else if !good && minimum > 16384 {
         "This estimate exceeds the largest preset. Try compact history, fewer turns or a smaller bet menu."
     } else if !good {
         "Over your limit. Use the rounded estimate or choose a preset. Compact history needs less space. Allow extra room for the app and macOS."
+    } else if plan.folds != 0 {
+        "Both use the same exact fold weights. Direct rows can be faster. The limit covers training arrays. Allow extra room for the app."
     } else {
         "Use sets the smallest whole MiB limit that fits. This limit applies to training. Leave extra room for the app and macOS."
     };
-    paragraph(ui, row(298., 105.), note, if good { MUTED } else { CORAL });
+    paragraph(
+        ui,
+        if plan.folds == 0 {
+            row(298., 105.)
+        } else {
+            row(333., 68.)
+        },
+        note,
+        if good { MUTED } else { CORAL },
+    );
     readout(ui, a, "resource choices", || {
-        format!("{usage}. {} history. {}. {note}", precision(d), workers(d))
+        format!(
+            "{usage}. {} history. {}.{storage} {note}",
+            precision(d),
+            workers(d)
+        )
     });
     button(
         ui,
