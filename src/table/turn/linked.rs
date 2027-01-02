@@ -113,6 +113,9 @@ impl Linked<'_> {
         let layout = Layout::new(&chance, self.chips, &sizes)?;
         let cost = layout.cost(&chance);
         Ok(Some(Prepared {
+            chips: self.chips,
+            players: self.source.line().game().stacks.len(),
+            turn: self.source.sizes().turn.clone(),
             chance,
             layout,
             cost,
@@ -138,12 +141,31 @@ impl Linked<'_> {
 /// A fully specified joint game. Reuse the exact initial distribution
 /// and betting tree on which the budget was calculated.
 pub struct Prepared {
+    chips: Chips,
+    players: usize,
+    turn: Vec<Level>,
     chance: Chance,
     layout: Layout,
     cost: Cost,
 }
 
 impl Prepared {
+    /// Replace only the final betting menu, in original seat order.
+    /// A bad edit leaves the previous budget and betting tree intact.
+    pub fn set_river(&mut self, river: Vec<Level>) -> Result<Cost, &'static str> {
+        let sizes = Sizes {
+            turn: self.turn.clone(),
+            river,
+            ..Sizes::default()
+        }
+        .last_two(self.players, self.chance.seats())?;
+        let layout = Layout::new(&self.chance, self.chips, &sizes)?;
+        let cost = layout.cost(&self.chance);
+        self.layout = layout;
+        self.cost = cost;
+        Ok(cost)
+    }
+
     pub fn cost(&self) -> Cost {
         self.cost
     }
