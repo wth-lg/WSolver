@@ -262,6 +262,127 @@ fn support(
     }))
 }
 
+impl Estimate {
+    fn check_worlds(self) -> Result<(), String> {
+        if self.world_bound > MAX_WORLDS {
+            return Err(format!(
+                "Up to {} worlds exceed {MAX_WORLDS}. Narrow the ranges.",
+                self.world_bound
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+/// Exact cardinalities before ranking any five-card board. The private
+/// groups are ordered by seat then by street from flop to river.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape {
+    pub start: Street,
+    pub estimate: Estimate,
+    pub worlds: usize,
+    pub groups: [[usize; 3]; 2],
+    /// The deal plan retained by the training worker, excluding build scratch.
+    pub retained_bytes: usize,
+}
+
+/// A hole-card hand and a public prefix count once if at least one
+/// compatible opposing hand can produce that prefix. Keep one bit per
+/// river for each turn, then union across those opposing hands.
+fn visible(
+    start: Street,
+    dead: u64,
+    own: &[Slot],
+    other: &[Slot],
+    cancel: &AtomicBool,
+) -> Option<[usize; 3]> {
+    const DECK: u64 = (1 << 52) - 1;
+    let mut counts = [0; 3];
+    for hand in own {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut supported = false;
+        let mut next = 0u64;
+        let mut rivers = [0u64; 52];
+        for rival in other {
+            if hand.mask & rival.mask != 0 {
+                continue;
+            }
+            supported = true;
+            if start == Street::River {
+                break;
+            }
+            let available = DECK & !(dead | hand.mask | rival.mask);
+            next |= available;
+            if start == Street::Flop {
+                let mut turns = available;
+                while turns != 0 {
+                    let index = turns.trailing_zeros() as usize;
+                    rivers[index] |= available & !(1 << index);
+                    turns &= turns - 1;
+                }
+            }
+        }
+        if supported {
+            counts[0] += 1;
+            counts[1] += if start == Street::Flop {
+                next.count_ones() as usize
+            } else {
+                1
+            };
+            counts[2] += match start {
+                Street::Flop => rivers
+                    .into_iter()
+                    .map(|v| v.count_ones() as usize)
+                    .sum::<usize>(),
+                Street::Turn => next.count_ones() as usize,
+                Street::River => 1,
+            };
+        }
+    }
+    Some(counts)
+}
+
+/// Count legal ordered worlds and visible groups without building the
+/// deal arrays. Apply the same numeric and world limits as [exact].
+pub fn shape(
+    board: &str,
+    ranges: [&str; 2],
+    threads: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<Shape>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let input = parse(board, ranges, threads)?;
+    let e = input.estimate;
+    e.check_worlds()?;
+    let oop = input.slots(Seat::Oop);
+    let ip = input.slots(Seat::Ip);
+    let Some(info) = support(&oop, &ip, e.runouts_per_pair, cancel)? else {
+        return Ok(None);
+    };
+    let dead = mask(&input.board[..input.start as usize]);
+    let count = |own: &[Slot], other: &[Slot]| visible(input.start, dead, own, other, cancel);
+    let Some(a) = count(&oop, &ip) else {
+        return Ok(None);
+    };
+    let Some(b) = count(&ip, &oop) else {
+        return Ok(None);
+    };
+    let retained_bytes = e.retained_bytes
+        - (e.world_bound - info.worlds) * (size_of::<World>() + 2 * size_of::<u32>());
+    Ok(Some(Shape {
+        start: input.start,
+        estimate: e,
+        worlds: info.worlds,
+        groups: [a, b],
+        retained_bytes,
+    }))
+}
+
 /// Enumerate all legal ordered worlds. Each pair has mass proportional
 /// to the product of its frequencies, split equally among its runouts. Reject
 /// relative pair mass or final probability below normal f64 precision.
@@ -278,12 +399,7 @@ pub fn exact(
     }
     let input = parse(board, ranges, options.threads)?;
     let e = input.estimate;
-    if e.world_bound > MAX_WORLDS {
-        return Err(format!(
-            "Up to {} worlds exceed {MAX_WORLDS}. Narrow the ranges.",
-            e.world_bound
-        ));
-    }
+    e.check_worlds()?;
     if e.build_bytes > options.max_bytes {
         return Err(format!(
             "Omaha deal plan needs up to {} bytes, budget is {}.",
