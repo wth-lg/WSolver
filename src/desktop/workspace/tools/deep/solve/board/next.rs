@@ -82,6 +82,29 @@ impl Preview {
                 card_names(cards)
             )
         });
+        if turn
+            && live == 2
+            && board.line().game().stacks.len() <= 6
+            && let Some(c) = deal.card
+            && (button(
+                ui,
+                rect(top.right() - 181., top.top() + 15., 165., 42.),
+                "Turn + river",
+                None,
+            ) || key(ui, Key::T))
+        {
+            let next = previous
+                .fit
+                .advance(deal.index, c, self.budget.sizes.levels(2), 20000);
+            self.joint = Some(Box::new(joint::Session::new(
+                ui.ctx(),
+                next,
+                self.budget,
+                self.hand,
+            )));
+            ui.ctx().request_discard("Preview both streets");
+            return;
+        }
         let grid = b.with_min_y(top.bottom() + 16.);
         let mut used = cards.to_vec();
         used.extend(deal.card);
