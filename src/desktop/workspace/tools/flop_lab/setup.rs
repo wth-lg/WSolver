@@ -7,6 +7,7 @@ use wsolver::table::{
 
 #[derive(Default)]
 pub(super) struct View {
+    turns: Option<turns::Selection>,
     cards: Option<cards::Selection>,
     pub(super) revised: Option<felt::Snapshot>,
     saving: Option<local::Save>,
@@ -90,6 +91,22 @@ impl View {
             return false;
         }
         let d = &snap.setup;
+        if let Some(turns) = &mut self.turns {
+            if let Some(apply) = turns.show(ui, head, area, d) {
+                let turns = self.turns.take().unwrap();
+                ui.ctx().request_discard("Review allowed turns");
+                if apply {
+                    match turns.apply(d.clone()) {
+                        Ok(s) => {
+                            self.revised = Some(s);
+                            return true;
+                        }
+                        Err(e) => self.receipt = Some(Err(e)),
+                    }
+                }
+            }
+            return false;
+        }
         if let Some(cards) = &mut self.cards {
             if let Some(apply) = cards.show(ui, head, area, &d.turns) {
                 let cards = self.cards.take().unwrap();
@@ -107,6 +124,16 @@ impl View {
             return false;
         }
         heading(ui, head.left_center(), "Flop setup", 22., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 449., head.top(), 140., head.height()),
+            "Turn cards",
+            None,
+        ) || key(ui, Key::T)
+        {
+            self.turns = Some(turns::Selection::new(d));
+            ui.ctx().request_discard("Choose the possible turns");
+        }
         if button(
             ui,
             rect(head.right() - 301., head.top(), 140., head.height()),
