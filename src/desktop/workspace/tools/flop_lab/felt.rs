@@ -6,6 +6,7 @@ pub(super) struct Felt<'a> {
     pub board: &'a [u8],
     pub hand: Option<[u8; 2]>,
     pub pot: f64,
+    pub stage: Option<&'static str>,
     pub seats: [&'static str; 2],
     pub stacks: [f64; 2],
 }
@@ -36,6 +37,7 @@ impl Snapshot {
         Felt {
             board: &self.setup.source.board,
             hand: Some(hand),
+            stage: None,
             pot: f64::from(c.pot) / bb,
             seats: roles(&self.setup, self.seats),
             stacks: c.left.map(|x| f64::from(x) / bb),
@@ -49,6 +51,7 @@ pub(super) fn table(ui: &Ui, r: Rect, view: Felt<'_>) {
     let Felt {
         board,
         hand: hole,
+        stage,
         pot,
         seats: [actor, other],
         stacks: [mine, theirs],
@@ -107,7 +110,10 @@ pub(super) fn table(ui: &Ui, r: Rect, view: Felt<'_>) {
     }
     let size = (15. * h).min(17.);
     let rival = format!("{other}    ·    {theirs} bb");
-    let player = format!("You  ·  {actor}    ·    {mine} bb");
+    let player = format!(
+        "{}{actor}    ·    {mine} bb",
+        if stage.is_some() { "" } else { "You  ·  " }
+    );
     for (title, y, color) in [(&rival, -124., TEXT), (&player, 108., MINT)] {
         p.text(at(0., y), Align2::CENTER_CENTER, title, bold(size), color);
     }
@@ -176,20 +182,27 @@ pub(super) fn table(ui: &Ui, r: Rect, view: Felt<'_>) {
         p.text(
             at(0., 73.),
             Align2::CENTER_CENTER,
-            "Whole range",
+            stage.unwrap_or("Whole range"),
             bold(size),
             TEXT,
         );
-        "Showing the whole range. No private cards selected.".to_owned()
+        stage
+            .unwrap_or("Showing the whole range. No private cards selected.")
+            .to_owned()
     };
     let hidden = match board.len() {
         3 => "Turn and river unknown. ",
         4 => "River unknown. ",
         _ => "",
     };
+    let action = if stage.is_none() {
+        " to act with"
+    } else {
+        " has"
+    };
     readout(ui, r, "board and seat", || {
         format!(
-            "Board {}. {hidden}{detail} Pot {pot} bb. {actor} to act with {mine} bb. {other} has {theirs} bb.",
+            "Board {}. {hidden}{detail} Pot {pot} bb. {actor}{action} {mine} bb. {other} has {theirs} bb.",
             card_names(board)
         )
     });

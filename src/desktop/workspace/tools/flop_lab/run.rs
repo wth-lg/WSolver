@@ -2,6 +2,7 @@ use super::*;
 mod accuracy;
 mod practice;
 mod prices;
+mod walk;
 use crate::desktop::workspace::tools::deep::{GridChange, JointGrid, PracticeGroup};
 use chop_solver::equity::combo_index;
 use std::{sync::atomic::AtomicU32, time::Instant};
@@ -10,6 +11,7 @@ use wsolver::table::turn::{Progress, Reading, flop::Solution};
 #[derive(Default)]
 pub(super) struct Solve {
     long: Option<u32>,
+    walk: Option<walk::Walk>,
     accuracy: bool,
     grid: Option<JointGrid>,
     selected: Option<[u8; 2]>,
@@ -33,7 +35,7 @@ impl Drop for Active {
 }
 struct Output {
     fit: Arc<Solution>,
-    reading: Reading,
+    reading: Arc<Reading>,
     seconds: f32,
 }
 fn calculate(
@@ -65,7 +67,7 @@ fn calculate(
     };
     Ok(Some(Output {
         fit: Arc::new(s),
-        reading,
+        reading: Arc::new(reading),
         seconds: start.elapsed().as_secs_f32(),
     }))
 }
@@ -73,9 +75,38 @@ impl Solve {
     pub(super) fn range_only(&self) -> bool {
         self.prices.as_ref().is_some_and(|p| p.range)
     }
-    pub(super) fn browsing(&mut self, ui: &Ui, head: Rect, area: Rect, d: &mut FlopStudy) -> bool {
+    pub(super) fn browsing(
+        &mut self,
+        ui: &mut Ui,
+        head: Rect,
+        area: Rect,
+        d: &mut FlopStudy,
+    ) -> bool {
         if let Some(hand) = self.selected {
             d.source.example = hand;
+        }
+        if let Some(path) = &mut self.walk {
+            if path.show(ui, head, area) {
+                self.walk = None;
+                ui.ctx().request_discard("Close line");
+            }
+            return true;
+        }
+        if let Some(out) = &self.result
+            && self.grid.is_none()
+            && self.drill.is_none()
+            && self.prices.is_none()
+            && !self.accuracy
+            && (button(
+                ui,
+                head.with_min_x(head.right() - 174.),
+                "Explore line",
+                None,
+            ) || key(ui, Key::L))
+        {
+            self.walk = Some(walk::Walk::new(out, d));
+            ui.ctx().request_discard("Explore betting history");
+            return true;
         }
         let Some(grid) = &mut self.grid else {
             return false;
