@@ -3,6 +3,8 @@
 //! earlier decision against bets from a later street.
 #[path = "linked_board/compare.rs"]
 mod compare;
+#[path = "linked_board/joint.rs"]
+mod joint;
 #[path = "linked_board/practice.rs"]
 mod practice;
 use chop_solver::{
@@ -28,7 +30,7 @@ use wsolver::{
     },
 };
 
-const USAGE: &str = "Use demo [workers], duel [workers], copy [duel], open FILE [workers], compare, or practice [set [decision [FILE]]]. Use - to read standard input. Or compare [series seats [board number]].";
+const USAGE: &str = "Use joint, demo [workers], duel [workers], copy [duel], open FILE [workers], compare, or practice [set [decision [FILE]]]. Use - to read standard input. Or compare [series seats [board number]].";
 
 fn example() -> Result<BoardStudy, String> {
     let preflop = Study {
@@ -215,6 +217,11 @@ fn replay(study: &BoardStudy) -> Result<(), String> {
 
 fn main() -> Result<(), String> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "joint"
+    {
+        return joint::run(rest);
+    }
     if let [cmd, rest @ ..] = args.as_slice()
         && cmd == "compare"
     {
