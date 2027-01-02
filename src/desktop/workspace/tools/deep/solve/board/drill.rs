@@ -70,11 +70,21 @@ impl Study {
         let draws = self.prices.draws.clamp(1024, 8192);
         let set = self.set;
         let selected = group.clone();
-        let work = Work::start(move |stop| {
-            let filter = |h| selected.as_ref().is_none_or(|g| g.allowed[h]);
-            f.practice_matching(index, set, draws, stop, filter)?
-                .ok_or_else(|| "Practice stopped.".into())
-        });
+        let filter = move |h| selected.as_ref().is_none_or(|g| g.allowed[h]);
+        let work = if self.prices.range.complete() {
+            let first = f.plan().end() + 524_288 + u64::from(set) * 32_768;
+            let seed =
+                f.policy().board().line().stream().0 ^ first ^ (index as u64).rotate_left(32);
+            match self.prices.full_practice(seed, filter) {
+                Ok(set) => Work::Done(Box::new(set)),
+                Err(msg) => Work::Error(msg.into()),
+            }
+        } else {
+            Work::start(move |stop| {
+                f.practice_matching(index, set, draws, stop, filter)?
+                    .ok_or_else(|| "Practice stopped.".into())
+            })
+        };
         self.drill = Some(Round {
             group,
             work,
@@ -95,7 +105,7 @@ impl Study {
             "practice group",
             || title.clone(),
         );
-        let msg = if self.fit.policy().board().exact_river() {
+        let msg = if self.prices.range.complete() {
             "Drawing five hands and pricing all opposing hands…"
         } else {
             "Drawing five hands from this player’s range and checking each move on two sets of deals…"
@@ -134,6 +144,15 @@ pub(super) struct View<'a> {
     pub questions: &'a [Question],
     pub flops: Option<&'a [[Card; 3]]>,
     pub draws: u32,
+}
+
+impl View<'_> {
+    fn full(&self) -> bool {
+        self.questions
+            .first()
+            .and_then(|q| q.samples[0].as_ref())
+            .is_some_and(|v| v.complete())
+    }
 }
 
 impl Attempt {

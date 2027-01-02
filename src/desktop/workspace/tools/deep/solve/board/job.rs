@@ -70,6 +70,10 @@ impl Page {
             );
             let mut study = Study::price(Arc::new(fit), 0, draws, cancel)?;
             if practice {
+                if study.prices.range.complete() {
+                    study.new_set(None);
+                    return Ok(study);
+                }
                 report("Checking five practice hands before showing the prices".into());
                 let set = study
                     .fit
