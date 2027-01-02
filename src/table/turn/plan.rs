@@ -117,6 +117,14 @@ impl Layout {
         )
     }
 
+    pub(super) fn cached_cost(&self, chance: &Chance) -> Result<Cost, &'static str> {
+        if self.river != 0 {
+            return Err("Only cache showdowns when no river betting is allowed.");
+        }
+        let cache = super::checkdown::cache_bytes(chance);
+        Ok(Cost::count(&self.tree, chance, self.turn, Some(cache)))
+    }
+
     pub(super) fn finish(self, cards: Arc<Runouts>) -> Result<Plan, &'static str> {
         let Self {
             tree,

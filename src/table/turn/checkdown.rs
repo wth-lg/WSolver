@@ -6,6 +6,11 @@ use rayon::prelude::*;
 
 type Odds = [f64; 3];
 
+pub(super) fn cache_bytes(chance: &super::Chance) -> usize {
+    let [x, y] = chance.hands();
+    x.len() * y.len() * size_of::<Odds>() * 2
+}
+
 pub(super) struct Cache([Vec<Odds>; 2]);
 
 impl Cache {
@@ -49,8 +54,7 @@ impl Plan {
         if self.river != 0 {
             return Err("The river contains decisions. Keep the individual card strategies.");
         }
-        let [x, y] = self.cards.chance.hands();
-        Ok(x.len() * y.len() * size_of::<Odds>() * 2)
+        Ok(cache_bytes(&self.cards.chance))
     }
 
     /// Cache the forced runout before training. The original card tables are

@@ -166,6 +166,17 @@ impl Prepared {
         Ok(cost)
     }
 
+    /// Price and optionally enable a forced-river table. Calling set_river
+    /// always clears this selection, including for another empty menu.
+    pub fn cache_checkdown(&mut self, enabled: bool) -> Result<Cost, &'static str> {
+        self.cost = if enabled {
+            self.layout.cached_cost(&self.chance)?
+        } else {
+            self.layout.cost(&self.chance)
+        };
+        Ok(self.cost)
+    }
+
     pub fn cost(&self) -> Cost {
         self.cost
     }
@@ -188,6 +199,11 @@ impl Prepared {
         let Some(cards) = self.chance.runouts(self.cost.matrices, pool, stop)? else {
             return Ok(None);
         };
-        self.layout.finish(Arc::new(cards)).map(Some)
+        let plan = self.layout.finish(Arc::new(cards))?;
+        if self.cost.checkdown > 0 {
+            plan.cache_checkdown(self.cost.checkdown, pool, stop)
+        } else {
+            Ok(Some(plan))
+        }
     }
 }
