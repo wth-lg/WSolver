@@ -1,7 +1,10 @@
 use super::*;
 use wsolver::table::streets::{Level, Size};
 
+mod raises;
+
 pub(super) struct Editor {
+    raising: bool,
     streets: [Vec<Level>; 3],
     multiple: bool,
     hint: Option<&'static str>,
@@ -43,6 +46,7 @@ fn toggle(menu: &mut Vec<Level>, size: Size, multiple: bool) -> Option<&'static 
 impl Editor {
     pub(super) fn new(d: &FlopStudy) -> Self {
         Self {
+            raising: false,
             multiple: [&d.source.rounds[0].levels, &d.turn, &d.river]
                 .iter()
                 .any(|s| s.first().is_some_and(|l| l.common.len() > 1)),
@@ -62,7 +66,31 @@ impl Editor {
         felt::Snapshot::new(d)
     }
     pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect) -> Option<bool> {
-        heading(ui, head.left_center(), "Bet sizes", 22., TEXT);
+        heading(
+            ui,
+            head.left_center(),
+            if self.raising {
+                "Raise sizes"
+            } else {
+                "Bet sizes"
+            },
+            22.,
+            TEXT,
+        );
+        if button(
+            ui,
+            rect(head.right() - 504., head.top(), 181., head.height()),
+            if self.raising {
+                "Opening bets"
+            } else {
+                "Raise sizes"
+            },
+            None,
+        ) {
+            self.hint = None;
+            self.raising = !self.raising;
+            ui.ctx().request_discard("Edit the response to a bet");
+        }
         if button(
             ui,
             rect(head.right() - 314., head.top(), 145., head.height()),
@@ -82,6 +110,10 @@ impl Editor {
         }
         panel(ui, area);
         let a = area.shrink(22.);
+        if self.raising {
+            self.raises(ui, a);
+            return None;
+        }
         let top = a.with_max_y(a.top() + 39.);
         heading(
             ui,
