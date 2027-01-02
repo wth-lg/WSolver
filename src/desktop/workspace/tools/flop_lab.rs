@@ -11,6 +11,7 @@ mod felt;
 mod method;
 mod resources;
 mod run;
+mod setup;
 mod stop;
 
 #[derive(Default)]
@@ -18,6 +19,7 @@ pub(super) struct Panel {
     large: bool,
     resources: bool,
     snapshot: Option<felt::Snapshot>,
+    details: Option<setup::View>,
     solve: run::Solve,
     loading: Option<Loading>,
     ready: Option<Arc<Prepared>>,
@@ -65,6 +67,13 @@ impl Panel {
                 .and_then(felt::Snapshot::new)
                 .expect("valid starting flop")
         });
+        if let Some(details) = &mut self.details {
+            if details.show(ui, head, main, snap) {
+                self.details = None;
+                ui.ctx().request_discard("Close flop setup");
+            }
+            return;
+        }
         let mut d = snap.setup.clone();
         if self.solve.browsing(ui, head, main, &mut d) {
             return;
@@ -81,6 +90,15 @@ impl Panel {
             16.,
             MUTED,
         );
+        if self.loading.is_none()
+            && self.solve.configurable()
+            && !self.resources
+            && (button(ui, head.with_min_x(head.right() - 153.), "Flop setup", None)
+                || key(ui, Key::F))
+        {
+            self.details = Some(setup::View::default());
+            ui.ctx().request_discard("Review the full setup");
+        }
         let mut view = snap.view(d.source.example);
         if self.solve.range_only() {
             view.hand = None;
