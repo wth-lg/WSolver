@@ -59,7 +59,7 @@ impl Info {
         });
     }
 
-    fn payments(&self, ui: &Ui, area: Rect) -> bool {
+    fn payments(&self, ui: &Ui, area: Rect) -> (bool, bool) {
         panel(ui, area);
         let b = area.shrink(21.);
         let y = |h| b.top() + h;
@@ -101,21 +101,20 @@ impl Info {
         readout(ui, area, "joint stacks", || {
             format!("{speech}{note}. {sizes}.")
         });
-        button(
-            ui,
-            rect(b.right() - 135., b.top() - 7., 135., 33.),
-            "River bets",
-            None,
+        let river = rect(b.right() - 120., b.top() - 7., 120., 33.);
+        (
+            button(ui, river.translate(vec2(-128., 0.)), "Turn bets", None),
+            button(ui, river, "River bets", None),
         )
     }
 }
 
 impl Game {
-    pub(super) fn preview(&self, ui: &Ui, area: Rect) -> bool {
+    pub(super) fn preview(&mut self, ui: &Ui, area: Rect) -> bool {
         let top = area.with_max_y(area.top() + (area.height() * 0.32).clamp(142., 192.));
         self.info.top(ui, top, None);
         let body = area.with_min_y(top.bottom() + 14.);
-        let edit = self
+        let (turn, edit) = self
             .info
             .payments(ui, body.with_max_x(body.center().x - 7.));
         let panel_rect = body.with_min_x(body.center().x + 7.);
@@ -156,12 +155,29 @@ impl Game {
             cost.hands[0], cost.hands[1]
         );
         label(ui, point(176.), &detail, 15., TEXT);
-        let note =
-            "Earlier moves stay fixed. No rake. Allow extra memory for the app and hand rankings.";
-        paragraph(ui, b.with_min_y(point(203.).y), note, MUTED);
+        let note = self.turn_error.unwrap_or(
+            "Earlier moves stay fixed. No rake. Allow extra memory for the app and hand rankings.",
+        );
+        paragraph(
+            ui,
+            b.with_min_y(point(203.).y),
+            note,
+            if self.turn_error.is_some() {
+                CORAL
+            } else {
+                MUTED
+            },
+        );
         readout(ui, panel_rect, "joint memory", || {
             format!("{speech} {detail}. {note}")
         });
+        if turn || key(ui, Key::T) {
+            self.turn_edit = Some(self.turn_sizes);
+            self.turn_error = None;
+            ui.ctx().request_discard("Choose turn bets");
+        } else if edit {
+            self.turn_error = None;
+        }
         edit
     }
 }

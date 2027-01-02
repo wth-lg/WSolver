@@ -39,6 +39,8 @@ struct Game {
     prepared: Prepared,
     turn_sizes: sizes::Menu,
     editor: Option<Editor>,
+    turn_edit: Option<sizes::Menu>,
+    turn_error: Option<&'static str>,
 }
 
 pub(super) struct Session {
@@ -106,6 +108,8 @@ impl Session {
                 prepared,
                 turn_sizes: budget.sizes,
                 editor: None,
+                turn_edit: None,
+                turn_error: None,
             })))
         });
         Self {
@@ -120,6 +124,11 @@ impl Session {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+        if let Some(Ok(Phase::Setup(game))) = &mut self.result
+            && game.turn_editor(ui, head, area)
+        {
+            return false;
+        }
         if let Some(Ok(Phase::Setup(game))) = &mut self.result
             && game.editor.is_some()
         {

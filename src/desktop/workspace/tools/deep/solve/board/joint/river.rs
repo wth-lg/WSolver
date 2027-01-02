@@ -41,17 +41,18 @@ pub(super) struct Editor {
 
 impl Game {
     fn choose(&mut self, menu: River) -> Result<(), &'static str> {
-        self.prepared.set_river(menu.levels(self.turn_sizes))?;
-        if menu == River::Cached {
-            self.prepared.cache_checkdown(true)?;
-        }
+        self.prepared.set_menus(
+            self.turn_sizes.levels(2),
+            menu.levels(self.turn_sizes),
+            menu == River::Cached,
+        )?;
         self.info.river = menu;
         Ok(())
     }
     pub(super) fn river_editor(&mut self, ui: &Ui, head: Rect, area: Rect) {
         if let Some(mut draft) = self.editor.as_ref().and_then(|e| e.draft) {
             heading(ui, head.left_center(), "Custom river bets", 20., TEXT);
-            draft.controls(ui, head, area, 2, true);
+            draft.controls(ui,head,area,2,Some("These choices apply only to the river. Use up to four sizes and an all-in. Check memory before training."));
             if button(
                 ui,
                 rect(head.right() - 334., head.top(), 148., head.height()),
@@ -171,5 +172,51 @@ impl Game {
         let r = b.with_min_y(b.bottom() - 43.);
         paragraph(ui, r, &msg, if foot.is_some() { CORAL } else { MUTED });
         readout(ui, r, "river issue", || msg.clone());
+    }
+}
+
+impl Game {
+    pub(super) fn turn_editor(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+        let Some(mut draft) = self.turn_edit.take() else {
+            return false;
+        };
+        let river = self.info.river;
+        heading(ui, head.left_center(), "Turn bets", 20., TEXT);
+        let hint = if river == River::Same {
+            "River bets match the turn. Both streets will use these sizes."
+        } else {
+            "Only turn bets will change. The river keeps its own settings."
+        };
+        draft.controls(ui, head, area, 2, Some(hint));
+        if button(
+            ui,
+            rect(head.right() - 334., head.top(), 148., head.height()),
+            "Discard",
+            None,
+        ) || key(ui, Key::Escape)
+        {
+            ui.ctx().request_discard("Discard turn sizes");
+        } else if button(
+            ui,
+            head.with_min_x(head.right() - 175.),
+            "Use turn sizes",
+            Some(MINT),
+        ) {
+            match self.prepared.set_menus(
+                draft.levels(2),
+                river.levels(draft),
+                river == River::Cached,
+            ) {
+                Ok(_) => {
+                    self.info.menu = draft.summary(2);
+                    self.turn_sizes = draft;
+                }
+                Err(e) => self.turn_error = Some(e),
+            }
+            ui.ctx().request_discard("Update budget for both streets");
+        } else {
+            self.turn_edit = Some(draft)
+        }
+        true
     }
 }
