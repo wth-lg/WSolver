@@ -1,5 +1,12 @@
 # Which CFR research helps you study a hand?
 
+In [Flop lab](flop-lab.md), both players plan for two more cards.
+The [three-street study](flop-methods.md) measured nine methods in
+34 games. With a single raise HS-15 had the best median in both groups,
+yet won just two of eight direct comparisons with DCFR+ on new flops.
+DCFR+ remains the starting method. Double precision can change a close
+frequency, even when the same method still gives the smallest gap.
+
 In [Turn lab](turn-lab.md), the turn strategy must account for the river
 without knowing the next card. The [two-street method comparison](turn-methods.md)
 covers 2,160 fits. On 32 new checkdown games HS-15 had a lower median

@@ -6,6 +6,12 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
+- Press **⌘K** and open **Flop lab**. [Follow a hand](flop-lab.md)
+  from the flop to the river. Choose **Single raise** for every turn,
+  or **4-bet pot** for a two-turn exercise. Check the memory estimate
+  after a change. Under **Resources**, use a suggested limit or choose
+  up to 8 GiB on this Mac. Compare [nine update rules](flop-methods.md)
+  and check the gap before acting on a small price difference.
 - Choose **Turn lab** on Home or press **⌘K** and search for it.
   **Open small pot** and **Open 4-bet pot** give you the same top pair.
   [Try both](turn-lab.md) or use **More boards → Edit cards**. Open the
@@ -2794,10 +2800,10 @@ opens finished reports you can study or practice.
 
 **Before updating**, keep the app that made your save. To
 resume 0.74 progress or an earlier run, use the exact build that saved
-it. Keep that app in its own Finder folder and unpack 0.85 elsewhere.
-Those older builds share one slot. WSolver 0.85 leaves it alone.
-Versions 0.75 through 0.85 share eight newer slots. Stock works in all
-eleven versions. The other eight methods require 0.76 through 0.85.
+it. Keep that app in its own Finder folder and unpack 0.86 elsewhere.
+Those older builds share one slot. WSolver 0.86 leaves it alone.
+Versions 0.75 through 0.86 share eight newer slots. Stock works in all
+twelve versions. The other eight methods require 0.76 through 0.86.
 
 #### Save your first round
 
