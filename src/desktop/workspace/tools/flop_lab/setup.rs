@@ -7,6 +7,7 @@ use wsolver::table::{
 
 #[derive(Default)]
 pub(super) struct View {
+    saving: Option<local::Save>,
     receipt: Option<Result<usize, String>>,
 }
 fn history(d: &FlopStudy) -> String {
@@ -79,6 +80,13 @@ impl View {
         area: Rect,
         snap: &felt::Snapshot,
     ) -> bool {
+        if let Some(save) = &mut self.saving {
+            if save.show(ui, head, area) {
+                self.saving = None;
+                ui.ctx().request_discard("Finish saving");
+            }
+            return false;
+        }
         let d = &snap.setup;
         heading(ui, head.left_center(), "Flop setup", 22., TEXT);
         if button(
@@ -93,7 +101,7 @@ impl View {
         let (a, summary) = describe(ui, area, snap);
         let row = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
         let msg = match &self.receipt {
-            None => "Copy the settings as text. Reopening them rebuilds the ranges and needs a new solve.".to_owned(),
+            None => "Save a named setup here or copy it as text. Both keep the inputs. Reopening needs a new solve.".to_owned(),
             Some(Ok(n)) => format!("Copied {n} bytes of setup text. It includes the earlier betting line and the example hand."),
             Some(Err(e)) => e.clone(),
         };
@@ -109,7 +117,17 @@ impl View {
         );
         readout(ui, a, "flop recipe", || format!("{summary} {msg}"));
         let foot = a.with_min_y(a.bottom() - 42.);
-        if button(ui, foot, "Copy setup", Some(MINT)) || key(ui, Key::F) {
+        if button(ui, foot.with_max_x(a.center().x - 5.), "Save setup", None) || key(ui, Key::S) {
+            self.saving = Some(local::Save::new(d.to_json()));
+            ui.ctx().request_discard("Name this flop");
+        }
+        if button(
+            ui,
+            foot.with_min_x(a.center().x + 5.),
+            "Copy setup",
+            Some(MINT),
+        ) || key(ui, Key::F)
+        {
             self.receipt = Some(d.to_json().map(|t| {
                 let bytes = t.len();
                 ui.ctx().copy_text(t);
