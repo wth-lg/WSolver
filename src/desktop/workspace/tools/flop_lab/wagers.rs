@@ -8,10 +8,15 @@ pub(super) struct Editor {
 }
 fn toggle(menu: &mut Vec<Level>, size: Size, multiple: bool) -> Option<&'static str> {
     if !multiple || menu.is_empty() {
-        *menu = vec![Level {
+        let opening = Level {
             common: vec![size],
             overrides: vec![],
-        }];
+        };
+        if let Some(s) = menu.first_mut() {
+            *s = opening
+        } else {
+            menu.push(opening)
+        }
         return None;
     }
     let list = &mut menu[0].common;
@@ -110,7 +115,10 @@ impl Editor {
             None,
         ) {
             self.hint = None;
-            self.streets = std::array::from_fn(|_| self.streets[0].clone());
+            let opening = self.streets[0][0].clone();
+            for s in &mut self.streets[1..] {
+                s[0] = opening.clone();
+            }
             ui.ctx().request_discard("Use this size on every street");
         }
         let stride = ((a.height() - 142.) / 3.).min(156.);
@@ -118,21 +126,11 @@ impl Editor {
         for (i, street) in ["Flop", "Turn", "River"].into_iter().enumerate() {
             let y = top.bottom() + 24. + i as f32 * stride;
             let menu = &mut self.streets[i];
-            let value = if let [level] = menu.as_slice() {
-                level
-                    .common
-                    .iter()
-                    .map(|s| match s {
-                        Size::Pot(p) => format!("{}%", f64::from(*p) / 100.),
-                        Size::AllIn => "All-in".into(),
-                        _ => "Custom".into(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join("  •  ")
-            } else {
-                setup::bets(menu)
-            };
-            let title = format!("{street}   ·   {value}");
+            let value = setup::size_list(&menu[0]);
+            let raises = menu.get(1).map_or_else(String::new, |level| {
+                format!("   ·   Raise {}", setup::size_list(level))
+            });
+            let title = format!("{street}   ·   {value}{raises}");
             heading(ui, pos2(a.left(), y), &title, 16., TEXT);
             report.push_str(&format!("{title}. "));
             let step = (a.width() + 9.) / 8.;
@@ -151,7 +149,7 @@ impl Editor {
                     step - 9.,
                     (stride - 45.).min(55.),
                 );
-                let on = matches!(menu.as_slice(),[s] if s.common.contains(&size));
+                let on = matches!(menu.first(),Some(s) if s.common.contains(&size));
                 let response = keyed_button(ui, r, &name, on.then_some(MINT), ("Flop bets", i, j));
                 response.widget_info(|| {
                     WidgetInfo::selected(

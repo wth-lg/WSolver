@@ -13,7 +13,7 @@ pub(super) fn name(v: &Price, call: bool) -> String {
         Action::Check => "Check".into(),
         Action::Call => format!("Call {} bb", v.add),
         Action::Fold => "Fold".into(),
-        Action::RaiseTo(_) if call => format!("Raise +{} bb", v.add),
+        Action::RaiseTo(_) if call => format!("Raise to {} bb", v.add),
         Action::RaiseTo(_) => format!("Bet {} bb", v.add),
     }
 }
