@@ -101,7 +101,7 @@ pub(super) fn moves(
     readout(ui, a, "move options", || spoken.clone());
     answer
 }
-pub(super) fn deal(ui: &mut Ui, a: Rect, line: &Line) -> Option<u8> {
+pub(super) fn deal(ui: &mut Ui, a: Rect, line: &Line, hand: Option<[u8; 2]>) -> Option<u8> {
     let title = if line.stage() == Stage::Turn {
         "Pick the turn"
     } else {
@@ -109,13 +109,24 @@ pub(super) fn deal(ui: &mut Ui, a: Rect, line: &Line) -> Option<u8> {
     };
     heading(ui, a.left_top() + vec2(0., 14.), title, 22., TEXT);
     let deck = line.candidates();
-    let scope = format!("{} possible cards", deck.len());
+    let scope = if deck.len() == 1 {
+        "1 possible card".into()
+    } else {
+        format!("{} possible cards", deck.len())
+    };
     label(ui, a.left_top() + vec2(0., 58.), &scope, 16., MUTED);
-    let help = "These cards belong to the public game. If the next card blocks the example hand, you’ll see the whole range.";
+    let help = if deck.len() <= 2 {
+        "Both players know which cards can come next. A card from the example hand switches the view to the whole range."
+    } else {
+        "If the next card blocks the example hand, you’ll see the whole range."
+    };
     paragraph(ui, a.with_min_y(a.bottom() - 80.), help, MUTED);
     readout(ui, a, "available cards", || {
         format!("{title}. {scope}. {help}")
     });
+    if deck.len() <= 2 {
+        return short(ui, a, &deck, hand);
+    }
     let dx = (a.width() + 4.) / 13.;
     let dy = ((a.height() - 179.) / 4.).min(94.);
     let mut pick = None;
@@ -148,4 +159,63 @@ pub(super) fn deal(ui: &mut Ui, a: Rect, line: &Line) -> Option<u8> {
         }
     }
     pick
+}
+
+fn short(ui: &mut Ui, a: Rect, cards: &[u8], hand: Option<[u8; 2]>) -> Option<u8> {
+    let width = (a.width() - 12. * (cards.len() - 1) as f32) / cards.len() as f32;
+    let h = ((a.height() - 228.) * 0.61).clamp(95., 162.).min(width);
+    let mut selected = None;
+    for (i, &c) in cards.iter().enumerate() {
+        let item = rect(
+            a.left() + (width + 12.) * i as f32,
+            a.top() + 87.,
+            width,
+            h + 87.,
+        );
+        ui.painter().rect_filled(item, 12, WELL);
+        let blocked = hand.is_some_and(|h| h.contains(&c));
+        let name = card_names(&[c]);
+        let hot = hit(ui, item, ("choose next", c));
+        hot.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Deal {name}")));
+        let accent = if hot.has_focus() || hot.hovered() {
+            MINT
+        } else {
+            LINE
+        };
+        outline(ui, item, 12, accent);
+        let face = Rect::from_center_size(
+            item.center_top() + vec2(0., h * 0.5 + 15.),
+            vec2(h * 0.71, h),
+        );
+        card(ui, face, c);
+        let point = item.center_bottom();
+        ui.painter().text(
+            point - vec2(0., 45.),
+            Align2::CENTER_CENTER,
+            &name,
+            bold(16.),
+            TEXT,
+        );
+        let keycap = if blocked {
+            "Range only".to_owned()
+        } else {
+            format!("Press {}", i + 1)
+        };
+        ui.painter().text(
+            point - vec2(0., 21.),
+            Align2::CENTER_CENTER,
+            keycap,
+            bold(13.),
+            if blocked { GOLD } else { MINT },
+        );
+        if blocked {
+            readout(ui, item, ("hand blocks", c), || {
+                format!("The example hand blocks the {name}. Show the range.")
+            });
+        }
+        if hot.clicked() || key(ui, [Key::Num1, Key::Num2][i]) {
+            selected = Some(c);
+        }
+    }
+    selected
 }
