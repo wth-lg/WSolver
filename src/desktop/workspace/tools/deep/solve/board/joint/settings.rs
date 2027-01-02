@@ -17,7 +17,7 @@ impl Tuning {
             rounds: 64,
             goal: None,
             workers,
-            mb: 1024,
+            mb: 8192,
         }
     }
 
@@ -121,7 +121,11 @@ impl Tuning {
             let w = (b.width() + 8.) / values.len() as f32;
             for (i, &v) in values.iter().enumerate() {
                 let r = rect(b.left() + w * i as f32, y + 22., w - 8., 43.);
-                let value = format!("{v}{suffix}");
+                let value = if suffix == " MiB" && v >= 2048 {
+                    format!("{} GiB", v / 1024)
+                } else {
+                    format!("{v}{suffix}")
+                };
                 let response = keyed_button(
                     ui,
                     r,
@@ -150,7 +154,7 @@ impl Tuning {
         row(
             2.,
             "Training memory",
-            &[256, 512, 1024, 2048],
+            &[256, 512, 1024, 2048, 4096, 8192],
             &mut self.mb,
             " MiB",
         );

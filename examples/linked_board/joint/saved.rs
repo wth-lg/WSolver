@@ -19,7 +19,7 @@ pub(super) fn run(action: &str, path: &str) -> Result<(), String> {
             method: "dcfr-plus".to_owned(),
             rounds: 64,
             workers: 8,
-            memory_mib: 1024,
+            memory_mib: 8192,
             goal_bp: None,
         };
         print!("{}", data.to_json()?);
