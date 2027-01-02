@@ -5,18 +5,20 @@ use eframe::egui::*;
 pub(super) fn show(ui: &Ui, b: Rect, spot: &Spot, p: Position<'_>) {
     panel(ui, b);
     let n = p.bets().len();
-    let title = format!("{n} seats   ·   {} moves", spot.line.len());
+    let count = spot.line.len();
+    let unit = if count == 1 { "move" } else { "moves" };
+    let title = format!("{n} seats   ·   {count} {unit}");
     let top = b.shrink(19.).with_max_y(b.top() + 44.);
     heading(ui, top.left_center(), &title, 16., TEXT);
     right(
         ui,
         top.right_center(),
-        "No bets after the flop is dealt",
+        "Preflop prices assume no later bets",
         14.,
         MUTED,
     );
     readout(ui, top, "no flop bets", || {
-        format!("{title}. No bets after the flop is dealt.")
+        format!("{title}. Preflop model. No bets after the flop is dealt.")
     });
     let a = b
         .shrink(16.)

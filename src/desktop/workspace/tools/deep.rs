@@ -183,6 +183,15 @@ impl Panel {
         let p = self.spot.pos();
         felt::show(ui, left, &self.spot, p);
         let choice = decide(ui, right, &self.spot, p);
+        if choice.is_none()
+            && p.actor().is_some()
+            && let Some(action) = to_board(ui, right, &self.spot, p)
+        {
+            self.study.after_move(self.spot.clone(), action);
+            ui.ctx()
+                .request_discard("Choose the flop after preflop fitting");
+            return;
+        }
         if can_continue(&self.spot, p) {
             let go = right.shrink(20.).with_min_y(right.bottom() - 68.);
             if button(ui, go, "Continue to flop", Some(MINT)) || key(ui, Key::F) {
@@ -228,6 +237,34 @@ fn can_continue(spot: &Spot, p: Position<'_>) -> bool {
             })
             .count()
             >= 2
+}
+
+fn to_board(ui: &Ui, area: Rect, spot: &Spot, p: Position<'_>) -> Option<Move> {
+    let (choice, _) = p
+        .choices()
+        .find(|(a, next)| matches!(a, Move::Call | Move::Check) && can_continue(spot, *next))?;
+    let b = area.shrink(20.);
+    let free = b.height() - 117. - 54. * p.choices().count() as f32 - 54.;
+    let name = if choice == Move::Check {
+        "Check and choose flop"
+    } else {
+        "Call and choose flop"
+    };
+    if free >= 54. {
+        let y = b.bottom() - if free >= 99. { 128. } else { 100. };
+        let action = rect(b.left() + 25., y, b.width() - 25., 40.);
+        label(ui, pos2(b.left(), y + 19.), "F", 15., MUTED);
+        if button(ui, action, name, Some(BLUE)) {
+            return Some(choice);
+        }
+        if free >= 99. {
+            let at = rect(b.left() + 25., y + 44., b.width() - 25., 26.);
+            let text = "Solve preflop first, then add bets on the flop.";
+            label(ui, at.left_center(), text, 14., MUTED);
+            readout(ui, at, "link to board", || text.into());
+        }
+    }
+    key(ui, Key::F).then_some(choice)
 }
 
 fn decide(ui: &Ui, area: Rect, spot: &Spot, p: Position<'_>) -> Option<Move> {

@@ -49,8 +49,12 @@ struct Answer {
     fallback: f64,
 }
 
+enum Close {
+    Played(super::Move),
+    Shortcut(super::Move),
+}
 struct Job {
-    close: Option<super::Move>,
+    close: Option<Close>,
     practice: bool,
     stop: Arc<AtomicBool>,
     message: Arc<Mutex<String>>,
@@ -98,12 +102,18 @@ impl Study {
     pub(super) fn configure(&mut self) {
         self.page = Page::Options(self.prefs);
     }
+    pub(super) fn after_move(&mut self, spot: Spot, action: super::Move) {
+        self.begin(spot, false, Some(Close::Shortcut(action)));
+    }
     pub(super) fn start(&mut self, mut spot: Spot, practice: bool) {
         let close = if spot.pos().actor().is_none() {
-            spot.line.pop()
+            spot.line.pop().map(Close::Played)
         } else {
             None
         };
+        self.begin(spot, practice, close);
+    }
+    fn begin(&mut self, spot: Spot, practice: bool, close: Option<Close>) {
         let schedule = self.prefs.schedule(&spot);
         let stop = Arc::new(AtomicBool::new(false));
         let message = Arc::new(Mutex::new("Setting up the game".into()));
@@ -172,12 +182,18 @@ impl Study {
                 } else {
                     match out {
                         Ok(mut a) => {
-                            if let Some(action) = job.close {
+                            if let Some(close) = &job.close {
+                                let (action, played) = match *close {
+                                    Close::Played(a) => (a, true),
+                                    Close::Shortcut(a) => (a, false),
+                                };
                                 let selection = a.lines.iter().position(|s| s.action == action);
                                 if let Some(i) = selection
-                                    && spot.line.last() == Some(&action)
+                                    && (!played || spot.line.last() == Some(&action))
                                 {
-                                    spot.line.pop();
+                                    if played {
+                                        spot.line.pop();
+                                    }
                                     let mut board = board::Preview::new(
                                         a.cards,
                                         share::setup(spot, self.prefs),
