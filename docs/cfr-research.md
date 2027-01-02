@@ -1,5 +1,10 @@
 # Which CFR research helps you study a hand?
 
+In [Turn lab](turn-lab.md), the turn strategy must account for the river
+without knowing the next card. The [two-street method comparison](turn-methods.md)
+covers 2,160 fits. On 32 new checkdown games HS-15 had a lower median
+gap than DCFR+ and a larger worst gap. DCFR+ remains the starting method.
+
 **After a preflop call**, [try the flop](after-preflop.md) with four
 folded players or with only two seats dealt. The [board comparisons](board-methods.md)
 cover twelve updates across 5,886 fits. They separate a complete
