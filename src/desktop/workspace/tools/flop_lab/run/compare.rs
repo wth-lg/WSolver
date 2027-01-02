@@ -6,6 +6,7 @@ pub(super) struct Panel {
     pub visible: bool,
     selected: usize,
     original: usize,
+    allowance: Option<usize>,
     remaining: bool,
     scores: [Option<MethodScore>; METHODS.len()],
     active: Option<Trial>,
@@ -29,6 +30,7 @@ impl Panel {
         Self {
             visible: false,
             original: score.index,
+            allowance: None,
             remaining: false,
             selected: usize::from(score.index == 0),
             scores,
@@ -42,6 +44,8 @@ impl Panel {
             Arc::new(AtomicU32::new(0)),
         );
         let (d, s, flag, step) = (d.clone(), s.clone(), stop.clone(), count.clone());
+        let mut d = d;
+        d.memory_mib = self.allowance.unwrap_or(d.memory_mib);
         let job = Job::start(ui.ctx(), move || {
             let mut opts = d.options(s.game().chips().pot)?;
             opts.method = METHODS[method].0;
@@ -196,6 +200,7 @@ impl Panel {
             ) || key(ui, Key::Escape))
         {
             self.visible = false;
+            self.allowance = None;
             ui.ctx().request_discard("Return to your solution");
             return;
         }
@@ -216,8 +221,13 @@ impl Panel {
             |v| format!("{} rounds or {}", d.rounds, stop::display(v)),
         );
         let cost = s.comparison_bytes().div_ceil(1 << 20);
-        let fits = cost <= d.memory_mib;
-        let use_memory = format!("{cost} of {} MiB with both strategies", d.memory_mib);
+        let limit = self.allowance.unwrap_or(d.memory_mib);
+        let fits = cost <= limit;
+        let use_memory = if self.allowance.is_some() {
+            format!("{cost} MiB    ·    Comparison only")
+        } else {
+            format!("{cost} of {limit} MiB with both strategies")
+        };
         let detail = format!(
             "{}    ·    {}",
             resources::workers(d),
@@ -265,8 +275,20 @@ impl Panel {
                 )
             }
         } else if !fits {
-            "Keep your result or increase the memory limit in Resources before solving again."
-                .into()
+            if cost <= wsolver::MAX_SOLVE_MIB {
+                if button(ui, action, &format!("Use {cost} MiB"), Some(GOLD)) {
+                    self.allowance = Some(cost);
+                    self.error = None;
+                    ui.ctx().request_discard("Set the comparison limit");
+                }
+                format!(
+                    "Allow more until you go back. Your study keeps its {} MiB limit. Leave room for the app.",
+                    d.memory_mib
+                )
+            } else {
+                "Both strategies exceed 8 GiB together. Try a smaller study or compact history."
+                    .into()
+            }
         } else if count == METHODS.len() {
             let best = self
                 .scores
