@@ -1,5 +1,6 @@
 use super::*;
 mod accuracy;
+mod history;
 mod practice;
 mod prices;
 mod walk;
@@ -14,6 +15,7 @@ pub(super) struct Solve {
     pick_method: bool,
     walk: Option<walk::Walk>,
     accuracy: bool,
+    checkpoint: Option<usize>,
     grid: Option<JointGrid>,
     selected: Option<[u8; 2]>,
     prices: Option<prices::View>,
@@ -25,7 +27,7 @@ pub(super) struct Solve {
 struct Active {
     job: Job<Option<Output>>,
     stop: Arc<AtomicBool>,
-    count: Arc<AtomicU32>,
+    count: Arc<history::Live>,
     rounds: u32,
     at: Instant,
 }
@@ -38,11 +40,12 @@ struct Output {
     fit: Arc<Solution>,
     reading: Arc<Reading>,
     seconds: f32,
+    trace: Vec<history::Sample>,
 }
 fn calculate(
     d: FlopStudy,
     p: Arc<Prepared>,
-    count: Arc<AtomicU32>,
+    count: Arc<history::Live>,
     stop: Arc<AtomicBool>,
 ) -> Result<Option<Output>, String> {
     let start = Instant::now();
@@ -54,7 +57,9 @@ fn calculate(
     let Some(game) = p.build(options.bytes, d.compact, &pool, &stop)? else {
         return Ok(None);
     };
-    let advance = |v: Progress| count.store(v.round, Ordering::Relaxed);
+    let mut trace = Vec::new();
+    let pot = game.chips().pot;
+    let advance = |v: Progress| count.advance(v, pot, start, &mut trace);
     let Some(s) = (if d.compact {
         game.train_compact(options, &pool, &stop, advance)
     } else {
@@ -69,6 +74,7 @@ fn calculate(
     Ok(Some(Output {
         fit: Arc::new(s),
         reading: Arc::new(reading),
+        trace,
         seconds: start.elapsed().as_secs_f32(),
     }))
 }
@@ -231,7 +237,7 @@ impl Solve {
             let d = d.clone();
             let p = p.clone();
             let stop = Arc::new(AtomicBool::new(false));
-            let count = Arc::new(AtomicU32::new(0));
+            let count = Arc::new(history::Live::default());
             let (flag, value) = (stop.clone(), count.clone());
             let job = Job::start(ui.ctx(), move || calculate(d, p, value, flag));
             self.active = Some(Active {
@@ -260,7 +266,7 @@ impl Solve {
         let row = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
         let foot = a.with_min_y(a.bottom() - 44.);
         if let Some(x) = &self.active {
-            let n = x.count.load(Ordering::Relaxed);
+            let n = x.count.round.load(Ordering::Relaxed);
             let stopping = x.stop.load(Ordering::Relaxed);
             let status = if stopping {
                 "Stopping safely…"
@@ -288,9 +294,11 @@ impl Solve {
             }
             label(ui, row(93., 24.).left_center(), &detail, 16., MINT);
             let note = "The solver tries different plays on all three streets. It keeps the turn and river hidden until each card is dealt.";
-            paragraph(ui, row(158., 100.), note, MUTED);
+            let state = x.count.message(d.goal_bp);
+            heading(ui, row(143., 24.).left_center(), &state, 16., TEXT);
+            paragraph(ui, row(209., 100.), note, MUTED);
             readout(ui, a, "flop progress", || {
-                format!("{status}. {detail}. {note}")
+                format!("{status}. {detail}. {state}. {note}")
             });
             if !stopping && (button(ui, foot, "Stop and return", None) || key(ui, Key::Escape)) {
                 x.stop.store(true, Ordering::Relaxed);
@@ -304,7 +312,21 @@ impl Solve {
         let s = &out.fit;
         let gap = 100. * s.evaluation().gap() / f64::from(s.game().chips().pot);
         if self.accuracy {
+            if let Some(index) = &mut self.checkpoint {
+                if history::show(ui, a, &out.trace, index, d.goal_bp) {
+                    self.checkpoint = None;
+                    ui.ctx().request_discard("Return to accuracy");
+                }
+                return true;
+            }
             let roles = felt::roles(d, s.game().seats());
+            let foot = a.with_min_y(a.bottom() - 44.);
+            if button(ui, foot.with_max_x(a.center().x - 4.), "Gap history", None)
+                || key(ui, Key::H)
+            {
+                self.checkpoint = Some(out.trace.len() - 1);
+                ui.ctx().request_discard("Show measurements");
+            }
             if accuracy::details(ui, a, s, roles) {
                 self.accuracy = false;
                 ui.ctx().request_discard("Return from replies");
