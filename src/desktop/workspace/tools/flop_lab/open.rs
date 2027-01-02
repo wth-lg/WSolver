@@ -10,9 +10,20 @@ pub(super) struct Panel {
 pub(super) fn decode(s: &str) -> Result<felt::Snapshot, String> {
     let d = FlopStudy::from_json(s.as_bytes())?;
     for street in [&d.source.rounds[0].levels, &d.turn, &d.river] {
-        if !matches!(street.as_slice(),[l] if l.overrides.is_empty() && (1..=3).contains(&l.common.len()) && l.common.iter().all(|s|matches!(s,Size::Pot(_)|Size::AllIn)))
+        if !matches!(street.first(), Some(l) if l.overrides.is_empty() && (1..=3).contains(&l.common.len()) && l.common.iter().all(|s|matches!(s,Size::Pot(_)|Size::AllIn)))
         {
-            return Err("Use one to three shared bet sizes on each street. Choose pot percentages or all-in, with no raises.".into());
+            return Err("Use one to three shared bet sizes on each street. Choose pot percentages or all-in.".into());
+        }
+        if street.len() > 2
+            || street.get(1).is_some_and(|l| {
+                !l.overrides.is_empty()
+                    || !(1..=2).contains(&l.common.len())
+                    || l.common
+                        .iter()
+                        .any(|s| !matches!(s, Size::Times(_) | Size::Pot(_) | Size::AllIn))
+            })
+        {
+            return Err("Use at most one raise per street with one or two shared choices. Choose a multiple of the bet, a pot percentage or all-in.".into());
         }
     }
     felt::Snapshot::new(d)

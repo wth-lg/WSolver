@@ -45,7 +45,31 @@ fn history(d: &FlopStudy) -> String {
     parts.join("   ›   ")
 }
 
+pub(super) fn size_list(level: &Level) -> String {
+    level
+        .common
+        .iter()
+        .map(|s| match s {
+            Size::Pot(p) => format!("{}%", f64::from(*p) / 100.),
+            Size::AllIn => "All-in".into(),
+            Size::Times(x) => format!("{}×", f64::from(*x) / 100.),
+            Size::To(x) => format!("To {x}"),
+        })
+        .collect::<Vec<_>>()
+        .join("  •  ")
+}
 pub(super) fn bets(levels: &[Level]) -> String {
+    if let [bet, raise] = levels {
+        return format!(
+            "{} + {}",
+            bets(std::slice::from_ref(bet)),
+            if raise.common.len() == 1 {
+                "raise"
+            } else {
+                "2 raises"
+            }
+        );
+    }
     let [level] = levels else {
         return if levels.is_empty() {
             "Check through"
