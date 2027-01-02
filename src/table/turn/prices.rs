@@ -1,4 +1,7 @@
-use super::{Card, Plan, runouts::River};
+use super::{
+    Card, Plan,
+    runouts::{River, Weights},
+};
 use crate::table::streets::Tree;
 
 pub(super) struct Pay {
@@ -96,34 +99,36 @@ impl Plan {
         let hands = &self.cards.chance.hands;
         let x = &hands[side];
         let y = &hands[1 - side];
-        if matches!(self.cards.chance.folded, super::Folded::None(_)) {
-            let scale = 1. / (44. * self.cards.chance.total);
-            scratch.resize(y.len(), [0.; LANES]);
-            for group in self.pay[side].chunks(LANES) {
-                for (a, p) in group.iter().enumerate() {
-                    let offset = p.node * y.len();
-                    for (j, h) in y.iter().enumerate() {
-                        scratch[j][a] = h.weight * reach[offset + j];
-                    }
-                }
-                super::ranked::sweep(
-                    own,
-                    other,
-                    [x, y],
-                    scratch,
-                    self.cards.chance.total,
-                    |i, [win, tie, loss]| {
-                        let factor = scale * x[i].weight / x[i].probability;
-                        for (a, p) in group.iter().enumerate() {
-                            let [w, t, l] = p.amounts;
-                            out[p.node * x.len() + i] =
-                                (win[a] * w + tie[a] * t + loss[a] * l) * factor;
+        let matrix = match &r.weights {
+            Weights::Joint(data) => &data[side],
+            Weights::Disjoint(scale) => {
+                scratch.resize(y.len(), [0.; LANES]);
+                for group in self.pay[side].chunks(LANES) {
+                    for (a, p) in group.iter().enumerate() {
+                        let offset = p.node * y.len();
+                        for (j, h) in y.iter().enumerate() {
+                            scratch[j][a] = h.weight * reach[offset + j];
                         }
-                    },
-                );
+                    }
+                    super::ranked::sweep(
+                        own,
+                        other,
+                        [x, y],
+                        scratch,
+                        self.cards.chance.total,
+                        |i, [win, tie, loss]| {
+                            let factor = *scale * x[i].weight / x[i].probability;
+                            for (a, p) in group.iter().enumerate() {
+                                let [w, t, l] = p.amounts;
+                                out[p.node * x.len() + i] =
+                                    (win[a] * w + tie[a] * t + loss[a] * l) * factor;
+                            }
+                        },
+                    );
+                }
+                return;
             }
-            return;
-        }
+        };
         scratch.resize(3 * n, [0.; LANES]);
         for group in self.pay[side].chunks(LANES) {
             // Read the opponent once for the entire group of terminals.
@@ -136,7 +141,7 @@ impl Plan {
                     scratch[2 * n + j][a] = w * p.amounts[2];
                 }
             }
-            let rows = r.weights[side].chunks_exact(n);
+            let rows = matrix.chunks_exact(n);
             for (h, w) in own.iter().zip(rows) {
                 let mut sum = [0.; LANES];
                 add(&mut sum, &w[..h.win], &scratch[..h.win]);
