@@ -83,7 +83,11 @@ impl Budget {
             let w = (b.width() + 8.) / sizes.len() as f32;
             for (j, &v) in sizes.iter().enumerate() {
                 let cell = rect(b.left() + j as f32 * w, b.top() + y + 25., w - 8., 43.);
-                let name = format!("{v}{unit}");
+                let name = if v >= 4096 {
+                    format!("{} GiB", v / 1024)
+                } else {
+                    format!("{v}{unit}")
+                };
                 if button(ui, cell, &name, (*current == v).then_some(BLUE)) {
                     *current = v;
                     ui.ctx().request_discard("Recalculate memory estimate");
@@ -100,7 +104,7 @@ impl Budget {
         select(
             123.,
             "Working memory limit",
-            &[8, 32, 64, 128, 256, 512, 1024, 2048],
+            &[8, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192],
             &mut self.limits.mb,
             " MiB",
         );
