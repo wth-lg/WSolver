@@ -15,7 +15,7 @@ struct Budget {
     seconds: u32,
 }
 
-const BUDGETS: [Budget; 2] = [
+const BUDGETS: [Budget; 3] = [
     Budget {
         name: "Standard budget",
         mib: 128,
@@ -25,6 +25,12 @@ const BUDGETS: [Budget; 2] = [
     Budget {
         name: "Larger budget",
         mib: Limits::COMPACT_MIB,
+        workers: 8,
+        seconds: 60,
+    },
+    Budget {
+        name: "8 GiB local",
+        mib: Limits::LOCAL_MIB,
         workers: 8,
         seconds: 60,
     },
@@ -261,20 +267,18 @@ impl Preview {
     }
 
     fn recovery(&self, choice: &Choice) -> String {
-        let other = 1 - self.budget;
-        if choice.fits(other) {
-            format!("Choose {} to keep this menu.", BUDGETS[other].name)
-        } else if let Some(i) = self.widest(self.budget) {
-            format!("Choose {} to fit this budget.", self.choices[i].name)
-        } else if let Some(i) = self.widest(other) {
-            format!(
-                "Choose {} and {}.",
-                BUDGETS[other].name, self.choices[i].name
-            )
-        } else {
-            "Neither budget has a confirmed fit. Choose Back to price to review the starting ranges."
-                .into()
+        if let Some(i) = (0..BUDGETS.len()).find(|&i| choice.fits(i)) {
+            return format!("Choose {} to keep this menu.", BUDGETS[i].name);
         }
+        if let Some(i) = self.widest(self.budget) {
+            return format!("Choose {} to fit this budget.", self.choices[i].name);
+        }
+        for (i, b) in BUDGETS.iter().enumerate() {
+            if let Some(j) = self.widest(i) {
+                return format!("Choose {} and {}.", b.name, self.choices[j].name);
+            }
+        }
+        "No budget has a confirmed fit. Choose Back to price to review the starting ranges.".into()
     }
 
     pub fn text_size(&mut self, ui: &mut Ui) {
@@ -450,9 +454,9 @@ impl Preview {
         ui.label("The preflop price assumes no later bets. Study deals every legal runout, even on streets that check through.");
         ui.label("Half-pot bets only. No raises. Bets reaching 95% of the stack go all-in. Fewer bets can change play.");
         let mut budget = self.budget;
-        ui.columns(2, |columns| {
+        ui.columns(BUDGETS.len(), |columns| {
             for (i, (ui, b)) in columns.iter_mut().zip(BUDGETS).enumerate() {
-                ui.horizontal(|ui| {
+                ui.vertical(|ui| {
                     let workers = if i == 0 && self.use_eight {
                         "8 workers".to_string()
                     } else if b.workers == 1 {
