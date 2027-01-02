@@ -181,6 +181,21 @@ impl Tuning {
                 ui.ctx().request_discard("Set a local accuracy goal");
             }
         }
+        let minimum = need.div_ceil(1 << 20);
+        if (1..=wsolver::MAX_SOLVE_MIB).contains(&minimum) {
+            let y = b.top() + 10. + 2. * (b.height() * 0.194).min(119.);
+            let action = rect(b.right() - 153., y - 15., 153., 30.);
+            if button(
+                ui,
+                action,
+                &format!("Use {minimum} MiB"),
+                (self.mb == minimum).then_some(MINT),
+            ) || key(ui, Key::U)
+            {
+                self.mb = minimum;
+                ui.ctx().request_discard("Fit this turn and river");
+            }
+        }
         let fit = need <= self.bytes();
         let value = format!(
             "Needs {:.1} MiB    ·    {}",
@@ -188,6 +203,13 @@ impl Tuning {
             if fit { "Fits" } else { "Over limit" }
         );
         let at = b.bottom() - 81.;
+        crate::desktop::paint::right(
+            ui,
+            pos2(b.right(), at),
+            format!("Limit {} MiB", self.mb),
+            15.,
+            MUTED,
+        );
         heading(
             ui,
             pos2(b.left(), at),
