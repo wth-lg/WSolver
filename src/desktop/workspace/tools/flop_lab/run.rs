@@ -372,12 +372,13 @@ impl Solve {
             }
             return true;
         }
-        let title = if p.budget().complete {
-            "All turns and rivers"
-        } else {
-            "Two possible turns"
+        let title = match p.budget() {
+            b if b.complete => "All turns and rivers".to_owned(),
+            b if b.turns == 1 => "One possible turn".to_owned(),
+            b if b.turns == 2 => "Two possible turns".to_owned(),
+            b => format!("{} possible turns", b.turns),
         };
-        heading(ui, row(0., 27.).left_center(), title, 22., TEXT);
+        heading(ui, row(0., 27.).left_center(), &title, 22., TEXT);
         let mut caption = format!(
             "{}    ·    {} rounds    ·    {:.1} s",
             method::name(s.method()),
