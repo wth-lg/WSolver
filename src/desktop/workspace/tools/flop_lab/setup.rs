@@ -1,0 +1,162 @@
+use super::*;
+use chop_solver::cards::card_name;
+use wsolver::table::{
+    Action,
+    streets::{Level, Size},
+};
+
+#[derive(Default)]
+pub(super) struct View {
+    receipt: Option<Result<usize, String>>,
+}
+fn history(d: &FlopStudy) -> String {
+    let pre = &d.source.preflop;
+    let mut parts: Vec<String> = Vec::new();
+    let mut folds = 0;
+    let bb = f64::from(pre.game.big_blind);
+    for &a in pre.line.iter().chain([&d.source.close]) {
+        if a == Action::Fold {
+            folds += 1;
+            continue;
+        }
+        if folds > 0 {
+            parts.push(if folds == 1 {
+                "Fold".into()
+            } else {
+                format!("{folds} folds")
+            });
+            folds = 0;
+        }
+        parts.push(match a {
+            Action::Call => "Call".into(),
+            Action::Check => "Check".into(),
+            Action::RaiseTo(v) => format!("To {} bb", f64::from(v) / bb),
+            Action::Fold => unreachable!(),
+        });
+    }
+    if folds > 0 {
+        parts.push(format!("{folds} folded"));
+    }
+    parts.join("   ›   ")
+}
+
+pub(super) fn bets(levels: &[Level]) -> String {
+    let [level] = levels else {
+        return if levels.is_empty() {
+            "Check through"
+        } else {
+            "Bets and raises"
+        }
+        .into();
+    };
+    if !level.overrides.is_empty() {
+        return "By player".into();
+    }
+    match level.common.as_slice() {
+        [Size::Pot(v)] => format!("{}%", f64::from(*v) / 100.),
+        [Size::AllIn] => "All-in".into(),
+        _ => "Custom".into(),
+    }
+}
+pub(super) fn turns(d: &FlopStudy) -> String {
+    match d.turns.len() {
+        0 => "All 49 turns".into(),
+        1..=5 => d
+            .turns
+            .iter()
+            .copied()
+            .map(card_name)
+            .collect::<Vec<_>>()
+            .join("  ·  "),
+        n => format!("{n} turn cards"),
+    }
+}
+impl View {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        head: Rect,
+        area: Rect,
+        snap: &felt::Snapshot,
+    ) -> bool {
+        let d = &snap.setup;
+        heading(ui, head.left_center(), "Flop setup", 22., TEXT);
+        if button(
+            ui,
+            head.with_min_x(head.right() - 153.),
+            "Back to flop",
+            None,
+        ) || key(ui, Key::Escape)
+        {
+            return true;
+        }
+        let x = area.center().x;
+        felt::table(ui, area.with_max_x(x - 6.), snap.view(d.source.example));
+        let side = area.with_min_x(x + 6.);
+        panel(ui, side);
+        let a = side.shrink(20.);
+        let row = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
+        let n = d.source.preflop.game.stacks.len();
+        let title = format!("{n} dealt in    ·    Two players left");
+        let line = history(d);
+        heading(ui, row(0., 26.).left_center(), &title, 20., TEXT);
+        paragraph(ui, row(42., 65.), &line, MUTED);
+        let bets = [&d.source.rounds[0].levels, &d.turn, &d.river]
+            .map(|r| bets(r))
+            .join("   /   ");
+        let method = method::name(d.options(1).unwrap().method);
+        let goal = d
+            .goal_bp
+            .map_or_else(|| "No early stop".into(), stop::display);
+        let rows = [
+            ("Flop / turn / river", bets),
+            ("Possible turns", turns(d)),
+            ("Training", format!("{method}   ·   {} rounds", d.rounds)),
+            ("Gap goal", goal),
+            ("Workers", resources::workers(d)),
+            (
+                "Memory",
+                format!("{}   ·   {} MiB", resources::precision(d), d.memory_mib),
+            ),
+        ];
+        for (i, (key, value)) in rows.iter().enumerate() {
+            let r = row(112. + i as f32 * 32., 28.);
+            label(ui, r.left_center(), *key, 15., MUTED);
+            crate::desktop::paint::right(ui, r.right_center(), value, 15., TEXT);
+        }
+        let msg=match &self.receipt{
+        None=>"Copy the settings as text. Reopening them rebuilds the ranges and needs a new solve.".to_owned(),
+        Some(Ok(n))=>format!("Copied {n} bytes of setup text. It includes the earlier betting line and the example hand."),
+        Some(Err(e))=>e.clone(),
+    };
+        paragraph(
+            ui,
+            row(325., 87.),
+            &msg,
+            if matches!(self.receipt, Some(Err(_))) {
+                CORAL
+            } else {
+                MUTED
+            },
+        );
+        readout(ui, a, "flop recipe", || {
+            format!(
+                "{title}. {line}. {}. {msg}",
+                rows.iter()
+                    .map(|(k, v)| format!("{k} {v}"))
+                    .collect::<Vec<_>>()
+                    .join(". ")
+            )
+        });
+        let foot = a.with_min_y(a.bottom() - 42.);
+        if button(ui, foot, "Copy setup", Some(MINT)) || key(ui, Key::F) {
+            self.receipt = Some(d.to_json().map(|t| {
+                let bytes = t.len();
+                ui.ctx().copy_text(t);
+                bytes
+            }));
+            ui.ctx().request_repaint();
+        }
+        false
+    }
+}

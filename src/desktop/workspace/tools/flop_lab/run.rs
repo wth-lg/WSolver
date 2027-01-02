@@ -84,6 +84,9 @@ fn calculate(
     }))
 }
 impl Solve {
+    pub(super) fn configurable(&self) -> bool {
+        self.active.is_none() && self.result.is_none() && !self.pick_method && !self.stopping
+    }
     pub(super) fn range_only(&self) -> bool {
         self.prices.as_ref().is_some_and(|p| p.range)
     }
