@@ -5,6 +5,7 @@ mod bands;
 mod budget;
 mod hands;
 mod job;
+mod joint;
 mod limits;
 mod method;
 mod next;
@@ -69,6 +70,7 @@ pub(super) struct Preview {
     source: wsolver::table::external::Study,
     file: Option<transfer::Export>,
     series: Option<Box<mixed::Session>>,
+    joint: Option<Box<joint::Session>>,
     pub(super) selection: usize,
     hand: [Card; 2],
     cards: [Card; 3],
@@ -93,6 +95,7 @@ impl Preview {
             source,
             file: None,
             series: None,
+            joint: None,
             selection: 0,
             hand,
             cards,
@@ -107,6 +110,13 @@ impl Preview {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect, lines: &[Start]) -> bool {
+        if let Some(joint) = &mut self.joint {
+            if joint.show(ui, head, area) {
+                self.joint = None;
+                ui.ctx().request_discard("Keep the selected turn card");
+            }
+            return true;
+        }
         if let Some(series) = &mut self.series {
             if series.show(ui, head, area) {
                 self.series = None;

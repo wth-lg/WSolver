@@ -1,0 +1,139 @@
+use super::*;
+
+fn mib(bytes: usize) -> String {
+    format!("{:.1} MiB", bytes as f64 / 1048576.)
+}
+
+impl Info {
+    fn top(&self, ui: &Ui, area: Rect) {
+        ui.painter().rect_filled(area, 14, rgb(16, 51, 52));
+        let b = area.shrink(18.);
+        let h = (b.height() - 28.).min(124.);
+        let w = h * 0.72;
+        let first = b.left();
+        let last = b.right() - 2. * w - 8.;
+        heading(ui, pos2(first, b.top() + 7.), "TURN", 13., MINT);
+        heading(ui, pos2(last, b.top() + 7.), "YOUR HAND", 13., MINT);
+        let face = |x: f32| rect(x, b.top() + 26., w, h);
+        for (i, &c) in self.board.iter().enumerate() {
+            card(ui, face(first + i as f32 * (w + 8.)), c)
+        }
+        let hidden = face(first + 4. * (w + 8.));
+        outline(ui, hidden, 8, MINT);
+        ui.painter()
+            .text(hidden.center(), Align2::CENTER_CENTER, "?", bold(26.), MINT);
+        for (i, &c) in self.hand.iter().enumerate() {
+            card(ui, face(last + i as f32 * (w + 8.)), c)
+        }
+        let x = hidden.right() + 26.;
+        let pot = format!("{} bb in play", amount(self.chips.pot));
+        heading(ui, pos2(x, b.center().y - 7.), &pot, 23., TEXT);
+        label(
+            ui,
+            pos2(x, b.center().y + 25.),
+            "The river is still hidden",
+            16.,
+            MINT,
+        );
+        readout(ui, area, "both cards", || {
+            format!(
+                "Turn {}. The river is still hidden. Your hand {}. {pot}.",
+                card_names(&self.board),
+                card_names(&self.hand)
+            )
+        });
+    }
+
+    fn payments(&self, ui: &Ui, area: Rect) {
+        panel(ui, area);
+        let b = area.shrink(21.);
+        let y = |h| b.top() + h;
+        let x = b.left();
+        heading(ui, pos2(x, y(9.)), "Who acts first?", 18., TEXT);
+        let mut speech = String::new();
+        for i in 0..2 {
+            let name = format!("{}   ·   {}", i + 1, self.seats[i]);
+            let money = format!("{} bb left", amount(self.chips.left[i]));
+            let paid = format!("Already paid {} bb", amount(self.chips.paid[i]));
+            let top = y(52. + i as f32 * 61.);
+            heading(
+                ui,
+                pos2(x, top),
+                &name,
+                16.,
+                if i == 0 { MINT } else { TEXT },
+            );
+            right(ui, pos2(b.right(), top), &money, 16., TEXT);
+            label(ui, pos2(x, top + 22.), &paid, 14., MUTED);
+            speech += &format!("{name}. {money}. {paid}. ");
+        }
+        let dead = self.chips.pot - self.chips.paid.iter().sum::<u32>();
+        let note = if self.folded == 0 {
+            "Two players from the start".to_owned()
+        } else {
+            format!(
+                "{} folded   ·   {} bb from folds",
+                self.folded,
+                amount(dead)
+            )
+        };
+        label(ui, pos2(x, y(170.)), &note, 15., MUTED);
+        let sizes = format!("Both streets   ·   {}", self.menu);
+        paragraph(ui, b.with_min_y(y(199.)), &sizes, TEXT);
+        readout(ui, area, "joint stacks", || {
+            format!("{speech}{note}. {sizes}.")
+        });
+    }
+}
+
+impl Game {
+    pub(super) fn preview(&self, ui: &Ui, area: Rect) {
+        let top = area.with_max_y(area.top() + (area.height() * 0.32).clamp(142., 192.));
+        self.info.top(ui, top);
+        let body = area.with_min_y(top.bottom() + 14.);
+        self.info
+            .payments(ui, body.with_max_x(body.center().x - 7.));
+        let panel_rect = body.with_min_x(body.center().x + 7.);
+        panel(ui, panel_rect);
+        let b = panel_rect.shrink(21.);
+        let cost = self.prepared.cost();
+        let total = mib(cost.bytes());
+        let point = |h| pos2(b.left(), b.top() + h);
+        heading(ui, point(9.), "Training memory", 18., TEXT);
+        right(ui, pos2(b.right(), point(9.).y), &total, 17., MINT);
+        let mut x = b.left();
+        let mut speech = format!("Training memory {total}.");
+        for (i, (name, bytes, tint)) in [
+            ("River probabilities", cost.matrices, MINT),
+            ("Calculations", cost.traversal, rgb(137, 176, 248)),
+            ("Strategies", cost.strategies, GOLD),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let w = b.width() * bytes as f32 / cost.bytes() as f32;
+            if w > 0. {
+                ui.painter()
+                    .rect_filled(rect(x, point(39.).y, w, 9.), 0, tint);
+            }
+            x += w;
+            let y = point(76. + 32. * i as f32).y;
+            ui.painter().circle_filled(pos2(b.left() + 5., y), 4., tint);
+            label(ui, pos2(b.left() + 19., y), name, 15., TEXT);
+            let value = mib(bytes);
+            right(ui, pos2(b.right(), y), &value, 15., TEXT);
+            speech += &format!(" {name} {value}.");
+        }
+        let detail = format!(
+            "{} hands against {}   ·   48 possible rivers",
+            cost.hands[0], cost.hands[1]
+        );
+        label(ui, point(176.), &detail, 15., TEXT);
+        let note =
+            "Earlier moves stay fixed. No rake. Allow extra memory for the app and hand rankings.";
+        paragraph(ui, b.with_min_y(point(203.).y), note, MUTED);
+        readout(ui, panel_rect, "joint memory", || {
+            format!("{speech} {detail}. {note}")
+        });
+    }
+}
