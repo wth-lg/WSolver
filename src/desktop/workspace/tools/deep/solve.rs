@@ -1,4 +1,5 @@
 mod board;
+pub(in crate::desktop::workspace::tools) use board::Lesson;
 mod details;
 mod grid;
 mod options;

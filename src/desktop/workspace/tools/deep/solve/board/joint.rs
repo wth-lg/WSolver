@@ -8,6 +8,8 @@ use std::sync::{
 use wsolver::table::turn::{Chips, Prepared};
 
 mod budget;
+mod lesson;
+pub(in crate::desktop::workspace::tools) use lesson::Lesson;
 mod river;
 use river::{Editor, River};
 mod result;
@@ -40,6 +42,7 @@ struct Game {
 }
 
 pub(super) struct Session {
+    back: &'static str,
     stop: Arc<AtomicBool>,
     tuning: Tuning,
     edit: Option<Tuning>,
@@ -61,10 +64,21 @@ impl Session {
         budget: Budget,
         hand: [Card; 2],
     ) -> Self {
+        Self::prepare(ctx, budget, hand, "Back to turn", move |_| {
+            board.map_err(String::from)
+        })
+    }
+    fn prepare(
+        ctx: &Context,
+        budget: Budget,
+        hand: [Card; 2],
+        back: &'static str,
+        source: impl FnOnce(&AtomicBool) -> Result<Board, String> + Send + 'static,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
         let job = Job::start(ctx, move || {
-            let board = board?;
+            let board = source(&cancel)?;
             let turn = board.joint_turn()?;
             let table = board.line().game();
             let n = table.stacks.len();
@@ -95,6 +109,7 @@ impl Session {
             })))
         });
         Self {
+            back,
             stop,
             job,
             tuning: Tuning::new(budget.limits.threads),
@@ -130,12 +145,7 @@ impl Session {
         }
         let tuning = self.tuning;
         heading(ui, head.left_center(), "Turn + river", 20., TEXT);
-        if button(
-            ui,
-            head.with_min_x(head.right() - 158.),
-            "Back to turn",
-            None,
-        ) || key(ui, Key::Escape)
+        if button(ui, head.with_min_x(head.right() - 158.), self.back, None) || key(ui, Key::Escape)
         {
             return true;
         }
@@ -236,7 +246,7 @@ impl Session {
                 label(
                     ui,
                     at + vec2(0., 73.),
-                    "Back to turn stops the calculation and keeps your hand.",
+                    format!("{} stops this calculation.", self.back),
                     15.,
                     MUTED,
                 );

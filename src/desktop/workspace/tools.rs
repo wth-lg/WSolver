@@ -25,6 +25,7 @@ pub(super) enum Tool {
     Limps,
     ThreeBets,
     Deep,
+    TurnLab,
     FlopDrill,
     ThroughDrill,
     CallDrill,
@@ -49,6 +50,7 @@ pub(super) struct Tools {
     heads_up: heads_up::Charts,
     shove: shove::PushFold,
     table: table::Table,
+    turn_lab: Option<Box<deep::Lesson>>,
     deep: Option<Box<deep::Panel>>,
     cash: cash::Cash,
     three: three::Three,
@@ -213,6 +215,7 @@ impl Tools {
                             | Tool::JointStudy
                             | Tool::SavedDrills
                             | Tool::Deep
+                            | Tool::TurnLab
                             | Tool::Defend
                     ))
                 || (tool == Tool::Three && self.active == Tool::ThreeStudy)
@@ -284,6 +287,7 @@ impl Tools {
             | Tool::JointStudy
             | Tool::SavedDrills
             | Tool::Deep
+            | Tool::TurnLab
             | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
                 let narrow = r.width() < 452.;
@@ -329,7 +333,9 @@ impl Tools {
                         label(ui, r.left_center(), self.table.caption(), 14., MUTED);
                     }
                 } else {
-                    let status = if self.active == Tool::Deep {
+                    let status = if self.active == Tool::TurnLab {
+                        "Turn lab   ·   No rake"
+                    } else if self.active == Tool::Deep {
                         if self.deep.as_ref().is_some_and(|d| d.on_board()) {
                             "Postflop   ·   No rake"
                         } else {
@@ -453,6 +459,7 @@ impl Tools {
             Tool::JointStudy => self.table.flop_drill(ui, body, gap, table::Lesson::Joint),
             Tool::CallDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Call),
             Tool::SavedDrills => self.table.saved_drills(ui, body),
+            Tool::TurnLab => self.turn_lab.get_or_insert_default().show(ui, body, gap),
             Tool::Deep => self.deep.get_or_insert_default().show(ui, body, gap),
             Tool::Defend => self.table.defend(ui, body, gap),
             Tool::Cash => self.cash.show(ui, body, gap, study),
