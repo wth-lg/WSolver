@@ -98,6 +98,62 @@ pub fn estimate(
     Ok(layout(betting, plan, threads, cancel)?.map(|l| l.stats))
 }
 
+/// Array and work budgets for one chip solve, before ranking or indexing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SolveEstimate {
+    pub deals: deals::Shape,
+    pub layout: Estimate,
+    pub training: super::TrainEstimate,
+    /// Larger of the deal build bound and the exact retained plan plus
+    /// training. Excludes borrowed inputs, allocator and runtime overhead.
+    pub total_bytes: usize,
+}
+
+/// Project the cost of the actual legal betting tree and ordered boards.
+/// The game and deal plan keep all cards compatible with either range.
+pub fn estimate_solve(
+    betting: &Betting,
+    board: &str,
+    ranges: [&str; 2],
+    threads: usize,
+    options: super::TrainOptions<impl Into<super::Method>>,
+    order: super::navigation::UpdateOrder,
+    cancel: &AtomicBool,
+) -> Result<Option<SolveEstimate>, String> {
+    let Some(deals) = deals::shape(board, ranges, threads, cancel)? else {
+        return Ok(None);
+    };
+    let Some(layout) = project(
+        betting,
+        deals.start,
+        deals.worlds,
+        threads,
+        cancel,
+        |slot| Some(deals.groups[slot / 3][slot % 3]),
+    )?
+    else {
+        return Ok(None);
+    };
+    let training = layout.stats.chip_cost(
+        betting.tree().node_count(),
+        deals.worlds,
+        layout.split.cell,
+        options,
+        order,
+    )?;
+    let total_bytes = training
+        .total_bytes
+        .checked_add(deals.retained_bytes)
+        .ok_or("Omaha solve exceeds addressable memory.")?
+        .max(deals.estimate.build_bytes);
+    Ok(Some(SolveEstimate {
+        deals,
+        layout: layout.stats,
+        training,
+        total_bytes,
+    }))
+}
+
 /// Quote both chip training and the supporting layout without building the
 /// index, policy or scratch arrays. The plan itself remains caller-owned.
 /// Returns the full horizon cost even when the supplied budgets are lower.
@@ -128,17 +184,43 @@ fn layout(
     threads: usize,
     cancel: &AtomicBool,
 ) -> Result<Option<Layout>, String> {
+    project(
+        betting,
+        plan.start(),
+        plan.worlds().len(),
+        threads,
+        cancel,
+        |slot| {
+            let mut total = 0;
+            for _ in groups(plan, slot) {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                total += 1;
+            }
+            Some(total)
+        },
+    )
+}
+
+fn project(
+    betting: &Betting,
+    start: Street,
+    n: usize,
+    threads: usize,
+    cancel: &AtomicBool,
+    group_count: impl Fn(usize) -> Option<usize>,
+) -> Result<Option<Layout>, String> {
     if !(1..=2).contains(&threads) {
         return Err("Use one or two workers.".into());
     }
-    if betting.start != plan.start() {
+    if betting.start != start {
         return Err("Betting and Omaha deals must start on the same street.".into());
     }
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
     let tree = betting.tree();
-    let n = plan.worlds().len();
     let mut stats = Estimate {
         threads,
         depth: [1; 2],
@@ -159,12 +241,10 @@ fn layout(
             continue;
         }
         stats.indexes += 1;
-        for _ in groups(plan, slot) {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(None);
-            }
-            *count += 1;
-        }
+        let Some(visible) = group_count(slot) else {
+            return Ok(None);
+        };
+        *count = visible;
         stats.keys += *count;
         rows[slot / 3] += nodes * *count as u64;
         cells[slot / 3] += edges * *count as u64;
