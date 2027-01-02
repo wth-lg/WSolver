@@ -1,3 +1,4 @@
+mod payout;
 use super::*;
 
 enum Step {
@@ -5,6 +6,7 @@ enum Step {
     Deal(usize),
     Busy(Job<Reading>),
     End(String),
+    Payout(usize, usize),
 }
 
 pub(super) struct Walk {
@@ -29,15 +31,7 @@ impl Answer {
     pub(super) fn advance(&mut self, ctx: &Context, index: usize, card: Option<Card>) {
         let node = self.solution.plan().tree().node(index).unwrap();
         self.walk.step = if node.actor().is_none() {
-            let msg = if node.live_mask().count_ones() == 1 {
-                let winner = self.info.seats[node.live_mask().trailing_zeros() as usize];
-                format!("{winner} wins after a fold.")
-            } else if card.is_none() {
-                "The money is in. The last card runs out without further betting.".into()
-            } else {
-                "Showdown. Both players have finished betting.".into()
-            };
-            Step::End(msg)
+            Step::Payout(index, 1)
         } else if node.board_len() == 5 && card.is_none() {
             Step::Deal(index)
         } else {
@@ -89,7 +83,17 @@ impl Answer {
             return false;
         }
         heading(ui, head.left_center(), "Turn + river", 20., TEXT);
-        if let Step::Deal(i) = *step {
+        if let Step::Payout(i, case) = step {
+            payout::show(
+                ui,
+                area,
+                &self.info,
+                &self.solution,
+                *i,
+                case,
+                self.reading.decision().card,
+            );
+        } else if let Step::Deal(i) = *step {
             let r = area.shrink(12.);
             heading(
                 ui,
