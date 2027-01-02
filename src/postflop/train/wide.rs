@@ -47,7 +47,7 @@ impl Tree {
 
 impl WideStockPlan {
     /// Ceiling for one explicit allowance including reports. The spot keeps its own limit.
-    pub const MAX_MIB: usize = 8192;
+    pub const MAX_MIB: usize = crate::MAX_SOLVE_MIB;
 
     /// Original input and legal actions, including the reusable spot budget.
     pub fn tree(&self) -> &Tree {
