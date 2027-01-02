@@ -1,5 +1,7 @@
 #[path = "flop/compare.rs"]
 mod compare;
+#[path = "flop/path.rs"]
+mod path;
 use super::{card_name, combo_index};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::{
@@ -13,7 +15,7 @@ use wsolver::table::{
     turn::flop::{FlopStudy, Prepared, Solution},
 };
 
-const HELP: &str = "Use flop compare CASE [rounds] [workers] [all|method] [compact|double], flop demo|duel, flop copy demo|duel|BOARD, flop check FILE or flop open FILE. Use - for standard input.";
+const HELP: &str = "Use flop path FILE [1|2|4s|...], flop compare CASE [rounds] [workers] [all|method] [compact|double], flop demo|duel, flop copy demo|duel|BOARD, flop check FILE or flop open FILE. Use - for standard input.";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn lesson(name: &str) -> Result<FlopStudy, String> {
@@ -135,7 +137,12 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     {
         return compare::run(rest);
     }
+    let path = match args {
+        [cmd, _, moves @ ..] if cmd == "path" => Some(moves),
+        _ => None,
+    };
     let (check, d) = match args {
+        [cmd, file, ..] if cmd == "path" => (false, read(file)?),
         [a] if matches!(a.as_str(), "duel" | "demo") => (false, lesson(a)?),
         [a, b] if a == "copy" => {
             print!("{}", lesson(b)?.to_json()?);
@@ -173,5 +180,9 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         "Training and evaluation {:.3} s.",
         start.elapsed().as_secs_f64()
     );
-    show(&solved, &d, &pool)
+    if let Some(moves) = path {
+        path::walk(&solved, &d, &pool, moves)
+    } else {
+        show(&solved, &d, &pool)
+    }
 }
