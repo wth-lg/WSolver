@@ -1,9 +1,12 @@
 use super::*;
+mod gallery;
+use gallery::{Gallery, Pick};
 use wsolver::table::external::board::{BoardStudy, presets};
 
 #[derive(Default)]
 pub(in crate::desktop::workspace::tools) struct Lesson {
     session: Option<Session>,
+    gallery: Option<Gallery>,
     open: Option<reopen::Open>,
     saved: Option<local::Shelf>,
 }
@@ -17,6 +20,17 @@ impl Lesson {
             if session.show(ui, head, area) {
                 self.session = None;
                 ui.ctx().request_discard("Return to examples");
+            }
+            return;
+        }
+        if let Some(gallery) = &mut self.gallery {
+            match gallery.show(ui, head, area) {
+                Pick::Choose => {}
+                Pick::Exit => {
+                    self.gallery = None;
+                    ui.ctx().request_discard("Return to Turn lab");
+                }
+                Pick::Study(study) => self.begin(ui, *study),
             }
             return;
         }
@@ -56,9 +70,30 @@ impl Lesson {
             ui.ctx().request_discard("See saved turns");
             return;
         }
+        if button(
+            ui,
+            rect(head.left() + 449., head.top(), 143., head.height()),
+            "More boards",
+            None,
+        ) || key(ui, Key::B)
+        {
+            self.gallery = Some(Gallery::default());
+            ui.ctx().request_discard("Choose a turn board");
+            return;
+        }
         heading(ui, head.left_center(), "Turn lab", 21., TEXT);
         let note = "Same hand, two different pots. Should you check or bet?";
-        right(ui, head.right_center(), note, 16., MUTED);
+        right(
+            ui,
+            head.right_center(),
+            if head.width() > 1120. {
+                note
+            } else {
+                "Same hand. Two different pots."
+            },
+            16.,
+            MUTED,
+        );
         let study = presets::heads_up().expect("known cards");
         let strip = area.with_max_y(area.top() + (area.height() * 0.36).min(199.));
         context(ui, strip, &study, note);
@@ -78,7 +113,11 @@ impl Lesson {
             ui.ctx(),
             budget,
             study.example,
-            "Examples",
+            if self.gallery.is_some() {
+                "More boards"
+            } else {
+                "Examples"
+            },
             None,
             move |stop| {
                 let s = &study.preflop;
