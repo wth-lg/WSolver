@@ -148,10 +148,7 @@ pub(super) struct View<'a> {
 
 impl View<'_> {
     fn full(&self) -> bool {
-        self.questions
-            .first()
-            .and_then(|q| q.samples[0].as_ref())
-            .is_some_and(|v| v.complete())
+        self.questions.first().is_some_and(Question::complete)
     }
 }
 
