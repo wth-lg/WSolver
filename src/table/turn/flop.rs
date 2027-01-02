@@ -8,6 +8,8 @@ mod train;
 pub use train::Solution;
 mod game;
 mod inspect;
+mod linked;
+pub use linked::Linked;
 mod strategy;
 pub use game::Game;
 mod cost;

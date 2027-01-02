@@ -91,8 +91,19 @@ impl Sizes {
     /// Translate the remaining streets into betting order without
     /// mistaking a folded seat's menu for a surviving player's menu.
     pub(crate) fn last_two(mut self, count: usize, live: [usize; 2]) -> Result<Self, &'static str> {
+        self = self.for_pair(count, live)?;
+        self.flop.clear();
+        Ok(self)
+    }
+
+    pub(crate) fn for_pair(mut self, count: usize, live: [usize; 2]) -> Result<Self, &'static str> {
         self.template(count)?;
-        for level in self.turn.iter_mut().chain(&mut self.river) {
+        for level in self
+            .flop
+            .iter_mut()
+            .chain(&mut self.turn)
+            .chain(&mut self.river)
+        {
             level.overrides.retain_mut(|(seat, _)| {
                 if let Some(i) = live.iter().position(|v| v == seat) {
                     *seat = i;
@@ -102,7 +113,6 @@ impl Sizes {
                 }
             });
         }
-        self.flop.clear();
         Ok(self)
     }
 
