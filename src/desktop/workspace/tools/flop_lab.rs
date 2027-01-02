@@ -55,6 +55,9 @@ impl Panel {
         let line = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
         let foot = a.with_min_y(a.bottom() - 44.);
         let mut d = FlopStudy::lesson(self.large).expect("valid starting flop");
+        if self.solve.browsing(ui, head, main, &mut d) {
+            return;
+        }
         if let Some(hand) = self.solve.practice_hand() {
             d.source.example = hand;
         }

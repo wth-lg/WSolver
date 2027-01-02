@@ -1,6 +1,7 @@
 use super::*;
 mod practice;
 mod prices;
+use crate::desktop::workspace::tools::deep::{GridChange, JointGrid, PracticeGroup};
 use chop_solver::equity::combo_index;
 use std::{sync::atomic::AtomicU32, time::Instant};
 use wsolver::table::turn::{Progress, Reading, flop::Solution};
@@ -8,6 +9,8 @@ use wsolver::table::turn::{Progress, Reading, flop::Solution};
 #[derive(Default)]
 pub(super) struct Solve {
     long: Option<u32>,
+    grid: Option<JointGrid>,
+    selected: Option<[u8; 2]>,
     prices: Option<prices::View>,
     drill: Option<practice::Set>,
     active: Option<Active>,
@@ -65,6 +68,28 @@ fn calculate(
     }))
 }
 impl Solve {
+    pub(super) fn browsing(&mut self, ui: &Ui, head: Rect, area: Rect, d: &mut FlopStudy) -> bool {
+        if let Some(hand) = self.selected {
+            d.source.example = hand;
+        }
+        let Some(grid) = &mut self.grid else {
+            return false;
+        };
+        if let Some(action) = grid.show(ui, head, area, &mut d.source.example) {
+            match action {
+                GridChange::Back => {}
+                GridChange::Pick => self.selected = Some(d.source.example),
+                GridChange::Practice(group) => {
+                    if let Some(out) = &self.result {
+                        self.drill = practice::Set::start(&out.reading, 0, Some(group));
+                    }
+                }
+            }
+            self.grid = None;
+            ui.ctx().request_discard("Return from flop hands");
+        }
+        true
+    }
     pub(super) fn practice_hand(&self) -> Option<[u8; 2]> {
         self.drill.as_ref().map(|v| v.hand())
     }
@@ -259,8 +284,29 @@ impl Solve {
         let why = "On average, this is what one player could gain by adapting perfectly to the other. A high gap means these frequencies can still move.";
         paragraph(ui, row(264., 78.), why, MUTED);
         let tools = foot.translate(vec2(0., -54.));
-        if button(ui, tools, "Practice flop", None) || key(ui, Key::P) {
-            self.drill = practice::Set::start(&out.reading, 0);
+        if button(
+            ui,
+            tools.with_min_x(a.center().x + 5.),
+            "Browse hands",
+            None,
+        ) || key(ui, Key::G)
+        {
+            self.grid = JointGrid::joint(
+                &out.reading,
+                d.source.board.to_vec(),
+                "Big blind",
+                d.source.example,
+                |v| prices::name(v, false),
+            );
+            ui.ctx().request_discard("Browse all flop hands");
+        } else if button(
+            ui,
+            tools.with_max_x(a.center().x - 5.),
+            "Practice flop",
+            None,
+        ) || key(ui, Key::P)
+        {
+            self.drill = practice::Set::start(&out.reading, 0, None);
             ui.ctx().request_discard("Practice from this strategy");
         }
         readout(ui, a, "flop solved", || {
@@ -282,6 +328,7 @@ impl Solve {
             None,
         ) || key(ui, Key::Escape)
         {
+            self.selected = None;
             self.result = None;
             ui.ctx().request_discard("Return to flop settings");
         }

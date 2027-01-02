@@ -20,13 +20,13 @@ struct Row {
     hands: Vec<usize>,
 }
 
-pub(super) enum Change {
+pub(in crate::desktop::workspace::tools) enum Change {
     Back,
     Pick,
     Practice(super::drill::Group),
 }
 
-pub(super) struct Chart {
+pub(in crate::desktop::workspace::tools) struct Chart {
     source: Arc<Range>,
     bands: Option<bands::Bands>,
     filtering: bool,
@@ -96,7 +96,7 @@ fn legend(ui: &Ui, g: Rect, actions: &[Move]) -> String {
 }
 
 impl Chart {
-    pub(super) fn joint(
+    pub(in crate::desktop::workspace::tools) fn joint(
         r: &wsolver::table::turn::Reading,
         cards: Vec<Card>,
         who: &'static str,
@@ -180,7 +180,7 @@ impl Chart {
         }
     }
 
-    pub(super) fn show(
+    pub(in crate::desktop::workspace::tools) fn show(
         &mut self,
         ui: &Ui,
         head: Rect,

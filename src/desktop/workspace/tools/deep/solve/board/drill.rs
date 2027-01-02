@@ -12,16 +12,16 @@ use wsolver::table::{
 };
 
 #[derive(Clone)]
-pub(super) struct Group {
+pub(in crate::desktop::workspace::tools) struct Group {
     name: &'static str,
     allowed: std::sync::Arc<[bool; 1326]>,
 }
 
 impl Group {
-    pub(super) fn name(&self) -> &'static str {
+    pub(in crate::desktop::workspace::tools) fn name(&self) -> &'static str {
         self.name
     }
-    pub(super) fn includes(&self, id: u16) -> bool {
+    pub(in crate::desktop::workspace::tools) fn includes(&self, id: u16) -> bool {
         self.allowed[id as usize]
     }
     pub(super) fn new(name: &'static str, ids: &[usize]) -> Self {

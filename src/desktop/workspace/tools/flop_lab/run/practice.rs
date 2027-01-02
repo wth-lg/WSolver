@@ -4,15 +4,20 @@ use chop_solver::equity::combo_cards;
 use wsolver::table::turn::Price;
 
 pub(super) struct Set {
+    group: Option<PracticeGroup>,
     hands: Vec<u16>,
     picks: Vec<usize>,
     index: usize,
     seed: u32,
 }
 impl Set {
-    pub(super) fn start(r: &Reading, seed: u32) -> Option<Self> {
+    pub(super) fn start(r: &Reading, seed: u32, group: Option<PracticeGroup>) -> Option<Self> {
         Some(Self {
-            hands: r.decision().practice_hands(seed).ok()?,
+            hands: r
+                .decision()
+                .practice_matching(seed, |id| group.as_ref().is_none_or(|g| g.includes(id)))
+                .ok()?,
+            group,
             picks: vec![],
             index: 0,
             seed,
@@ -79,7 +84,7 @@ impl Set {
                 "New set",
                 Some(MINT),
             ) || key(ui, Key::N))
-                && let Some(next) = Self::start(r, self.seed.wrapping_add(1))
+                && let Some(next) = Self::start(r, self.seed.wrapping_add(1), self.group.clone())
             {
                 *self = next;
                 ui.ctx().request_discard("Draw again");
@@ -114,9 +119,12 @@ impl Set {
                     ui.ctx().request_discard("Next flop hand");
                 }
             } else {
-                let prompt = "How would you play this hand?";
-                heading(ui, row(54., 30.).left_center(), prompt, 18., TEXT);
-                speech.push_str(prompt);
+                let prompt = self.group.as_ref().map_or_else(
+                    || "How would you play this hand?".to_owned(),
+                    |g| format!("{}   ·   Your move", g.name()),
+                );
+                heading(ui, row(54., 30.).left_center(), &prompt, 18., TEXT);
+                speech.push_str(&prompt);
                 for (i, v) in values.iter().enumerate() {
                     let name = format!("{}   {}", i + 1, prices::name(v, false));
                     if button(ui, row(110. + i as f32 * 71., 60.), &name, None)
