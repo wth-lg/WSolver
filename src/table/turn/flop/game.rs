@@ -65,6 +65,18 @@ impl Deal {
         if layout.required(compact) > bytes {
             return Err("Choose fewer bets or turn cards, or raise the flop memory limit.");
         }
+        self.expand(chips, sizes, turns, layout, pool, stop)
+    }
+
+    pub(super) fn expand(
+        &self,
+        chips: Chips,
+        sizes: &Sizes,
+        turns: &[Card],
+        layout: Budget,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Game>, &'static str> {
         let mut end = layout.opening;
         let mut remaining = layout.matrices;
         let Some(turns) = self.collect_turns(turns, pool, stop, |q| {
