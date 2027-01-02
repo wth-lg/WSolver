@@ -8,7 +8,7 @@ mod joint;
 #[path = "linked_board/practice.rs"]
 mod practice;
 use chop_solver::{
-    cards::{card_name, parse_board, parse_card},
+    cards::{card_name, parse_board},
     equity::combo_index,
 };
 use std::{
@@ -21,84 +21,18 @@ use wsolver::{
     postflop::update::Predictive,
     table::{
         Action::{Call, Check, Fold, RaiseTo},
-        Game, Menu,
         external::{
-            Options, Refit, Rule, Schedule, Study,
-            board::{Algorithm, BoardStudy, Config, RoundSetup},
+            Rule,
+            board::{
+                Algorithm, BoardStudy, Config,
+                presets::{four_bet as example, heads_up as duel},
+            },
         },
         streets::{Level, Size},
     },
 };
 
 const USAGE: &str = "Use joint, demo [workers], duel [workers], copy [duel], open FILE [workers], compare, or practice [set [decision [FILE]]]. Use - to read standard input. Or compare [series seats [board number]].";
-
-fn example() -> Result<BoardStudy, String> {
-    let preflop = Study {
-        game: Game {
-            stacks: vec![200; 6],
-            button: 3,
-            small_blind: 1,
-            big_blind: 2,
-            ante: 0,
-            raises: [5, 20, 48, 110]
-                .map(|size| Menu {
-                    to: vec![size],
-                    all_in: false,
-                })
-                .to_vec(),
-            allow_limps: true,
-        },
-        line: vec![RaiseTo(5), Fold, Fold, Fold, Fold, RaiseTo(20), RaiseTo(48)],
-        schedule: Schedule {
-            opening: Options {
-                batches: 64,
-                max_memory_mb: 640,
-                ..Options::default()
-            },
-            refit: Refit::Thin,
-            reply_rule: Rule::Linear,
-            reply_batches: 256,
-        },
-    };
-    let round = |rule, moves| RoundSetup {
-        levels: [Size::Pot(5000), Size::Times(250)]
-            .map(|s| Level {
-                common: vec![s],
-                overrides: vec![],
-            })
-            .to_vec(),
-        config: Config {
-            batches: 1024,
-            draws: 16,
-            threads: 8,
-            max_memory_mb: 512,
-            rule,
-        },
-        moves,
-    };
-    Ok(BoardStudy {
-        preflop,
-        close: Call,
-        board: parse_board("Qs8h3c4sJd")?,
-        example: [parse_card("Kc")?, parse_card("Qd")?],
-        rounds: vec![
-            round(Rule::Linear.into(), vec![Check, RaiseTo(49), Call]),
-            round(Rule::Linear.into(), vec![Check, Check]),
-            round(Algorithm::Predictive(Predictive::Half), vec![RaiseTo(98)]),
-        ],
-    })
-}
-
-fn duel() -> Result<BoardStudy, String> {
-    let mut d = example()?;
-    d.preflop.game.stacks = vec![200; 2];
-    d.preflop.game.button = 0;
-    d.preflop.line = vec![RaiseTo(5)];
-    d.rounds[0].moves = vec![Check, Check];
-    d.rounds[1].config.rule = Algorithm::Stock;
-    d.rounds[2].moves.clear();
-    Ok(d)
-}
 
 fn read(path: &str) -> Result<BoardStudy, String> {
     let reader: Box<dyn Read> = if path == "-" {
