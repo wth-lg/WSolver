@@ -230,7 +230,7 @@ impl Panel {
             return;
         }
         let mut draft = Draft::wider_turn();
-        draft.extended = true;
+        draft.work = spots::Work::Turn;
         draft.rounds = "160".into();
         draft.training.order =
             wsolver::equity::omaha::postflop::navigation::UpdateOrder::Alternating;
@@ -678,7 +678,7 @@ impl Panel {
             {
                 let mut draft = Draft::from(source);
                 draft.rounds = "160".into();
-                draft.extended = true;
+                draft.work = spots::Work::Turn;
                 self.editor = Some(Box::new(draft));
                 ui.ctx().request_discard("Review a fresh turn solve");
                 return;
