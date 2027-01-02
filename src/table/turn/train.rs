@@ -1,5 +1,7 @@
+use super::plan::Choice;
 use super::{AtomicBool, Engine, Evaluation, Ordering, Plan, ThreadPool, sweep::Work};
 use crate::postflop::update::{Method, Prediction, Regret};
+use crate::table::streets::Street;
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -50,14 +52,14 @@ impl Solution {
 }
 
 #[derive(Clone, Copy)]
-struct Rule {
+pub(super) struct Rule {
     regret: Regret<f64>,
     average: f64,
     predict: Option<Prediction<f64>>,
 }
 
 impl Rule {
-    fn new(o: Options, round: u32) -> Result<Self, &'static str> {
+    pub(super) fn new(o: Options, round: u32) -> Result<Self, &'static str> {
         match o.method {
             Method::Standard(s) => {
                 let (regret, average) = s.coefficients(round, o.rounds)?;
@@ -79,13 +81,13 @@ impl Rule {
     }
 }
 
-struct Tables<'a> {
-    policy: &'a mut [f64],
-    regret: &'a mut [f64],
-    sum: &'a mut [f64],
+pub(super) struct Tables<'a> {
+    pub policy: &'a mut [f64],
+    pub regret: &'a mut [f64],
+    pub sum: &'a mut [f64],
 }
 
-fn normalize(v: &mut [f64], n: usize) {
+pub(super) fn normalize(v: &mut [f64], n: usize) {
     let m = v.len() / n;
     for j in 0..n {
         let total = (0..m).map(|a| v[a * n + j]).sum::<f64>();
@@ -101,11 +103,18 @@ fn normalize(v: &mut [f64], n: usize) {
 }
 
 impl Tables<'_> {
-    fn step(self, p: &Plan, rule: Rule, side: usize, river: bool, w: &Work) {
-        let n = p.cards.chance.hands[side].len();
-        for (node, row) in p.rows.iter().enumerate() {
+    pub(super) fn step(
+        self,
+        rows: &[Option<Choice>],
+        n: usize,
+        rule: Rule,
+        side: usize,
+        street: Street,
+        w: &Work,
+    ) {
+        for (node, row) in rows.iter().enumerate() {
             let Some(r) = row else { continue };
-            if r.river != river || r.side != side {
+            if r.street != street || r.side != side {
                 continue;
             }
             let own = &w.reach[side][node * n..(node + 1) * n];
@@ -140,8 +149,9 @@ impl Tables<'_> {
         }
     }
 
-    fn advance(self, e: &Engine, rule: Rule, s: usize, pool: &ThreadPool) {
+    pub(super) fn advance(self, e: &Engine, rule: Rule, s: usize, pool: &ThreadPool) {
         let p = &e.plan;
+        let n = p.cards.chance.hands[s].len();
         let (pt, pr) = self.policy.split_at_mut(p.turn);
         let (rt, rr) = self.regret.split_at_mut(p.turn);
         let (st, sr) = self.sum.split_at_mut(p.turn);
@@ -150,7 +160,7 @@ impl Tables<'_> {
             regret: rt,
             sum: st,
         }
-        .step(p, rule, s, false, &e.turn);
+        .step(&p.rows, n, rule, s, Street::Turn, &e.turn);
         if p.river == 0 {
             return;
         }
@@ -165,7 +175,7 @@ impl Tables<'_> {
                         regret,
                         sum,
                     }
-                    .step(p, rule, s, true, w);
+                    .step(&p.rows, n, rule, s, Street::River, w);
                 });
         });
     }
@@ -178,11 +188,11 @@ impl Plan {
         self.cost().bytes()
     }
 
-    fn average(&self, src: &[f64], dst: &mut [f64]) {
+    pub(super) fn average(&self, src: &[f64], dst: &mut [f64]) {
         dst.copy_from_slice(src);
         for r in self.rows.iter().flatten() {
             let n = self.cards.chance.hands[r.side].len();
-            if r.river {
+            if r.river() {
                 for block in dst[self.turn..].chunks_exact_mut(self.river) {
                     normalize(&mut block[r.cells.clone()], n);
                 }
