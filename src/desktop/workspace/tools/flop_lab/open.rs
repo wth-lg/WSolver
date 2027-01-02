@@ -4,6 +4,7 @@ use wsolver::table::streets::Size;
 #[derive(Default)]
 pub(super) struct Panel {
     text: String,
+    board: bool,
     review: Option<Result<felt::Snapshot, String>>,
 }
 
@@ -29,6 +30,12 @@ pub(super) fn decode(s: &str) -> Result<felt::Snapshot, String> {
     felt::Snapshot::new(d)
 }
 
+fn board_setup(text: &str) -> Result<felt::Snapshot, String> {
+    use wsolver::table::external::board::BoardStudy;
+    let board = BoardStudy::from_json(text.as_bytes())?;
+    felt::Snapshot::new(FlopStudy::half_pot(board, vec![])?)
+}
+
 impl Panel {
     pub(super) fn show(
         &mut self,
@@ -36,7 +43,17 @@ impl Panel {
         head: Rect,
         area: Rect,
     ) -> Option<Option<felt::Snapshot>> {
-        heading(ui, head.left_center(), "Open flop setup", 22., TEXT);
+        heading(
+            ui,
+            head.left_center(),
+            if self.board {
+                "Start from a board study"
+            } else {
+                "Open flop setup"
+            },
+            22.,
+            TEXT,
+        );
         if button(ui, head.with_min_x(head.right() - 140.), "Cancel", None) || key(ui, Key::Escape)
         {
             return Some(None);
@@ -45,9 +62,15 @@ impl Panel {
             let (a, summary) = setup::describe(ui, area, snap);
             let foot = a.with_min_y(a.bottom() - 42.);
             let before = snap.setup.source.preflop.schedule.opening.max_memory_mb;
-            let msg = format!(
-                "Preflop limit   ·   {before} MiB. Opening replaces the current setup. You can check the cost before solving."
-            );
+            let msg = if self.board {
+                format!(
+                    "Preflop limit   ·   {before} MiB. Keep the preflop line and flop. Reset later cards and actions. Start with half-pot bets on all streets. Opening replaces the current setup."
+                )
+            } else {
+                format!(
+                    "Preflop limit   ·   {before} MiB. Opening replaces the current setup. You can check the cost before solving."
+                )
+            };
             paragraph(
                 ui,
                 rect(a.left(), a.top() + 322., a.width(), 84.),
@@ -70,13 +93,31 @@ impl Panel {
             }
             return None;
         }
+        if button(
+            ui,
+            rect(head.right() - 382., head.top(), 232., head.height()),
+            if self.board {
+                "Use flop text"
+            } else {
+                "Use board text"
+            },
+            None,
+        ) {
+            self.board = !self.board;
+            self.review = None;
+            ui.ctx().request_discard("Change input type");
+        }
         panel(ui, area);
         let a = area.shrink(23.);
         let foot = a.with_min_y(a.bottom() - 42.);
         heading(
             ui,
             a.left_top() + vec2(0., 14.),
-            "Paste the text from Copy setup",
+            if self.board {
+                "Paste the text from Copy board setup"
+            } else {
+                "Paste the text from Copy setup"
+            },
             20.,
             TEXT,
         );
@@ -86,6 +127,10 @@ impl Panel {
         }
         let (note, color) = match &self.review {
             Some(Err(e)) => (e.as_str(), CORAL),
+            _ if self.board => (
+                "From Deep preflop, use Copy board setup after reaching a flop with two players left. Start fresh from that flop with all possible turns. Check memory before solving.",
+                MUTED,
+            ),
             _ => (
                 "Check the cards and settings before opening. Everything stays on this Mac.",
                 MUTED,
@@ -104,7 +149,11 @@ impl Panel {
             "Check setup",
             Some(MINT),
         ) {
-            self.review = Some(decode(&self.text));
+            self.review = Some(if self.board {
+                board_setup(&self.text)
+            } else {
+                decode(&self.text)
+            });
             ui.ctx().request_discard("Check flop setup");
         } else if !self.text.is_empty()
             && button(ui, foot.with_max_x(foot.left() + 118.), "Clear", None)
