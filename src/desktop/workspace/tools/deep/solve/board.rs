@@ -6,6 +6,7 @@ mod budget;
 mod hands;
 mod job;
 mod joint;
+pub(in crate::desktop::workspace::tools) use joint::Lesson;
 mod limits;
 mod method;
 mod next;

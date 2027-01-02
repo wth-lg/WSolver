@@ -314,6 +314,12 @@ pub(super) const TASKS: &[Task] = &[
         "practice library manage saved drills replay again new hands resume collection postflop rename copy delete bookmark",
     ),
     task(
+        Calculator(Tool::TurnLab),
+        "Turn lab",
+        "Try top pair in two pots. Solve the turn and every river.",
+        "turn lab joint solve both 4bet 4-bet small pot top pair",
+    ),
+    task(
         Calculator(Tool::Deep),
         "Deep preflop",
         "Face a 4-bet. Follow the chips and try each reply.",
