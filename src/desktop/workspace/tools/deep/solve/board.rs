@@ -171,7 +171,7 @@ impl Preview {
             return true;
         }
         if let Some(change) = &mut self.edit {
-            if let Some(keep) = change.show(ui, head, area, live, stage) {
+            if let Some(keep) = change.show(ui, head, area, live, stage, line.game().stacks.len()) {
                 if keep {
                     self.budget = *change;
                 }

@@ -124,7 +124,9 @@ impl Budget {
                     "{n} positions    ·    {w} of {} {unit}    ·    {bytes:.1} MiB reserved",
                     self.limits.threads
                 );
-                let estimate = if w < self.limits.threads {
+                let estimate = if board.is_ok_and(Board::exact_river) {
+                    "One worker covers both ranges in one pass per batch. Adding workers here would repeat the same work."
+                } else if w < self.limits.threads {
                     "The selected limits or available tasks reduce the worker count. The solver will use the same deals."
                 } else {
                     "Smaller worker counts leave other apps more room. The same choices use the same deals on every worker count."
