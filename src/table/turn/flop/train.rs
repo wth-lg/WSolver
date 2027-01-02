@@ -58,11 +58,13 @@ impl Game {
         }
     }
 
-    fn average<H: History>(&self, sum: &[H], dst: &mut [f64]) {
+    fn average<H: History>(&self, sum: &[H], dst: &mut [f64], pool: &ThreadPool) {
         self.opening_average(sum, dst);
         for t in &self.turns.branches {
             let part = t.data.span.clone();
-            t.data.plan.average(&sum[part.clone()], &mut dst[part]);
+            t.data
+                .plan
+                .average(&sum[part.clone()], &mut dst[part], pool);
         }
         self.send_opening(dst);
     }
@@ -83,7 +85,7 @@ impl Game {
             w.walk(s, opening, true, |e, b| {
                 let span = b.data.span.clone();
                 let block = &mut later[..span.len()];
-                b.data.plan.average(&sum[span], block);
+                b.data.plan.average(&sum[span], block, pool);
                 self.send_to(b, opening, block);
                 e.pass(s, block, pool, stop, true)
             })
@@ -179,7 +181,7 @@ impl Game {
                 || (opts.check_every > 0 && round.is_multiple_of(opts.check_every))
             {
                 let result = if round == opts.rounds {
-                    self.average(&sum, &mut current);
+                    self.average(&sum, &mut current, pool);
                     walk.measure(&mut current)
                 } else {
                     self.checkpoint(&mut walk, &sum, &mut scratch, pool, stop)
@@ -197,7 +199,7 @@ impl Game {
                 }
                 if round == opts.rounds || opts.target.is_some_and(|v| gap <= v) {
                     if round != opts.rounds {
-                        self.average(&sum, &mut current);
+                        self.average(&sum, &mut current, pool);
                     }
                     return Ok(Some(Solution {
                         game: self.clone(),
