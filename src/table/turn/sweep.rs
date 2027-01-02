@@ -91,6 +91,10 @@ impl Plan {
     /// Initial public behavior, equally likely actions at every decision.
     pub fn uniform(&self) -> Vec<f64> {
         let mut v = vec![0.; self.cells()];
+        self.fill_uniform(&mut v);
+        v
+    }
+    pub(super) fn fill_uniform(&self, v: &mut [f64]) {
         for (i, row) in self.rows.iter().enumerate() {
             let Some(r) = row else { continue };
             let p = 1. / r.children.len() as f64;
@@ -102,10 +106,9 @@ impl Plan {
                 v[r.cells.clone()].fill(p);
             }
         }
-        v
     }
 
-    fn validate(&self, policy: &[f64]) -> Result<(), &'static str> {
+    pub(super) fn validate(&self, policy: &[f64]) -> Result<(), &'static str> {
         if policy.len() != self.cells() || policy.iter().any(|p| !(0.0..=1.).contains(p)) {
             return Err("Use a probability for every strategy cell.");
         }
