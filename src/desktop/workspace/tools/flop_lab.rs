@@ -8,6 +8,7 @@ use std::sync::{
 };
 use wsolver::table::turn::flop::{FlopStudy, Prepared};
 mod felt;
+mod local;
 mod method;
 mod open;
 mod resources;
