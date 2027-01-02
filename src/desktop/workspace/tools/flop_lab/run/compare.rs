@@ -1,0 +1,263 @@
+use super::*;
+use crate::desktop::paint::right;
+use wsolver::{postflop::update::METHODS, table::turn::MethodScore};
+
+pub(super) struct Panel {
+    pub visible: bool,
+    selected: usize,
+    original: usize,
+    scores: [Option<MethodScore>; METHODS.len()],
+    active: Option<Trial>,
+    error: Option<String>,
+}
+struct Trial {
+    job: Job<Option<MethodScore>>,
+    stop: Arc<AtomicBool>,
+    count: Arc<AtomicU32>,
+    method: usize,
+}
+impl Drop for Trial {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+impl Panel {
+    pub(super) fn new(score: MethodScore) -> Self {
+        let mut scores = [None; METHODS.len()];
+        scores[score.index] = Some(score);
+        Self {
+            visible: false,
+            original: score.index,
+            selected: usize::from(score.index == 0),
+            scores,
+            active: None,
+            error: None,
+        }
+    }
+    fn start(&mut self, ui: &Ui, d: &FlopStudy, s: &Arc<Solution>) {
+        let method = self.selected;
+        let (stop, count) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicU32::new(0)),
+        );
+        let (d, s, flag, step) = (d.clone(), s.clone(), stop.clone(), count.clone());
+        let job = Job::start(ui.ctx(), move || {
+            let mut opts = d.options(s.game().chips().pot)?;
+            opts.method = METHODS[method].0;
+            let pool = ThreadPoolBuilder::new()
+                .num_threads(d.workers)
+                .build()
+                .map_err(|e| e.to_string())?;
+            let start = Instant::now();
+            let result = s.trial(opts, &pool, &flag, |p| {
+                step.store(p.round, Ordering::Relaxed)
+            })?;
+            Ok(result.map(|fit| fit.method_score(start.elapsed())))
+        });
+        self.active = Some(Trial {
+            job,
+            stop,
+            count,
+            method,
+        });
+        self.error = None;
+        ui.ctx().request_discard("Train another method");
+    }
+    fn poll(&mut self, ui: &Ui) {
+        if let Some(t) = &self.active
+            && let Some(result) = t.job.poll(ui.ctx())
+        {
+            if !t.stop.load(Ordering::Relaxed) {
+                match result {
+                    Ok(Some(v)) => self.scores[v.index] = Some(v),
+                    Ok(None) => {}
+                    Err(e) => self.error = Some(e),
+                }
+            }
+            self.active = None;
+        }
+    }
+    fn table(&mut self, ui: &Ui, r: Rect) {
+        let at = |x, y| pos2(r.left() + r.width() * x, r.top() + y);
+        let cols = [0.34, 0.58, 0.79, 0.99];
+        label(ui, at(0.02, 13.), "Method", 14., MUTED);
+        for (x, heading) in cols
+            .into_iter()
+            .zip(["Rounds", "Gap (% pot)", "Check", "Time"])
+        {
+            right(ui, at(x, 13.), heading, 14., MUTED);
+        }
+        let h = ((r.height() - 39.) / METHODS.len() as f32).min(65.);
+        for (i, &(_, name, _)) in METHODS.iter().enumerate() {
+            let y = 35. + h * i as f32;
+            let cell = rect(r.left(), r.top() + y, r.width(), h - 5.);
+            let selected = self.selected == i;
+            if selected || i % 2 == 0 {
+                ui.painter().rect_filled(
+                    cell,
+                    7,
+                    if selected {
+                        WELL
+                    } else {
+                        Color32::from_white_alpha(4)
+                    },
+                );
+            }
+            let button_area = cell.with_max_x(at(0.225, 0.).x);
+            if button(ui, button_area, name, selected.then_some(MINT)) {
+                self.selected = i;
+                self.error = None;
+                ui.ctx().request_discard("Inspect method");
+            }
+            let detail = if let Some(v) = self.scores[i] {
+                let vals = [
+                    v.rounds.to_string(),
+                    format!("{:.5}%", v.gap_pct),
+                    format!("{:.2}%", 100. * v.checks),
+                    format!("{:.2} s", v.elapsed.as_secs_f64()),
+                ];
+                for (j, x) in cols.iter().enumerate() {
+                    right(
+                        ui,
+                        pos2(at(*x, 0.).x, cell.center().y),
+                        &vals[j],
+                        15.,
+                        if j == 1 { MINT } else { TEXT },
+                    );
+                }
+                format!(
+                    "{} rounds, gap {} of pot, checks {}, training time {}",
+                    vals[0], vals[1], vals[2], vals[3]
+                )
+            } else {
+                let msg = if self.active.as_ref().is_some_and(|t| t.method == i) {
+                    "Solving…"
+                } else {
+                    "Not run"
+                };
+                label(
+                    ui,
+                    cell.left_center() + vec2(button_area.width() + 16., 0.),
+                    msg,
+                    14.,
+                    MUTED,
+                );
+                msg.into()
+            };
+            readout(
+                ui,
+                cell.with_min_x(button_area.right() + 4.),
+                ("method score", i),
+                || format!("{name}. {detail}"),
+            );
+        }
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &Ui,
+        head: Rect,
+        area: Rect,
+        d: &FlopStudy,
+        s: &Arc<Solution>,
+    ) {
+        self.poll(ui);
+        heading(ui, head.left_center(), "Compare methods", 22., TEXT);
+        let count = self.scores.iter().flatten().count();
+        let original = METHODS[self.original].1;
+        let summary = format!(
+            "{count} of {} complete    ·    Your solution uses {original}",
+            METHODS.len()
+        );
+        label(
+            ui,
+            head.left_center() + vec2(230., 0.),
+            &summary,
+            15.,
+            MUTED,
+        );
+        if self.active.is_none()
+            && (button(
+                ui,
+                head.with_min_x(head.right() - 173.),
+                "Back to solution",
+                None,
+            ) || key(ui, Key::Escape))
+        {
+            self.visible = false;
+            ui.ctx().request_discard("Return to your solution");
+            return;
+        }
+        let x = area.left() + area.width() * 0.62;
+        let table = area.with_max_x(x - 6.);
+        let side = area.with_min_x(x + 6.);
+        panel(ui, table);
+        panel(ui, side);
+        self.table(ui, table.shrink(17.));
+        let a = side.shrink(20.);
+        let row = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
+        let (_, name, k) = METHODS[self.selected];
+        let what = method::description(k);
+        heading(ui, row(0., 25.).left_center(), name, 21., TEXT);
+        paragraph(ui, row(39., 80.), what, MUTED);
+        let rule = d.goal_bp.map_or_else(
+            || format!("{} rounds", d.rounds),
+            |v| format!("{} rounds or {}", d.rounds, stop::display(v)),
+        );
+        let cost = s.comparison_bytes().div_ceil(1 << 20);
+        let fits = cost <= d.memory_mib;
+        let use_memory = format!("{cost} of {} MiB with both strategies", d.memory_mib);
+        let detail = format!(
+            "{}    ·    {}",
+            resources::workers(d),
+            resources::precision(d)
+        );
+        heading(ui, row(120., 24.).left_center(), &rule, 17., TEXT);
+        label(ui, row(149., 21.).left_center(), &detail, 15., MUTED);
+        label(
+            ui,
+            row(178., 21.).left_center(),
+            &use_memory,
+            15.,
+            if fits { MINT } else { GOLD },
+        );
+        let note = "A smaller gap leaves less room to improve against the other player. Check is how often the first player checks across all hands. Time excludes shared setup.";
+        paragraph(ui, row(219., 102.), note, TEXT);
+        let action = a.with_min_y(a.bottom() - 41.);
+        let status = if let Some(t) = &self.active {
+            if t.stop.load(Ordering::Relaxed) {
+                "Stopping safely…".into()
+            } else {
+                if button(ui, action, "Stop comparison", Some(GOLD)) || key(ui, Key::Escape) {
+                    t.stop.store(true, Ordering::Relaxed);
+                }
+                format!(
+                    "{}    ·    {} of {} rounds",
+                    METHODS[t.method].1,
+                    t.count.load(Ordering::Relaxed),
+                    d.rounds
+                )
+            }
+        } else if !fits {
+            "Keep your result or increase the memory limit in Resources before solving again."
+                .into()
+        } else if self.scores[self.selected].is_some() {
+            "Select a method without a score to run it on the same hands and board.".into()
+        } else {
+            if button(ui, action, &format!("Run {name}"), Some(MINT)) || key(ui, Key::Enter) {
+                self.start(ui, d, s);
+            }
+            "Each method starts fresh. Your original strategy stays available.".into()
+        };
+        let line = self.error.as_ref().unwrap_or(&status);
+        paragraph(
+            ui,
+            action.translate(vec2(0., -70.)).expand2(vec2(0., 8.)),
+            line,
+            if self.error.is_some() { CORAL } else { MUTED },
+        );
+        readout(ui, a, "comparison details", || {
+            format!("{summary}. {name}. {what} {rule}. {detail}. {use_memory}. {note} {line}")
+        });
+    }
+}

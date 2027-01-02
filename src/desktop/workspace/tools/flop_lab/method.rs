@@ -4,7 +4,7 @@ use wsolver::postflop::update::{METHODS, Method};
 pub(super) fn name(method: Method) -> &'static str {
     METHODS.iter().find(|m| m.0 == method).unwrap().1
 }
-fn description(key: &str) -> &'static str {
+pub(super) fn description(key: &str) -> &'static str {
     match key {
         "stock" => {
             "A discounted reference. It gives later strategies more weight and gradually forgets old mistakes."
