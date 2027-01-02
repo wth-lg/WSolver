@@ -14,6 +14,16 @@ pub struct Prepared {
 }
 
 impl FlopStudy {
+    /// Both lessons start with top pair on Qs 8h 3c. The smaller pot
+    /// uses every turn. The six-seat lesson compares the 4s and As.
+    pub fn lesson(four_bet: bool) -> Result<Self, String> {
+        use crate::table::external::board::presets;
+        if four_bet {
+            Self::half_pot(presets::four_bet()?, vec![11, 51])
+        } else {
+            Self::half_pot(presets::heads_up()?, vec![])
+        }
+    }
     /// One half-pot bet on each street. Only the preflop recipe,
     /// first three board cards and viewer hand survive the import.
     /// An empty turn list includes the full deck.
