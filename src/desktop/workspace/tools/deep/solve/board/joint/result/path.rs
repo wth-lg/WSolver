@@ -1,3 +1,4 @@
+mod map;
 mod payout;
 use super::*;
 
@@ -11,6 +12,7 @@ enum Step {
 
 pub(super) struct Walk {
     step: Step,
+    map: Option<map::Map>,
     past: Vec<Reading>,
     pool: Arc<rayon::ThreadPool>,
     stop: Arc<AtomicBool>,
@@ -20,6 +22,7 @@ impl Walk {
     pub(super) fn new(stop: Arc<AtomicBool>, pool: rayon::ThreadPool) -> Self {
         Self {
             step: Step::Prices,
+            map: None,
             past: Vec::new(),
             pool: Arc::new(pool),
             stop,
@@ -50,6 +53,26 @@ impl Answer {
     pub(in super::super) fn navigate(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
         if self.explaining {
             self.gap(ui, head, area);
+            return true;
+        }
+        if let Step::Deal(i) = self.walk.step
+            && let Some(m) = &mut self.walk.map
+        {
+            heading(ui, head.left_center(), "Compare rivers", 20., TEXT);
+            if button(
+                ui,
+                head.with_min_x(head.right() - 169.),
+                "Back to cards",
+                None,
+            ) || key(ui, Key::Escape)
+                || key(ui, Key::Backspace)
+            {
+                self.walk.map = None;
+                ui.ctx().request_discard("Return to cards");
+            } else if let Some(c) = m.show(ui, area, &self.info) {
+                self.walk.map = None;
+                self.advance(ui.ctx(), i, Some(c));
+            }
             return true;
         }
         let step = &mut self.walk.step;
@@ -94,6 +117,17 @@ impl Answer {
                 self.reading.decision().card,
             );
         } else if let Step::Deal(i) = *step {
+            if button(
+                ui,
+                head.with_min_x(head.right() - 181.),
+                "Compare rivers",
+                Some(MINT),
+            ) || key(ui, Key::R)
+            {
+                self.walk.map = Some(map::Map::new(ui.ctx(), self, i));
+                ui.ctx().request_discard("View all river cards");
+                return true;
+            }
             let r = area.shrink(12.);
             heading(
                 ui,
