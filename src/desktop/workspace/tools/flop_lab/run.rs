@@ -10,7 +10,7 @@ use wsolver::table::turn::{Progress, Reading, flop::Solution};
 
 #[derive(Default)]
 pub(super) struct Solve {
-    long: Option<u32>,
+    stopping: bool,
     pick_method: bool,
     walk: Option<walk::Walk>,
     accuracy: bool,
@@ -140,20 +140,38 @@ impl Solve {
         }
         true
     }
+    pub(super) fn stop_rule(&mut self, ui: &mut Ui, a: Rect, d: &mut FlopStudy) -> bool {
+        if !self.stopping {
+            return false;
+        }
+        if stop::show(ui, a, d) {
+            self.stopping = false;
+            ui.ctx().request_discard("Close stop rule");
+        }
+        true
+    }
     pub(super) fn settings(
         &mut self,
         ui: &mut Ui,
         a: Rect,
-        mut d: FlopStudy,
+        d: &mut FlopStudy,
         p: &Arc<Prepared>,
         resources: &mut bool,
     ) -> bool {
         let row = |y: f32, h: f32| rect(a.left(), a.bottom() - y, a.width(), h);
-        let rounds = self.long.unwrap_or(32);
+        let rounds = d.rounds;
+        let name = d.goal_bp.map_or_else(
+            || "Stop rule".into(),
+            |v| format!("Goal   ·   {}", stop::display(v)),
+        );
+        if button(ui, row(175., 36.).with_min_x(a.right() - 141.), &name, None) || key(ui, Key::T) {
+            self.stopping = true;
+            ui.ctx().request_discard("Change duration");
+        }
         heading(
             ui,
             row(166., 24.).left_center(),
-            "Training rounds",
+            format!("Training rounds    ·    {rounds}"),
             16.,
             TEXT,
         );
@@ -168,7 +186,7 @@ impl Solve {
         {
             let b = rect(a.left() + i as f32 * (w + 8.), a.bottom() - 133., w, 40.);
             if button(ui, b, name, (r == rounds).then_some(MINT)) || key(ui, k) {
-                self.long = Some(r);
+                d.rounds = r;
                 ui.ctx().request_discard("Change flop rounds");
             }
         }
@@ -188,8 +206,8 @@ impl Solve {
                 row(83., 27.).right_center(),
                 format!(
                     "{}  ·  {} history",
-                    resources::workers(&d),
-                    resources::precision(&d)
+                    resources::workers(d),
+                    resources::precision(d)
                 ),
                 14.,
                 MUTED,
@@ -201,7 +219,7 @@ impl Solve {
             self.error = None;
             return true;
         }
-        if !resources::fits(&d, p) {
+        if !resources::fits(d, p) {
             if button(ui, foot.with_min_x(x + 5.), "Adjust limit", Some(GOLD)) {
                 *resources = true;
                 ui.ctx().request_discard("Review the allowance");
@@ -210,7 +228,7 @@ impl Solve {
         }
         if button(ui, foot.with_min_x(x + 5.), "Solve all three", Some(MINT)) || key(ui, Key::S) {
             self.error = None;
-            d.rounds = rounds;
+            let d = d.clone();
             let p = p.clone();
             let stop = Arc::new(AtomicBool::new(false));
             let count = Arc::new(AtomicU32::new(0));
@@ -313,12 +331,22 @@ impl Solve {
             "Two possible turns"
         };
         heading(ui, row(0., 27.).left_center(), title, 22., TEXT);
-        let caption = format!(
+        let mut caption = format!(
             "{}    ·    {} rounds    ·    {:.1} s",
             method::name(s.method()),
             s.rounds(),
             out.seconds
         );
+        if let Some(bp) = d.goal_bp {
+            let verdict = if s.evaluation().gap()
+                <= f64::from(s.game().chips().pot) * f64::from(bp) / 10000.
+            {
+                "Goal met"
+            } else {
+                "Limit reached"
+            };
+            caption.push_str(&format!("    ·    {verdict} ({})", stop::display(bp)));
+        }
         label(ui, row(41., 24.).left_center(), &caption, 15., MUTED);
         let [c, h] = d.source.example;
         let hand = out.reading.hand(combo_index(c, h) as u16);
