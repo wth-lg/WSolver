@@ -20,7 +20,7 @@ use std::{
 use wsolver::Estimate;
 
 pub(super) enum Report {
-    Native(Estimate),
+    Native(Estimate, Option<u32>),
     Compact(Box<compact::Quote>),
 }
 
@@ -39,7 +39,15 @@ fn estimate(input: Setup, previous: Option<usize>, cancel: &AtomicBool) -> Estim
         let quote = quote.with_wide(tree, method, cancel)?;
         Ok(Report::Compact(Box::new(quote)))
     } else {
-        wsolver::estimate(tree.spot().clone()).map(Report::Native)
+        let mut spot = tree.spot().clone();
+        let budget = spot.max_memory_mb;
+        // Count once at the local ceiling so a node limit never looks like a memory fix.
+        spot.max_memory_mb = Limits::LOCAL_MIB as usize;
+        let mut estimate = wsolver::estimate(spot)?;
+        let needed = estimate.total_mb.ceil() as u32;
+        let raise = (estimate.fits && needed as usize > budget).then_some(needed);
+        estimate.fits &= needed as usize <= budget;
+        Ok(Report::Native(estimate, raise))
     }
 }
 
@@ -348,6 +356,21 @@ impl Draft {
             }
         }
         if self.compact
+            && blocked.is_none()
+            && !pending
+            && let Preview::Done(Ok(Report::Compact(q))) = &self.preview
+        {
+            let needed = q.increase(self.threads);
+            let cell = rect(r.right() - 508., r.top(), 134., 34.);
+            if let Some(mib) = needed
+                && button(ui, cell, &format!("Use {mib} MiB"), Some(GOLD))
+            {
+                self.memory = mib.to_string();
+                ui.ctx().request_discard("Recheck the memory limit");
+                return Some(Action::Estimate(self.limits().ok()?));
+            }
+        }
+        if self.compact
             && let Preview::Done(result) = &self.preview
         {
             if compact::show(ui, r, result, &mut self.threads) {
@@ -545,6 +568,20 @@ impl Draft {
             .with_min_y(y + if compact { 362. } else { 316. })
             .with_max_y(r.bottom() - 52.);
         let estimate = self.estimate_card(ui, area, &limits, blocked, pending);
+        if blocked.is_none()
+            && !pending
+            && let Preview::Done(Ok(Report::Native(_, Some(mib)))) = &self.preview
+            && button(
+                ui,
+                rect(area.right() - 283., area.top() + 16., 136., 34.),
+                &format!("Use {mib} MiB"),
+                Some(GOLD),
+            )
+        {
+            self.memory = mib.to_string();
+            ui.ctx().request_discard("Recheck the memory limit");
+            return Some(Action::Estimate(self.limits().ok()?));
+        }
         if compact
             && blocked.is_none()
             && let Ok(settings) = limits
@@ -714,7 +751,7 @@ impl Draft {
             .with_max_y(inner.bottom() - 28.);
         match (limits, &self.preview) {
             (Err(e), _) | (_, Preview::Done(Err(e))) => paragraph(ui, info, e, CORAL),
-            (Ok(settings), Preview::Done(Ok(Report::Native(estimate)))) => {
+            (Ok(settings), Preview::Done(Ok(Report::Native(estimate, _)))) => {
                 results(ui, inner, estimate, settings.max_memory_mb)
             }
             (_, _) => {
