@@ -1,3 +1,5 @@
+#[path = "flop/compare.rs"]
+mod compare;
 use super::{card_name, combo_index};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::{
@@ -11,7 +13,7 @@ use wsolver::table::{
     turn::flop::{FlopStudy, Prepared, Solution},
 };
 
-const HELP: &str = "Use flop demo|duel, flop copy demo|duel|BOARD, flop check FILE or flop open FILE. Use - for standard input.";
+const HELP: &str = "Use flop compare CASE [rounds] [workers] [all|method] [compact|double], flop demo|duel, flop copy demo|duel|BOARD, flop check FILE or flop open FILE. Use - for standard input.";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn lesson(name: &str) -> Result<FlopStudy, String> {
@@ -128,6 +130,11 @@ fn show(s: &Solution, d: &FlopStudy, pool: &ThreadPool) -> Result<(), String> {
 }
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
+    if let [cmd, rest @ ..] = args
+        && cmd == "compare"
+    {
+        return compare::run(rest);
+    }
     let (check, d) = match args {
         [a] if matches!(a.as_str(), "duel" | "demo") => (false, lesson(a)?),
         [a, b] if a == "copy" => {
