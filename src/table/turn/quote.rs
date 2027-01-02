@@ -1,5 +1,6 @@
+use super::Chips;
 use super::{AtomicBool, Card, Decision, Pair, Solution, ThreadPool};
-use crate::table::Action;
+use crate::table::{Action, streets::Node};
 
 /// Value of forcing the action, then playing the average policy.
 /// All amounts are in big blinds. Loss compares moves at this decision.
@@ -104,8 +105,17 @@ impl Solution {
             return Ok(None);
         };
         let at = self.plan.tree().node(index).unwrap();
+        Ok(Some(Reading::from_decision(
+            decision,
+            at,
+            self.plan.chips(),
+        )))
+    }
+}
+
+impl Reading {
+    pub(super) fn from_decision(decision: Decision, at: Node<'_>, chips: Chips) -> Self {
         let s = at.actor().unwrap();
-        let chips = self.plan.chips();
         let blind = f64::from(chips.blind);
         let before = f64::from(chips.paid[s]) / blind;
         let committed = at.committed()[s];
@@ -118,7 +128,7 @@ impl Solution {
             .choices()
             .map(|(_, next)| f64::from(next.committed()[s] - committed) / blind)
             .collect();
-        Ok(Some(Reading {
+        Reading {
             decision,
             before,
             blind,
@@ -126,6 +136,6 @@ impl Solution {
             pot,
             left,
             extra,
-        }))
+        }
     }
 }
