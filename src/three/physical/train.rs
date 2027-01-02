@@ -159,12 +159,12 @@ impl TrainCost {
     }
 
     fn fits(&self, memory_mib: usize) -> bool {
-        (1..=4096).contains(&memory_mib) && self.bytes <= memory_mib << 20
+        (1..=crate::MAX_SOLVE_MIB).contains(&memory_mib) && self.bytes <= memory_mib << 20
     }
     fn check(self, memory_mib: usize) -> Result<(), String> {
         if !self.fits(memory_mib) {
             return Err(format!(
-                "training needs {} MiB. Use 1–4096 MiB or a smaller tree.",
+                "training needs {} MiB. Use 1–8192 MiB or a smaller tree.",
                 self.bytes.div_ceil(1 << 20)
             ));
         }

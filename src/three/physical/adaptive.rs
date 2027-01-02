@@ -68,7 +68,7 @@ impl Layout {
                 let pick = match (ok(d), ok(h)) {
                     (true, true) => d.visits_per_pass >= 25 * h.visits_per_pass,
                     (false, false) => {
-                        d.estimate.check(4096).is_err()
+                        d.estimate.check(crate::MAX_SOLVE_MIB).is_err()
                             || h.estimate.peak_bytes() < d.estimate.peak_bytes()
                     }
                     (d, _) => !d,

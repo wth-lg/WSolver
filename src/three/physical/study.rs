@@ -202,8 +202,8 @@ impl Study {
             memory_mib: self.memory_mib,
             time_limit: self.time_ms.map(Duration::from_millis),
         };
-        if !(1..=4096).contains(&options.memory_mib) {
-            return Err("use 1–4096 MiB of solver memory".into());
+        if !(1..=crate::MAX_SOLVE_MIB).contains(&options.memory_mib) {
+            return Err("use 1–8192 MiB of solver memory".into());
         }
         let cards = Cards::new(
             &self.board,

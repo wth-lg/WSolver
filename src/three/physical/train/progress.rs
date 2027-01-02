@@ -100,9 +100,10 @@ impl Estimate {
                     .into(),
             );
         }
-        if !(1..=4096).contains(&memory_mib) || self.peak_bytes() > memory_mib << 20 {
+        if !(1..=crate::MAX_SOLVE_MIB).contains(&memory_mib) || self.peak_bytes() > memory_mib << 20
+        {
             return Err(format!(
-                "this study needs {} MiB. Use 1–4096 MiB, fewer workers or a smaller tree.",
+                "this study needs {} MiB. Use 1–8192 MiB, fewer workers or a smaller tree.",
                 self.peak_bytes().div_ceil(1 << 20)
             ));
         }

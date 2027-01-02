@@ -118,7 +118,7 @@ impl Cards {
     }
 
     /// Compare each distinct final board once. This representation supports
-    /// at most 500 million board/deal pairs and 1–4096 MiB including workers.
+    /// at most 500 million board/deal pairs and 1–8192 MiB including workers.
     pub fn rank(
         self,
         workers: usize,
@@ -127,12 +127,12 @@ impl Cards {
     ) -> Result<Orders, String> {
         check(cancel)?;
         let cost = self.rank_cost(workers)?;
-        if !(1..=4096).contains(&memory_mib)
+        if !(1..=crate::MAX_SOLVE_MIB).contains(&memory_mib)
             || cost.build_bytes > memory_mib << 20
             || cost.comparisons > 500_000_000
         {
             return Err(format!(
-                "{} board/deal pairs need {} MiB for ranking. Use up to 500 million pairs and 1–4096 MiB.",
+                "{} board/deal pairs need {} MiB for ranking. Use up to 500 million pairs and 1–8192 MiB.",
                 cost.comparisons,
                 cost.build_bytes.div_ceil(1 << 20)
             ));

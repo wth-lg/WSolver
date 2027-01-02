@@ -34,7 +34,7 @@ impl<T: Storage> Profile<T> {
                 bytes: g.profile_bytes() + extra + f.bytes() + load.bytes(f.groups()),
             })
         };
-        let limit = if (1..=4096).contains(&memory_mib) {
+        let limit = if (1..=crate::MAX_SOLVE_MIB).contains(&memory_mib) {
             memory_mib << 20
         } else {
             0
@@ -46,7 +46,7 @@ impl<T: Storage> Profile<T> {
         let mut best = quote(1)?;
         if best.bytes > limit {
             return Err(format!(
-                "{name} needs {} MiB. Use 1–4096 MiB or a smaller tree.",
+                "{name} needs {} MiB. Use 1–8192 MiB or a smaller tree.",
                 best.bytes.div_ceil(1 << 20)
             ));
         }
