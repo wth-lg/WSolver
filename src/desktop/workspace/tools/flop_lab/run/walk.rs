@@ -30,6 +30,7 @@ pub(super) struct Walk {
     outcome: usize,
     chart: Option<cards::Cards>,
     grid: Option<JointGrid>,
+    prices: Option<prices::View>,
     drill: Option<practice::Set>,
 }
 impl Walk {
@@ -48,6 +49,7 @@ impl Walk {
             error: None,
             outcome: 1,
             grid: None,
+            prices: None,
             drill: None,
             chart: None,
         }
@@ -180,13 +182,26 @@ impl Walk {
         let view = felt::Felt {
             stage: status,
             board: line.board(),
-            hand: self.drill.as_ref().map(practice::Set::hand).or(display),
+            hand: if self.prices.as_ref().is_some_and(|p| p.range) {
+                None
+            } else {
+                self.drill.as_ref().map(practice::Set::hand).or(display)
+            },
             pot,
             seats: order.map(|s| self.names[s]),
             stacks: order.map(|s| f64::from(chips.left[s] - committed[s]) / bb),
         };
         felt::table(ui, area.with_max_x(x), view);
         panel(ui, side);
+        if let Some(prices) = &mut self.prices {
+            let r = step.reading.as_ref().unwrap();
+            let gap = self.fit.evaluation().gap() * 100. / f64::from(chips.pot);
+            if prices.show(ui, a, r, gap) {
+                self.prices = None;
+                ui.ctx().request_discard("Return to this decision");
+            }
+            return false;
+        }
         if let Some(set) = &mut self.drill {
             let r = step.reading.as_ref().unwrap();
             let gap = self.fit.evaluation().gap() * 100. / f64::from(chips.pot);
@@ -262,6 +277,17 @@ impl Walk {
                 let actor = self.names[who];
                 let gap = self.fit.evaluation().gap() * 100. / f64::from(chips.pot);
                 if r.decision().reach > 0. {
+                    if button(
+                        ui,
+                        rect(head.right() - 466., head.top(), 156., head.height()),
+                        "Compare moves",
+                        None,
+                    ) || key(ui, Key::M)
+                    {
+                        self.prices = Some(prices::View::new(display, "Back to line"));
+                        ui.ctx().request_discard("Price this decision");
+                        return false;
+                    }
                     let spot = a.with_min_y(a.bottom() - 137.).with_max_y(a.bottom() - 96.);
                     if button(ui, spot.with_max_x(a.center().x - 4.), "Browse hands", None)
                         || key(ui, Key::G)
