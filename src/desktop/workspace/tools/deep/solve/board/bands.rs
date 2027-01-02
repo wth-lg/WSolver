@@ -1,10 +1,10 @@
 //! The left column partitions the reached range by poker rank.
 //! The right column contains more specific, overlapping properties.
 use super::super::result::{percent, price};
+use super::hands::Range;
 use super::*;
 use chop_solver::equity::combo_cards;
 use wsolver::equity::features::{Category, Detail, describe};
-use wsolver::table::external::board::Analysis;
 
 pub(super) const NAMES: [&str; 16] = [
     "All hands",
@@ -44,13 +44,11 @@ pub(super) enum Choice {
 }
 
 impl Bands {
-    pub(super) fn new(p: &Analysis, policy: &wsolver::table::external::board::Policy) -> Self {
-        let b = policy.board();
-        let cards = b.cards();
-        let node = b.tree().node(p.index).unwrap();
-        let names = p.actions.iter().map(|&a| prices::name(node, a)).collect();
+    pub(super) fn new(p: &Range) -> Self {
+        let cards = &p.cards;
+        let names = p.names.clone();
         let mut rows: [Slice; 16] = Default::default();
-        for (h, v) in p.hands() {
+        for (h, weight) in p.hands() {
             let f = describe(cards, combo_cards(h)).unwrap();
             let category = match f.category {
                 Category::HighCard => 1,
@@ -63,11 +61,11 @@ impl Bands {
             };
             let mut add = |i: usize| {
                 rows[i].hands.push(h);
-                rows[i].mass += v.probability;
+                rows[i].mass += weight;
                 rows[i].moves.resize(p.actions.len(), [0.; 2]);
                 for (j, values) in rows[i].moves.iter_mut().enumerate() {
-                    values[0] += v.probability * v.strategy()[j];
-                    values[1] += v.probability * v.price(j).unwrap().ticks / 2.;
+                    values[0] += weight * p.moves(h)[j][0];
+                    values[1] += weight * p.moves(h)[j][1];
                 }
             };
             add(0);

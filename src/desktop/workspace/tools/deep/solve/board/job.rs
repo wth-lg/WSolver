@@ -223,14 +223,7 @@ impl Preview {
         if let Page::Review(study) = &mut self.page
             && let Some(chart) = &mut study.hands
         {
-            if let Some(change) = chart.show(
-                ui,
-                head,
-                area,
-                &mut self.hand,
-                study.fit.policy(),
-                &study.prices,
-            ) {
+            if let Some(change) = chart.show(ui, head, area, &mut self.hand) {
                 study.hands = None;
                 if let super::hands::Change::Practice(group) = change {
                     study.new_set(Some(group));

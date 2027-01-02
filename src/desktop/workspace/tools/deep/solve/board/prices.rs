@@ -70,7 +70,10 @@ impl Study {
             None,
         ) || key(ui, Key::G)
         {
-            self.hands = Some(super::hands::Chart::new(p, hand));
+            self.hands = Some(super::hands::Chart::new(
+                super::hands::Range::from_board(p, fit.policy()),
+                hand,
+            ));
             ui.ctx().request_discard("Review board range");
             return None;
         }
