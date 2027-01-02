@@ -222,10 +222,24 @@ impl Session {
                 ),
             )
         };
+        let prices = if n == 2 {
+            format!(
+                "{} batches per flop with {}. Prices include all 1176 board finishes before removing private cards. Gaps within 0.01 bb stay ungraded.",
+                cfg.batches,
+                method::name(cfg.rule)
+            )
+        } else {
+            format!(
+                "{} batches per flop with {}. Compare each choice on two sets of {} deals. Close calls stay ungraded.",
+                cfg.batches,
+                method::name(cfg.rule),
+                self.job.draws
+            )
+        };
         let notes=[
             first,
             ("Choose one move per flop","Get a fresh board and a hand from your range each time. Only the flop allows bets. No rake.".into()),
-            ("Check the difference",format!("{} batches per flop with {}. Compare each choice on two sets of {} deals. Close calls stay ungraded.",cfg.batches,method::name(cfg.rule),self.job.draws)),
+            ("Check the difference",prices),
         ];
         panel(ui, area);
         let b = area.shrink(26.);
