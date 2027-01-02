@@ -51,6 +51,16 @@ impl Answer {
     }
 
     pub(in super::super) fn navigate(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+        if let Some(chart) = &mut self.chart {
+            if let Some(change) = chart.show(ui, head, area, &mut self.info.hand) {
+                self.chart = None;
+                if let hands::Change::Practice(group) = change {
+                    self.drill = practice::Drill::new(&self.info, &self.reading, 0, Some(group));
+                }
+                ui.ctx().request_discard("Leave joint hand grid");
+            }
+            return true;
+        }
         if let Some(drill) = &mut self.drill {
             if drill.show(ui, head, area, &self.reading, &self.solution) {
                 self.drill = None;
@@ -106,8 +116,21 @@ impl Answer {
                 None,
             ) || key(ui, Key::P))
         {
-            self.drill = practice::Drill::new(&self.info, &self.reading, 0);
+            self.drill = practice::Drill::new(&self.info, &self.reading, 0, None);
             ui.ctx().request_discard("Try the current decision");
+            return true;
+        }
+        if prices
+            && self.reading.decision().reach > 0.
+            && (button(
+                ui,
+                rect(head.left() + 474., head.top(), 137., head.height()),
+                "Browse hands",
+                None,
+            ) || key(ui, Key::G))
+        {
+            self.chart = Some(self.browse());
+            ui.ctx().request_discard("Review the joint range");
             return true;
         }
         if prices && self.walk.past.is_empty() {
