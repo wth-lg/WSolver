@@ -7,11 +7,13 @@ pub(super) enum River {
     Single,
     Forced,
     Cached,
+    Custom(sizes::Menu),
 }
 
 impl River {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Custom(_) => "Custom river bets",
             Self::Same => "River matches the turn",
             Self::Single => "River bets    ·    50%, no raises",
             Self::Forced => "River checks through",
@@ -20,6 +22,7 @@ impl River {
     }
     fn levels(self, turn: sizes::Menu) -> Vec<Level> {
         match self {
+            Self::Custom(menu) => menu.levels(2),
             Self::Same => turn.levels(2),
             Self::Single => vec![Level {
                 common: vec![Size::Pot(5000)],
@@ -33,6 +36,7 @@ impl River {
 #[derive(Default)]
 pub(super) struct Editor {
     error: Option<&'static str>,
+    draft: Option<sizes::Menu>,
 }
 
 impl Game {
@@ -45,7 +49,56 @@ impl Game {
         Ok(())
     }
     pub(super) fn river_editor(&mut self, ui: &Ui, head: Rect, area: Rect) {
+        if let Some(mut draft) = self.editor.as_ref().and_then(|e| e.draft) {
+            heading(ui, head.left_center(), "Custom river bets", 20., TEXT);
+            draft.controls(ui, head, area, 2, true);
+            if button(
+                ui,
+                rect(head.right() - 334., head.top(), 148., head.height()),
+                "Discard",
+                None,
+            ) || key(ui, Key::Escape)
+            {
+                self.editor = Some(Editor::default());
+                ui.ctx().request_discard("Discard custom sizes");
+            } else if button(
+                ui,
+                head.with_min_x(head.right() - 175.),
+                "Use river sizes",
+                Some(MINT),
+            ) {
+                match self.choose(River::Custom(draft)) {
+                    Ok(()) => self.editor = None,
+                    Err(e) => {
+                        self.editor = Some(Editor {
+                            error: Some(e),
+                            draft: None,
+                        })
+                    }
+                }
+                ui.ctx().request_discard("Apply river sizes");
+            } else {
+                self.editor.as_mut().unwrap().draft = Some(draft);
+            }
+            return;
+        }
         heading(ui, head.left_center(), "River bets", 20., TEXT);
+        let custom = if let River::Custom(levels) = self.info.river {
+            Some(levels)
+        } else {
+            None
+        };
+        if button(
+            ui,
+            rect(head.right() - 335., head.top(), 172., head.height()),
+            "Custom sizes",
+            custom.is_some().then_some(MINT),
+        ) {
+            self.editor.as_mut().unwrap().draft = Some(custom.unwrap_or(self.turn_sizes));
+            ui.ctx().request_discard("Edit only the river");
+            return;
+        }
+
         if button(ui, head.with_min_x(head.right() - 152.), "Cancel", None) || key(ui, Key::Escape)
         {
             self.editor = None;
