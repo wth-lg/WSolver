@@ -269,3 +269,19 @@ pub(super) fn describe(ui: &Ui, area: Rect, snap: &felt::Snapshot) -> (Rect, Str
         .join(". ");
     (a, format!("{title}. {line}. {r}"))
 }
+
+pub(super) fn turn_faces(ui: &Ui, row: Rect, turns: &[u8]) {
+    let width = (row.height() * 0.73).min(43.);
+    for (i, &c) in turns.iter().enumerate() {
+        card(
+            ui,
+            rect(
+                row.left() + i as f32 * (width + 8.),
+                row.top(),
+                width,
+                row.height(),
+            ),
+            c,
+        )
+    }
+}

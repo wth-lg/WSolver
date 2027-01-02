@@ -105,12 +105,27 @@ impl Gallery {
             "Every possible turn and river is included. Each player can bet half the pot on all three streets.".to_string()
         };
         heading(ui, line(238., 25.).left_center(), info, 16., TEXT);
-        paragraph(ui, line(278., 96.), &scope, MUTED);
+        if self.large {
+            setup::turn_faces(ui, line(278., 58.), &d.turns);
+            paragraph(
+                ui,
+                line(281., 76.).with_min_x(a.left() + 111.),
+                "Only these two turns are possible. Both players know this on the flop.",
+                MUTED,
+            );
+        } else {
+            paragraph(ui, line(278., 96.), &scope, MUTED);
+        }
         let note = format!("Case {id}    ·    64 rounds");
         label(ui, line(364., 24.).left_center(), &note, 15., MUTED);
+        let included = if self.large {
+            format!("Possible turns {}.", card_names(&d.turns))
+        } else {
+            String::new()
+        };
         readout(ui, a, "flop case", || {
             format!(
-                "Case {id}. {title}. Board {}. Your hand {}. {info}. {scope} 64 rounds.",
+                "Case {id}. {title}. Board {}. Your hand {}. {info}. {scope} {included} 64 rounds.",
                 card_names(b),
                 card_names(&hand)
             )
