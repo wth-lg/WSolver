@@ -62,6 +62,7 @@ impl Deal {
             nodes,
             ..Budget::default()
         };
+        let mut largest = 0;
         let mut width = [0usize; 2];
         let Some(cards) = self.collect_turns(turns, pool, stop, |q| {
             let layout = Layout::starting(&q, chips, sizes, Street::Flop)?;
@@ -81,6 +82,7 @@ impl Deal {
             // Each private pair is legal on 46 of the 48 rivers.
             b.ranks += 46 * size_of::<Entry>() * cost.hands.iter().sum::<usize>();
             b.cells += cost.cells;
+            largest = largest.max(cost.cells);
             Ok(Some(()))
         })?
         else {
@@ -100,7 +102,9 @@ impl Deal {
         // The common strategy, plus each branch's copy used to propagate
         // action reach. Reuse one traversal across all possible turns.
         b.cells += b.opening;
-        b.strategies = 4 * b.cells * size_of::<f64>();
+        // Current play, regrets, reach sums, and space to inspect one
+        // turn at a time. The final average replaces current play.
+        b.strategies = (3 * b.cells + b.opening + largest) * size_of::<f64>();
         b.traversal = buffers(nodes, width, false) + buffers(nodes, b.hands, true);
         Ok(Some(b))
     }

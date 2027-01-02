@@ -1,4 +1,5 @@
 use super::*;
+use super::{distribution::Branch, game::Next};
 use crate::table::turn::{
     Engine, Evaluation, RIVERS, Values,
     sweep::{Work, reduce},
@@ -54,6 +55,27 @@ impl<'a> Walk<'a> {
         best: bool,
         mut after: impl FnMut(&Engine, Range<usize>, &mut [f64]),
     ) -> bool {
+        let open = self.game.layout.opening;
+        let (root, rest) = policy.split_at_mut(open);
+        let (pool, stop) = (self.pool, self.stop);
+        self.walk(s, root, best, |e, b| {
+            let part = b.data.span.clone();
+            let below = &mut rest[part.start - open..part.end - open];
+            if !e.pass(s, below, pool, stop, best) {
+                return false;
+            }
+            after(e, part, below);
+            true
+        })
+    }
+
+    pub(super) fn walk(
+        &mut self,
+        s: usize,
+        policy: &[f64],
+        best: bool,
+        mut visit: impl FnMut(&mut Engine, &Branch<Next>) -> bool,
+    ) -> bool {
         let g = self.game;
         let width = g.layout.hands[s];
         let lead = &mut self.opening;
@@ -74,9 +96,7 @@ impl<'a> Walk<'a> {
             for work in &mut e.rivers {
                 work.reshape(g.layout.nodes, size);
             }
-            let part = branch.data.span.clone();
-            let below = &mut policy[part.clone()];
-            if !e.pass(s, below, self.pool, self.stop, best) {
+            if !visit(e, branch) {
                 return false;
             }
             let add = |i: usize, parent: &mut [f64], child: &[f64]| {
@@ -100,7 +120,6 @@ impl<'a> Walk<'a> {
                     }
                 }
             }
-            after(e, part, below);
         }
         for (i, r) in g.rows.iter().enumerate().rev() {
             let Some(r) = r else { continue };
@@ -114,8 +133,15 @@ impl<'a> Walk<'a> {
     }
 
     pub fn measure(&mut self, policy: &mut [f64]) -> Option<Evaluation> {
+        self.measure_with(|w, s| w.pass(s, policy, true, |_, _, _| {}))
+    }
+
+    pub(super) fn measure_with(
+        &mut self,
+        mut play: impl FnMut(&mut Self, usize) -> bool,
+    ) -> Option<Evaluation> {
         let mut read = |s: usize| {
-            if !self.pass(s, policy, true, |_, _, _| {}) {
+            if !play(self, s) {
                 return None;
             }
             let hands = &self.game.turns.hands[s];

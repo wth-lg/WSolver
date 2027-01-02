@@ -46,17 +46,44 @@ fn zeros(n: usize) -> Result<Vec<f64>, &'static str> {
 }
 
 impl Game {
-    fn average(&self, sum: &[f64], dst: &mut [f64]) {
+    fn opening_average(&self, sum: &[f64], dst: &mut [f64]) {
         let first = self.layout.opening;
         dst[..first].copy_from_slice(&sum[..first]);
         for r in self.rows.iter().flatten() {
             normalize(&mut dst[r.cells.clone()], self.layout.hands[r.side]);
         }
+    }
+
+    fn average(&self, sum: &[f64], dst: &mut [f64]) {
+        self.opening_average(sum, dst);
         for t in &self.turns.branches {
             let part = t.data.span.clone();
             t.data.plan.average(&sum[part.clone()], &mut dst[part]);
         }
         self.send_opening(dst);
+    }
+
+    // A checkpoint needs only the shared flop and one turn's average.
+    // Leave the live strategy and the two cumulative tables untouched.
+    fn checkpoint(
+        &self,
+        walk: &mut Walk<'_>,
+        sum: &[f64],
+        scratch: &mut [f64],
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Option<Evaluation> {
+        let (opening, later) = scratch.split_at_mut(self.layout.opening);
+        self.opening_average(sum, opening);
+        walk.measure_with(|w, s| {
+            w.walk(s, opening, true, |e, b| {
+                let span = b.data.span.clone();
+                let block = &mut later[..span.len()];
+                b.data.plan.average(&sum[span], block);
+                self.send_to(b, opening, block);
+                e.pass(s, block, pool, stop, true)
+            })
+        })
     }
 
     /// Alternate full passes. Update turn and river rows after their own
@@ -82,7 +109,18 @@ impl Game {
         let mut current = self.uniform()?;
         let mut regret = zeros(self.layout.cells)?;
         let mut sum = zeros(self.layout.cells)?;
-        let mut average = zeros(self.layout.cells)?;
+        let mut scratch = if opts.check_every > 0 && opts.check_every < opts.rounds {
+            let largest = self
+                .turns
+                .branches
+                .iter()
+                .map(|b| b.data.span.len())
+                .max()
+                .unwrap();
+            zeros(self.layout.opening + largest)?
+        } else {
+            Vec::new()
+        };
         for round in 1..=opts.rounds {
             let rule = Rule::new(opts, round)?;
             for s in 0..2 {
@@ -114,8 +152,13 @@ impl Game {
             if round == opts.rounds
                 || (opts.check_every > 0 && round.is_multiple_of(opts.check_every))
             {
-                self.average(&sum, &mut average);
-                let Some(report) = walk.measure(&mut average) else {
+                let result = if round == opts.rounds {
+                    self.average(&sum, &mut current);
+                    walk.measure(&mut current)
+                } else {
+                    self.checkpoint(&mut walk, &sum, &mut scratch, pool, stop)
+                };
+                let Some(report) = result else {
                     return Ok(None);
                 };
                 let gap = report.gap();
@@ -127,9 +170,12 @@ impl Game {
                     return Ok(None);
                 }
                 if round == opts.rounds || opts.target.is_some_and(|v| gap <= v) {
+                    if round != opts.rounds {
+                        self.average(&sum, &mut current);
+                    }
                     return Ok(Some(Solution {
                         game: self.clone(),
-                        policy: average,
+                        policy: current,
                         report,
                         method: opts.method,
                         rounds: round,

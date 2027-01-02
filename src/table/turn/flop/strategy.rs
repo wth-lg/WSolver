@@ -1,4 +1,4 @@
-use super::Game;
+use super::{Game, distribution::Branch, game::Next};
 
 impl Game {
     /// One flat vector for a profile in the budgeted layout. Use
@@ -34,17 +34,20 @@ impl Game {
         let (root, tail) = profile.split_at_mut(self.layout.opening);
         for b in &self.turns.branches {
             let offset = b.data.span.start - root.len();
-            for (i, r) in self.rows.iter().enumerate() {
-                let Some(r) = r else { continue };
-                let dest = b.data.plan.rows[i].as_ref().unwrap();
-                let links = &b.links[r.side];
-                let src = root[r.cells.clone()].chunks_exact(self.layout.hands[r.side]);
-                let dst = tail[offset + dest.cells.start..offset + dest.cells.end]
-                    .chunks_exact_mut(links.len());
-                for (from, to) in src.zip(dst) {
-                    for (link, t) in links.iter().zip(to) {
-                        *t = from[link.parent];
-                    }
+            self.send_to(b, root, &mut tail[offset..offset + b.data.span.len()]);
+        }
+    }
+
+    pub(super) fn send_to(&self, b: &Branch<Next>, root: &[f64], branch: &mut [f64]) {
+        for (i, r) in self.rows.iter().enumerate() {
+            let Some(r) = r else { continue };
+            let dest = b.data.plan.rows[i].as_ref().unwrap();
+            let links = &b.links[r.side];
+            let src = root[r.cells.clone()].chunks_exact(self.layout.hands[r.side]);
+            let dst = branch[dest.cells.clone()].chunks_exact_mut(links.len());
+            for (from, to) in src.zip(dst) {
+                for (link, t) in links.iter().zip(to) {
+                    *t = from[link.parent];
                 }
             }
         }
