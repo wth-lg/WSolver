@@ -1,4 +1,5 @@
 mod cash;
+mod deck;
 mod deep;
 mod flop_lab;
 mod heads_up;
