@@ -1,6 +1,6 @@
 //! The deck shares the card-report worker. Only the latest selection owns its reply.
 use super::{Picker, Setup, explorer::State};
-use crate::desktop::{limits::Panel, model::Limits};
+use crate::desktop::limits::Panel;
 use eframe::egui::Context;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -65,7 +65,6 @@ fn admit(mut child: Setup, cancel: &AtomicBool) -> Result<Setup, String> {
         Err(error) => return Err(error),
     }
     child.limits.compact = None;
-    child.limits.max_memory_mb = child.limits.max_memory_mb.min(Limits::STANDARD_MIB);
     let tree = child.study_tree()?;
     let estimate = wsolver::estimate(tree.spot().clone())?;
     if !estimate.fits {

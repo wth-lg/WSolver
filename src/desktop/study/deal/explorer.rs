@@ -1,7 +1,6 @@
 //! Each picker owns its result channel. Dismissing it cancels the next card.
 pub(super) mod chart;
 use super::*;
-use crate::desktop::model::Limits;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -30,12 +29,6 @@ pub(super) fn budget(study: &Study) -> Budget<'static> {
         max_memory_mb: spot.max_memory_mb,
         cards: None,
     }
-}
-
-fn native_budget(study: &Study) -> Budget<'static> {
-    let mut card = budget(study);
-    card.max_memory_mb = card.max_memory_mb.min(Limits::STANDARD_MIB as usize);
-    card
 }
 
 pub(super) struct Explorer {
@@ -187,7 +180,7 @@ impl Explorer {
         worker: &mut Option<JoinHandle<()>>,
         limits: &mut crate::desktop::limits::Panel,
     ) -> Self {
-        let mut card = native_budget(study);
+        let mut card = budget(study);
         if mode == Mode::Quick {
             card.max_iterations = card.max_iterations.min(QUICK_ITERATIONS);
         }
@@ -357,7 +350,7 @@ impl Explorer {
 }
 
 fn controls(ui: &Ui, r: Rect, study: &Study) -> Option<Action> {
-    let full = native_budget(study);
+    let full = budget(study);
     let start = pos2(r.left(), r.bottom() - 38.);
     if QUICK_ITERATIONS < full.max_iterations
         && button(
