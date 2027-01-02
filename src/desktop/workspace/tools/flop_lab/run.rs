@@ -1,4 +1,5 @@
 use super::*;
+mod prices;
 use chop_solver::equity::combo_index;
 use std::{sync::atomic::AtomicU32, time::Instant};
 use wsolver::table::turn::{Progress, Reading, flop::Solution};
@@ -6,6 +7,7 @@ use wsolver::table::turn::{Progress, Reading, flop::Solution};
 #[derive(Default)]
 pub(super) struct Solve {
     long: Option<u32>,
+    prices: Option<prices::View>,
     active: Option<Active>,
     result: Option<Output>,
     error: Option<String>,
@@ -186,6 +188,14 @@ impl Solve {
         };
         let s = &out.fit;
         let gap = 100. * s.evaluation().gap() / f64::from(s.game().chips().pot);
+        if let Some(v) = &mut self.prices {
+            let [c, h] = d.source.example;
+            if v.show(ui, a, &out.reading, combo_index(c, h) as u16, gap) {
+                self.prices = None;
+                ui.ctx().request_discard("Return to flop");
+            }
+            return true;
+        }
         let title = if p.budget().complete {
             "All turns and rivers"
         } else {
@@ -227,13 +237,34 @@ impl Solve {
             paragraph(ui, row(88., 120.), &note, MUTED);
         }
         let score = format!("Local gap   {gap:.5}% of the flop pot");
-        heading(ui, row(245., 28.).left_center(), &score, 17., TEXT);
+        heading(
+            ui,
+            row(245., 28.).left_center(),
+            &score,
+            17.,
+            if gap > 1. { GOLD } else { TEXT },
+        );
         let why = "On average, this is what one player could gain by adapting perfectly to the other. A high gap means these frequencies can still move.";
         paragraph(ui, row(286., 109.), why, MUTED);
         readout(ui, a, "flop solved", || {
             format!("{title}. {caption}. {note}{score}. {why}")
         });
-        if button(ui, foot, "Back to settings", None) || key(ui, Key::Escape) {
+        if button(
+            ui,
+            foot.with_min_x(foot.center().x + 5.),
+            "Compare moves",
+            Some(MINT),
+        ) || key(ui, Key::M)
+        {
+            self.prices = Some(prices::View::default());
+            ui.ctx().request_discard("Compare prices");
+        } else if button(
+            ui,
+            foot.with_max_x(foot.center().x - 5.),
+            "Back to settings",
+            None,
+        ) || key(ui, Key::Escape)
+        {
             self.result = None;
             ui.ctx().request_discard("Return to flop settings");
         }
