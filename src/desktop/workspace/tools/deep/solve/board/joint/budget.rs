@@ -93,7 +93,10 @@ impl Info {
             )
         };
         label(ui, pos2(x, y(170.)), &note, 15., MUTED);
-        let sizes = format!("Turn   ·   {}", self.menu);
+        let mut sizes = format!("Turn   ·   {}", self.menu);
+        if let River::Custom(menu) = self.river {
+            sizes += &format!("\nRiver   ·   {}", menu.summary(2));
+        }
         paragraph(ui, b.with_min_y(y(199.)), &sizes, TEXT);
         readout(ui, area, "joint stacks", || {
             format!("{speech}{note}. {sizes}.")

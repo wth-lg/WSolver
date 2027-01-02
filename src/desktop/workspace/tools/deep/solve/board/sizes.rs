@@ -21,7 +21,7 @@ const RAISES: [(&str, Size); 6] = [
     ("All-in", AllIn),
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Menu {
     bet: u16,
     raise: u16,
@@ -157,7 +157,13 @@ impl Budget {
             ui.ctx().request_discard("Review board sizes");
             return;
         }
-        let s = &mut self.sizes;
+        self.sizes.controls(ui, head, area, live, false);
+    }
+}
+
+impl Menu {
+    pub(super) fn controls(&mut self, ui: &Ui, head: Rect, area: Rect, live: usize, river: bool) {
+        let s = self;
         let toggle = if s.multi {
             "Use one size"
         } else {
@@ -234,7 +240,7 @@ impl Budget {
         s.depth = depth.checked_sub(1);
         let summary = s.summary(live);
         let description = "Automatic allows one raise with up to four live players. Larger tables start with no raises. Bets round to half a big blind and stop at the player’s stack. Only legal actions appear.";
-        let note=s.warning.unwrap_or(if s.multi{"Choose up to four sizes and an all-in. Identical chip amounts merge. Check the tree in Mac limits."}else{"These sizes stay in use on later streets until you edit them. Check the tree in Mac limits."});
+        let note=s.warning.unwrap_or(if river{"These choices apply only to the river. Use up to four sizes and an all-in. Check memory before training."}else if s.multi{"Choose up to four sizes and an all-in. Identical chip amounts merge. Check the tree in Mac limits."}else{"These sizes stay in use on later streets until you edit them. Check the tree in Mac limits."});
         let field = b.with_min_y(b.top() + 303.);
         ui.painter().rect_filled(field, 10, WELL);
         let p = field.shrink(17.);
