@@ -99,13 +99,17 @@ pub(super) fn table(ui: &Ui, r: Rect, d: &FlopStudy) {
             );
         }
     }
-    p.text(
-        at(0., 73.),
-        Align2::CENTER_CENTER,
-        "Top pair, king kicker",
-        bold(size),
-        TEXT,
-    );
+    let hand = wsolver::equity::features::describe(&d.source.board, d.source.example)
+        .expect("valid displayed hand");
+    let name = if d.source.example.iter().any(|&c| c / 4 == 11)
+        && d.source.board.iter().all(|&c| c / 4 <= 10)
+        && hand.label() == "Top pair"
+    {
+        "Top pair, king kicker"
+    } else {
+        hand.label()
+    };
+    p.text(at(0., 73.), Align2::CENTER_CENTER, name, bold(size), TEXT);
     for (i, c) in d.source.example.iter().enumerate() {
         card(
             ui,
@@ -115,7 +119,7 @@ pub(super) fn table(ui: &Ui, r: Rect, d: &FlopStudy) {
     }
     readout(ui, r, "Flop example", || {
         format!(
-            "Board {}. Turn and river unknown. Your example hand {}. Top pair, king kicker. Pot {pot} bb. {stack} bb left for each player. You act first.",
+            "Board {}. Turn and river unknown. Your example hand {}. {name}. Pot {pot} bb. {stack} bb left for each player. You act first.",
             card_names(&d.source.board),
             card_names(&d.source.example)
         )

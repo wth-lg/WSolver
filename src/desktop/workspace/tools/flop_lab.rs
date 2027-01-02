@@ -54,7 +54,10 @@ impl Panel {
         let a = right.shrink(22.);
         let line = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
         let foot = a.with_min_y(a.bottom() - 44.);
-        let d = FlopStudy::lesson(self.large).expect("valid starting flop");
+        let mut d = FlopStudy::lesson(self.large).expect("valid starting flop");
+        if let Some(hand) = self.solve.practice_hand() {
+            d.source.example = hand;
+        }
         let accent = if self.large { GOLD } else { MINT };
         heading(ui, head.left_center(), "Flop lab", 22., TEXT);
         label(
