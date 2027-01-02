@@ -17,7 +17,7 @@ impl Limit {
             return Some(Self::Study);
         }
         let mib = q.with_reports_bytes.div_ceil(MIB);
-        (mib <= Limits::COMPACT_MIB as usize).then_some(Self::Once(mib))
+        (mib <= Limits::LOCAL_MIB as usize).then_some(Self::Once(mib))
     }
 
     pub(super) fn button(ui: &Ui, run: Rect, editor: &Editor, title: &str) -> Option<Self> {
@@ -210,7 +210,7 @@ pub(super) fn show(ui: &Ui, r: Rect, study: &Study, q: &CompactEstimate, scale: 
         ),
         None => format!(
             "This exceeds the {} MiB maximum. Change the rules or start a smaller study.",
-            Limits::COMPACT_MIB
+            Limits::LOCAL_MIB
         ),
     };
     note(
