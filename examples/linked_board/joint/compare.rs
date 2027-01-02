@@ -90,11 +90,11 @@ const HEADER: &str = "dealt,flop,turn,flop_line,river_menu,workers,pot_bb,bytes,
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     if args.is_empty() || args.len() > 4 {
         return Err(
-            "Use joint compare CASE [rounds] [workers] [method]. Cases run from 1 through 36."
+            "Use joint compare CASE [rounds] [workers] [method]. Cases run from 1 through 68."
                 .into(),
         );
     }
-    let order = number(args.first(), 1, 36)? - 1;
+    let order = number(args.first(), 1, 68)? - 1;
     let rounds = number(args.get(1), 64, 100000)? as u32;
     let workers = number(args.get(2), 8, 16)?;
     let ids: Vec<_> = if let Some(key) = args.get(3) {
@@ -122,6 +122,15 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         ("Jd8s6c", "2c"),
         ("AsKsQh", "7d"),
         ("TdTs2s", "3d"),
+        // First used for the separate 256-round comparison.
+        ("8s4d2c", "9h"),
+        ("AhJc7h", "2h"),
+        ("Ts9d8c", "7s"),
+        ("6d6c6h", "6s"),
+        ("KcQsJs", "Ac"),
+        ("3d4d5d", "2d"),
+        ("TcTh9h", "9s"),
+        ("Ad8c3h", "As"),
     ];
     let (flop, turn) = tests[order / 4];
     let dealt = if order.is_multiple_of(2) { 2 } else { 6 };
