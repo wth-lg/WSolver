@@ -9,6 +9,7 @@ use std::sync::{
 use wsolver::table::turn::flop::{FlopStudy, Prepared};
 mod felt;
 mod method;
+mod open;
 mod resources;
 mod run;
 mod setup;
@@ -17,6 +18,8 @@ mod stop;
 #[derive(Default)]
 pub(super) struct Panel {
     large: bool,
+    custom: bool,
+    open: Option<open::Panel>,
     resources: bool,
     snapshot: Option<felt::Snapshot>,
     details: Option<setup::View>,
@@ -61,6 +64,20 @@ impl Panel {
         let a = right.shrink(22.);
         let line = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
         let foot = a.with_min_y(a.bottom() - 44.);
+        if let Some(open) = &mut self.open {
+            if let Some(next) = open.show(ui, head, main) {
+                self.open = None;
+                if let Some(item) = next {
+                    *self = Self {
+                        custom: true,
+                        snapshot: Some(item),
+                        ..Default::default()
+                    };
+                }
+                ui.ctx().request_discard("Return from opening a flop");
+            }
+            return;
+        }
         let snap = self.snapshot.get_or_insert_with(|| {
             FlopStudy::lesson(self.large)
                 .map(|d| FlopStudy { rounds: 32, ..d })
@@ -98,6 +115,19 @@ impl Panel {
         {
             self.details = Some(setup::View::default());
             ui.ctx().request_discard("Review the full setup");
+        }
+        if self.loading.is_none()
+            && self.solve.configurable()
+            && !self.resources
+            && (button(
+                ui,
+                rect(head.right() - 313., head.top(), 151., head.height()),
+                "Open setup",
+                None,
+            ) || key(ui, Key::O))
+        {
+            self.open = Some(open::Panel::default());
+            ui.ctx().request_discard("Open a flop setup");
         }
         let mut view = snap.view(d.source.example);
         if self.solve.range_only() {
@@ -169,13 +199,15 @@ impl Panel {
                 TEXT,
             );
             let coverage = if b.complete {
-                "All 49 turns"
+                format!("All {} turns", b.turns)
+            } else if d.turns == [11, 51] && b.turns == 2 {
+                "Only the four or ace of spades".into()
             } else {
-                "Only the four or ace of spades"
+                format!("{} supported of {} selected", b.turns, d.turns.len())
             };
             let mib = |x: usize| format!("{:.1} MiB", x as f64 / 1048576.);
             let rows = [
-                ("Turns", coverage.to_string()),
+                ("Turns", coverage),
                 ("Rivers", "All legal cards".to_owned()),
                 ("Compact history", mib(b.compact_bytes())),
                 ("Double precision", mib(b.bytes())),
@@ -219,6 +251,34 @@ impl Panel {
             {
                 self.ready = None;
                 ui.ctx().request_discard("Return to pots");
+            }
+        } else if self.custom {
+            heading(ui, line(0., 28.).left_center(), "Your flop", 23., TEXT);
+            let description = setup::turns(&d);
+            let line_info = format!("Turn cards    ·    {description}");
+            label(ui, line(47., 26.).left_center(), &line_info, 16., MINT);
+            let msg = self.error.as_deref().unwrap_or("Check memory rebuilds the preflop ranges. Review the cost before training. Both players know which turns are possible.");
+            paragraph(
+                ui,
+                line(97., 138.),
+                msg,
+                if self.error.is_some() { CORAL } else { TEXT },
+            );
+            readout(ui, a, "custom flop", || format!("{line_info}. {msg}"));
+            if button(ui, foot.with_max_x(a.left() + 144.), "Examples", None)
+                || key(ui, Key::Escape)
+            {
+                *self = Self::default();
+                ui.ctx().request_discard("Return to flop examples");
+            } else if button(
+                ui,
+                foot.with_min_x(a.left() + 154.),
+                "Check memory",
+                Some(MINT),
+            ) || key(ui, Key::C)
+            {
+                self.check(ui.ctx(), d);
+                ui.ctx().request_discard("Review custom memory");
             }
         } else {
             heading(

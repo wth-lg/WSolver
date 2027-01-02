@@ -90,45 +90,13 @@ impl View {
         {
             return true;
         }
-        let x = area.center().x;
-        felt::table(ui, area.with_max_x(x - 6.), snap.view(d.source.example));
-        let side = area.with_min_x(x + 6.);
-        panel(ui, side);
-        let a = side.shrink(20.);
+        let (a, summary) = describe(ui, area, snap);
         let row = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
-        let n = d.source.preflop.game.stacks.len();
-        let title = format!("{n} dealt in    ·    Two players left");
-        let line = history(d);
-        heading(ui, row(0., 26.).left_center(), &title, 20., TEXT);
-        paragraph(ui, row(42., 65.), &line, MUTED);
-        let bets = [&d.source.rounds[0].levels, &d.turn, &d.river]
-            .map(|r| bets(r))
-            .join("   /   ");
-        let method = method::name(d.options(1).unwrap().method);
-        let goal = d
-            .goal_bp
-            .map_or_else(|| "No early stop".into(), stop::display);
-        let rows = [
-            ("Flop / turn / river", bets),
-            ("Possible turns", turns(d)),
-            ("Training", format!("{method}   ·   {} rounds", d.rounds)),
-            ("Gap goal", goal),
-            ("Workers", resources::workers(d)),
-            (
-                "Memory",
-                format!("{}   ·   {} MiB", resources::precision(d), d.memory_mib),
-            ),
-        ];
-        for (i, (key, value)) in rows.iter().enumerate() {
-            let r = row(112. + i as f32 * 32., 28.);
-            label(ui, r.left_center(), *key, 15., MUTED);
-            crate::desktop::paint::right(ui, r.right_center(), value, 15., TEXT);
-        }
-        let msg=match &self.receipt{
-        None=>"Copy the settings as text. Reopening them rebuilds the ranges and needs a new solve.".to_owned(),
-        Some(Ok(n))=>format!("Copied {n} bytes of setup text. It includes the earlier betting line and the example hand."),
-        Some(Err(e))=>e.clone(),
-    };
+        let msg = match &self.receipt {
+            None => "Copy the settings as text. Reopening them rebuilds the ranges and needs a new solve.".to_owned(),
+            Some(Ok(n)) => format!("Copied {n} bytes of setup text. It includes the earlier betting line and the example hand."),
+            Some(Err(e)) => e.clone(),
+        };
         paragraph(
             ui,
             row(325., 87.),
@@ -139,15 +107,7 @@ impl View {
                 MUTED
             },
         );
-        readout(ui, a, "flop recipe", || {
-            format!(
-                "{title}. {line}. {}. {msg}",
-                rows.iter()
-                    .map(|(k, v)| format!("{k} {v}"))
-                    .collect::<Vec<_>>()
-                    .join(". ")
-            )
-        });
+        readout(ui, a, "flop recipe", || format!("{summary} {msg}"));
         let foot = a.with_min_y(a.bottom() - 42.);
         if button(ui, foot, "Copy setup", Some(MINT)) || key(ui, Key::F) {
             self.receipt = Some(d.to_json().map(|t| {
@@ -159,4 +119,53 @@ impl View {
         }
         false
     }
+}
+
+pub(super) fn describe(ui: &Ui, area: Rect, snap: &felt::Snapshot) -> (Rect, String) {
+    let d = &snap.setup;
+    let x = area.center().x;
+    felt::table(ui, area.with_max_x(x - 6.), snap.view(d.source.example));
+    let side = area.with_min_x(x + 6.);
+    panel(ui, side);
+    let a = side.shrink(20.);
+    let row = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
+    let n = d.source.preflop.game.stacks.len();
+    let title = format!("{n} dealt in    ·    Two players left");
+    let line = history(d);
+    heading(ui, row(0., 26.).left_center(), &title, 20., TEXT);
+    let mut visible = line.chars().take(76).collect::<String>();
+    if visible.len() < line.len() {
+        visible.push('…');
+    }
+    paragraph(ui, row(42., 65.), &visible, MUTED);
+    let bets = [&d.source.rounds[0].levels, &d.turn, &d.river]
+        .map(|r| bets(r))
+        .join("   /   ");
+    let method = method::name(d.options(1).unwrap().method);
+    let goal = d
+        .goal_bp
+        .map_or_else(|| "No early stop".into(), stop::display);
+    let rows = [
+        ("Flop / turn / river", bets),
+        ("Possible turns", turns(d)),
+        ("Training", format!("{method}   ·   {} rounds", d.rounds)),
+        ("Gap goal", goal),
+        ("Workers", resources::workers(d)),
+        (
+            "Memory",
+            format!("{}   ·   {} MiB", resources::precision(d), d.memory_mib),
+        ),
+    ];
+    for (i, (key, value)) in rows.iter().enumerate() {
+        let r = row(112. + i as f32 * 32., 28.);
+        label(ui, r.left_center(), *key, 15., MUTED);
+        crate::desktop::paint::right(ui, r.right_center(), value, 15., TEXT);
+    }
+
+    let r = rows
+        .iter()
+        .map(|(k, v)| format!("{k} {v}"))
+        .collect::<Vec<_>>()
+        .join(". ");
+    (a, format!("{title}. {line}. {r}"))
 }
