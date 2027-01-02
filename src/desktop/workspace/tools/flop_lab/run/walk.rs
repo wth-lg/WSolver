@@ -191,7 +191,7 @@ impl Walk {
         }
         match stage {
             Stage::Turn | Stage::River => {
-                if let Some(c) = choices::deal(ui, a, line) {
+                if let Some(c) = choices::deal(ui, a, line, hand) {
                     let name = card_names(&[c]);
                     self.advance(ui.ctx(), line.deal(c).unwrap(), format!("Dealt {name}"));
                 }
