@@ -9,6 +9,7 @@ default-run = "wsolver"
 build = 90
 
 [dependencies]
+bytemuck = "=1.25.2"
 chop-solver = "=0.7.0"
 eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11"] }
 rayon = "1"

@@ -4,6 +4,23 @@ use crate::table::{
     turn::{Chips, plan::Layout, runouts::Entry, sweep::buffers},
 };
 
+/// In all three modes, prices and the final strategy use f64.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precision {
+    /// Keep all arrays in f64.
+    Double,
+    /// Round the two cumulative tables on write.
+    Compact,
+    /// Also store the current turn and river strategies in f32.
+    Small,
+}
+
+impl Precision {
+    pub fn history(compact: bool) -> Self {
+        if compact { Self::Compact } else { Self::Double }
+    }
+}
+
 /// Planned numeric payload. Excludes public tree metadata, private
 /// hand lists, temporary range preparation and allocator overhead.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,10 +72,20 @@ impl Budget {
             .saturating_sub(2 * self.cells * size_of::<f32>())
     }
     pub(super) fn required(&self, compact: bool) -> usize {
-        if compact {
-            self.compact_bytes()
-        } else {
-            self.bytes()
+        self.training_bytes(Precision::history(compact))
+    }
+
+    pub fn training_bytes(&self, precision: Precision) -> usize {
+        match precision {
+            Precision::Double => self.bytes(),
+            Precision::Compact => self.compact_bytes(),
+            // Two f32 arrays reuse the final f64 buffer. The sum gets
+            // its own f32 array. Live flop rows stay in a separate f64
+            // buffer. Checkpoints already include the largest branch.
+            Precision::Small => {
+                self.compact_bytes() - self.cells * size_of::<f32>()
+                    + self.opening * size_of::<f64>()
+            }
         }
     }
     pub fn bytes(&self) -> usize {

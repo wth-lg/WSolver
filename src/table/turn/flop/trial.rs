@@ -20,7 +20,7 @@ impl Solution {
             .iter()
             .map(|s| s.by_hand.len() + s.reply.len())
             .sum::<usize>();
-        self.game.budget().required(self.compact())
+        self.game.budget().training_bytes(self.precision())
             + size_of_val(self.strategy())
             + saved * size_of::<f64>()
     }
@@ -41,12 +41,9 @@ impl Solution {
         if self.comparison_bytes() > opts.bytes {
             return Err("Allow more memory for the second policy or use a smaller game.");
         }
-        opts.bytes = self.game.budget().required(self.compact());
-        if self.compact() {
-            self.game.train_compact(opts, pool, stop, progress)
-        } else {
-            self.game.train(opts, pool, stop, progress)
-        }
+        opts.bytes = self.game.budget().training_bytes(self.precision());
+        self.game
+            .train_in(self.precision(), opts, pool, stop, progress)
     }
 
     /// Keep a small report after dropping the second learned strategy.

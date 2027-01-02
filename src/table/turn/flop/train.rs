@@ -1,4 +1,5 @@
-use super::{AtomicBool, Game, Ordering, ThreadPool, evaluate::Walk};
+mod small;
+use super::{AtomicBool, Game, Ordering, Precision, ThreadPool, evaluate::Walk};
 use crate::{
     postflop::update::Method,
     table::{
@@ -17,7 +18,7 @@ pub struct Solution {
     pub(super) report: Evaluation,
     method: Method,
     rounds: u32,
-    compact: bool,
+    precision: Precision,
 }
 
 impl Solution {
@@ -31,7 +32,10 @@ impl Solution {
         &self.report
     }
     pub fn compact(&self) -> bool {
-        self.compact
+        self.precision != Precision::Double
+    }
+    pub fn precision(&self) -> Precision {
+        self.precision
     }
     pub fn method(&self) -> Method {
         self.method
@@ -117,6 +121,31 @@ impl Game {
         self.fit::<f32>(opts, pool, stop, progress)
     }
 
+    /// Choose the same storage mode used when checking the budget.
+    pub fn train_in(
+        self: &Arc<Self>,
+        precision: Precision,
+        opts: Options,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+        progress: impl FnMut(Progress),
+    ) -> Result<Option<Solution>, &'static str> {
+        match precision {
+            Precision::Double => self.train(opts, pool, stop, progress),
+            Precision::Compact => self.train_compact(opts, pool, stop, progress),
+            Precision::Small => self.train_small(opts, pool, stop, progress),
+        }
+    }
+
+    fn check_options(&self, opts: Options, precision: Precision) -> Result<(), &'static str> {
+        if opts.rounds == 0 || opts.target.is_some_and(|v| !v.is_finite() || v < 0.) {
+            return Err("Use a positive round count and a finite nonnegative target.");
+        }
+        if self.layout.training_bytes(precision) > opts.bytes {
+            return Err("This flop exceeds the training memory budget.");
+        }
+        Ok(())
+    }
     fn fit<H: History>(
         self: &Arc<Self>,
         opts: Options,
@@ -127,12 +156,7 @@ impl Game {
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        if opts.rounds == 0 || opts.target.is_some_and(|v| !v.is_finite() || v < 0.) {
-            return Err("Use a positive round count and a finite nonnegative target.");
-        }
-        if self.layout.required(H::COMPACT) > opts.bytes {
-            return Err("This flop exceeds the training memory budget.");
-        }
+        self.check_options(opts, Precision::history(H::COMPACT))?;
         let mut walk = Walk::new(self, pool, stop);
         let mut current = self.uniform()?;
         let mut regret = zeros::<H>(self.layout.cells)?;
@@ -207,7 +231,7 @@ impl Game {
                         report,
                         method: opts.method,
                         rounds: round,
-                        compact: H::COMPACT,
+                        precision: Precision::history(H::COMPACT),
                     }));
                 }
             } else {
