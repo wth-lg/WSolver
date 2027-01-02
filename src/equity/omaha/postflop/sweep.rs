@@ -94,11 +94,11 @@ impl Metric {
 
 pub(super) fn bytes(stats: &Estimate, worlds: usize) -> u64 {
     let fixed = size_of::<Report>() + stats.threads * STACK;
-    let vectors = stats.depth.iter().sum::<usize>() * worlds;
+    let vectors = stats.depth.iter().sum::<usize>() as u64 * worlds as u64;
     fixed as u64
         + stats.rows as u64 * size_of::<Metric>() as u64
         + stats.cells as u64 * (2 * size_of::<f64>() + size_of::<Payoff>()) as u64
-        + vectors as u64 * size_of::<f64>() as u64
+        + vectors * size_of::<f64>() as u64
 }
 
 pub(super) fn evaluate(

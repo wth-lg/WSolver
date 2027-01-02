@@ -230,8 +230,7 @@ fn project(
     if count(tree.root(), [1; 2], &mut visits, &mut stats.depth, cancel).is_none() {
         return Ok(None);
     }
-    // Tree <= 2^18 nodes, plan <= 2^20 worlds. Keep products wide even
-    // for an oversized projection.
+    // Count edges and worlds before allocating, even for rejected games.
     let mut rows = [0u64; 2];
     let mut cells = [0u64; 2];
     let mut counts = [0; 6];
@@ -253,10 +252,11 @@ fn project(
     stats.rows = usize::try_from(rows[0] + rows[1]).map_err(|_| overflow)?;
     stats.cells = usize::try_from(cells[0] + cells[1]).map_err(|_| overflow)?;
     stats.work = 2 * (tree.node_count() + stats.indexes) as u64 * n as u64 + stats.cells as u64;
-    stats.retained_bytes = size_of::<Prepared>()
-        + tree.node_count() * size_of::<Option<Branch>>()
-        + stats.keys * size_of::<Group>()
-        + stats.indexes * n * size_of::<u32>();
+    let retained = size_of::<Prepared>() as u64
+        + tree.node_count() as u64 * size_of::<Option<Branch>>() as u64
+        + stats.keys as u64 * size_of::<Group>() as u64
+        + stats.indexes as u64 * n as u64 * size_of::<u32>() as u64;
+    stats.retained_bytes = usize::try_from(retained).map_err(|_| overflow)?;
     stats.total_bytes =
         usize::try_from(stats.retained_bytes as u64 + super::sweep::bytes(&stats, n))
             .map_err(|_| overflow)?;

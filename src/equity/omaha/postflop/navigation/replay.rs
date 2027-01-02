@@ -33,7 +33,7 @@ pub(super) struct Line<'a> {
 }
 
 // An exact power of two buys 900 exponent bits for tiny products and
-// still leaves room for u32 payouts summed over at most 2^20 worlds.
+// still leaves room for u32 payouts summed over a u32-indexed set of worlds.
 const SCALE: f64 = f64::from_bits((1023 + 900) << 52);
 const UNDERFLOW: &str = "A positive line probability is too small to represent.";
 

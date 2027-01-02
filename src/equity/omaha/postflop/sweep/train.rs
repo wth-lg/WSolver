@@ -218,14 +218,14 @@ fn cost(
     } else {
         1
     };
-    // The domain permits 2^18 nodes and 2^20 worlds. Widen before
-    // multiplying by a horizon of up to 100,000 rounds.
-    let per_sweep = 2 * (nodes as u64 * worlds as u64 + s.cells as u64);
-    let mut work = per_sweep * u64::from(rounds + evaluations);
+    // Projecting a long run must not wrap an oversized game into budget.
+    let per_sweep = 2 * (nodes as u128 * worlds as u128 + s.cells as u128);
+    let mut work = per_sweep * u128::from(rounds + evaluations);
     if matches!(options.order, Order::Alternating) {
-        let refresh = nodes as u64 + oop as u64;
-        work += refresh * u64::from(rounds);
+        let refresh = nodes as u128 + oop as u128;
+        work += refresh * u128::from(rounds);
     }
+    let work = u64::try_from(work).map_err(|_| "Too many Omaha training work units.")?;
     let total_bytes = s
         .cells
         .checked_mul(size_of::<Cell>())
