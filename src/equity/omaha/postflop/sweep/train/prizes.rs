@@ -90,7 +90,7 @@ impl PrizeEvaluator<'_> {
             },
             time_limit: options.time_limit,
             max_bytes: options.max_bytes,
-            max_work: options.max_work,
+            max_work: options.max_work.min(super::MAX_WORK),
             extra_bytes: self.retained_bytes() + size_of::<PrizeSolution>() - size_of::<Report>(),
         }
     }

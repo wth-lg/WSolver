@@ -25,6 +25,8 @@ pub struct TrainOptions<M = Schedule> {
     /// first round and evaluate the last average. Use cancellation to abort.
     pub time_limit: Option<Duration>,
     pub max_bytes: usize,
+    /// Charge for all planned rounds and checks, even if play stops early.
+    /// Above two billion units, also set a soft [Self::time_limit] to opt in.
     pub max_work: u64,
 }
 
@@ -181,7 +183,11 @@ impl<M: Into<Method>> TrainOptions<M> {
             score: |game, seats| Ok(gap(game, seats)),
             time_limit: self.time_limit,
             max_bytes: self.max_bytes,
-            max_work: self.max_work,
+            max_work: if self.time_limit.is_some() {
+                self.max_work
+            } else {
+                self.max_work.min(MAX_WORK)
+            },
             extra_bytes: size_of::<Solution>() - size_of::<Report>(),
         }
     }
@@ -290,9 +296,10 @@ impl Prepared<'_> {
     /// rule. It replaces positive regret with the last forecast when selecting
     /// play. The returned strategy still averages actual pre-update play.
     ///
-    /// Limits are [crate::MAX_SOLVE_MIB] MiB and two billion work units.
-    /// The callback
-    /// runs synchronously on a private worker after each complete round
+    /// [crate::MAX_SOLVE_MIB] MiB is the local ceiling. For a longer chip solve,
+    /// raise [TrainOptions::max_work] and set [TrainOptions::time_limit].
+    /// Untimed solves remain capped at two billion work units.
+    /// The callback runs synchronously on a private worker after each complete round
     /// (once at zero for a terminal start). Return promptly to avoid delays.
     /// Cancellation returns Ok(None) and discards the run.
     pub fn train(
@@ -356,7 +363,7 @@ impl Prepared<'_> {
             return Ok(None);
         }
         let cost = self.training_cost(options)?;
-        if cost.work > options.max_work.min(MAX_WORK) {
+        if cost.work > options.max_work {
             return Err(format!(
                 "{} training work units exceed budget. Reduce rounds, ranges or choices.",
                 cost.work
