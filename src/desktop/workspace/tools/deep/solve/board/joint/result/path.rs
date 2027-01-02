@@ -51,6 +51,14 @@ impl Answer {
     }
 
     pub(in super::super) fn navigate(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+        if let Some(mut comparison) = self.comparison.take() {
+            if comparison.show(ui, head, area, self) {
+                ui.ctx().request_discard("Return to the original strategy");
+            } else {
+                self.comparison = Some(comparison);
+            }
+            return true;
+        }
         if let Some(chart) = &mut self.chart {
             if let Some(change) = chart.show(ui, head, area, &mut self.info.hand) {
                 self.chart = None;
@@ -134,6 +142,12 @@ impl Answer {
             return true;
         }
         if prices && self.walk.past.is_empty() {
+            let slot = rect(head.left() + 183., head.top(), 154., head.height());
+            if button(ui, slot, "Compare solves", None) || key(ui, Key::C) {
+                self.comparison = Some(compare::Compare::new(self));
+                ui.ctx().request_discard("Choose another solve");
+                return true;
+            }
             return false;
         }
         let slot = rect(head.left() + 183., head.top(), 154., head.height());

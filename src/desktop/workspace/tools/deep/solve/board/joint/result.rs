@@ -1,3 +1,4 @@
+mod compare;
 mod gap;
 mod history;
 pub(super) use history::Trace;
@@ -13,6 +14,7 @@ use wsolver::{
 
 pub(super) struct Answer {
     explaining: bool,
+    comparison: Option<compare::Compare>,
     trace: history::Chart,
     tuning: Tuning,
     walk: Walk,
@@ -70,6 +72,7 @@ impl Answer {
         let reading = fit.read(0, None, &pool, &stop)?.ok_or("Stopped.")?;
         Ok(Self {
             explaining: false,
+            comparison: None,
             trace: progress.finish(),
             tuning,
             walk: Walk::new(stop, pool),
