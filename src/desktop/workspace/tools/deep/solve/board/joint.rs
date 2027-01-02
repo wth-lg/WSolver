@@ -12,6 +12,7 @@ mod lesson;
 mod local;
 mod portable;
 mod reopen;
+mod revise;
 pub(in crate::desktop::workspace::tools) use lesson::Lesson;
 use wsolver::table::external::board::BoardStudy;
 mod river;
@@ -39,6 +40,7 @@ struct Info {
 }
 
 struct Game {
+    reserved: usize,
     source: Result<BoardStudy, String>,
     receipt: Option<Result<usize, String>>,
     save: Option<Box<local::Save>>,
@@ -51,6 +53,7 @@ struct Game {
 }
 
 pub(super) struct Session {
+    previous: Option<revise::Previous>,
     back: &'static str,
     stop: Arc<AtomicBool>,
     tuning: Tuning,
@@ -121,6 +124,7 @@ impl Session {
                 info,
                 prepared,
                 source: origin,
+                reserved: 0,
                 receipt: None,
                 save: None,
                 turn_sizes: budget.sizes,
@@ -137,6 +141,7 @@ impl Session {
             edit: None,
             progress: Arc::new(Trace::default()),
             result: None,
+            previous: None,
         }
     }
 
@@ -164,7 +169,7 @@ impl Session {
         if let Some(draft) = &mut self.edit
             && let Some(Ok(Phase::Setup(game))) = &self.result
         {
-            if let Some(apply) = draft.show(ui, head, area, game.prepared.cost().bytes()) {
+            if let Some(apply) = draft.show(ui, head, area, game.bytes()) {
                 if apply {
                     self.tuning = *draft;
                 }
@@ -179,15 +184,14 @@ impl Session {
             return false;
         }
         let tuning = self.tuning;
-        heading(ui, head.left_center(), "Turn + river", 20., TEXT);
-        if button(ui, head.with_min_x(head.right() - 158.), self.back, None) || key(ui, Key::Escape)
-        {
-            return true;
+        if let Some(leave) = self.navigation(ui, head) {
+            return leave;
         }
-        if self.result.is_none() {
-            self.result = self.job.poll(ui.ctx());
-        }
-
+        let solve = if self.previous.is_some() {
+            "Replace solve"
+        } else {
+            "Solve both"
+        };
         match &mut self.result {
             Some(Ok(Phase::Setup(game))) => {
                 if game.preview(ui, area, tuning) {
@@ -196,7 +200,7 @@ impl Session {
                     return false;
                 }
                 let slot = rect(head.right() - 341., head.top(), 173., head.height());
-                let fits = game.prepared.cost().bytes() <= tuning.bytes();
+                let fits = game.bytes() <= tuning.bytes();
                 let settings = rect(slot.left() - 169., head.top(), 159., head.height());
                 let note = if !fits {
                     format!("Over {} MiB. Raise the limit.", tuning.mb)
@@ -228,7 +232,7 @@ impl Session {
                     ui.ctx().request_discard("Review solver settings");
                     return false;
                 }
-                if fits && (button(ui, slot, "Solve both", Some(MINT)) || key(ui, Key::S)) {
+                if fits && (button(ui, slot, solve, Some(MINT)) || key(ui, Key::S)) {
                     let Some(Ok(Phase::Setup(game))) = self.result.take() else {
                         unreachable!()
                     };
@@ -258,6 +262,7 @@ impl Session {
                 let done = self.progress.done.load(Ordering::Relaxed);
                 let s = match done {
                     0 => "Checking private hands and earlier folds…".to_owned(),
+                    1 if self.previous.is_some() => "Reusing the previous river cards…".to_owned(),
                     1 => "Preparing all possible rivers…".to_owned(),
                     _ => format!(
                         "{}    ·    {} of {} rounds",
@@ -279,14 +284,15 @@ impl Session {
                         MINT,
                     );
                 }
-                label(
-                    ui,
-                    at + vec2(0., 73.),
-                    format!("{} stops this calculation.", self.back),
-                    15.,
-                    MUTED,
-                );
-                let mut speech = s;
+                let help = if self.stop.load(Ordering::Relaxed) {
+                    "Stopping. Your previous result is safe."
+                } else if self.previous.is_some() {
+                    "Press Escape to stop and keep your previous result."
+                } else {
+                    "Press Escape to stop and return."
+                };
+                label(ui, at + vec2(0., 73.), help, 15., MUTED);
+                let mut speech = format!("{s}. {help}");
                 if let Some((round, gap)) = self.progress.last() {
                     let value = format!("Last check at round {round}    ·    Gap {gap:.5}% of pot");
                     right(ui, pos2(bar.right(), at.y + 73.), &value, 15., TEXT);

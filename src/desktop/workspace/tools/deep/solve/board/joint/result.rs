@@ -13,6 +13,7 @@ use wsolver::{
 };
 
 pub(super) struct Answer {
+    source: Result<BoardStudy, String>,
     explaining: bool,
     comparison: Option<compare::Compare>,
     trace: history::Chart,
@@ -53,9 +54,13 @@ impl Answer {
             .num_threads(tuning.workers)
             .build()
             .map_err(|e| e.to_string())?;
+        let bytes = tuning
+            .bytes()
+            .checked_sub(game.reserved)
+            .ok_or("Raise the memory limit to keep the previous result.")?;
         let p = Arc::new(
             game.prepared
-                .build(tuning.bytes(), &pool, &stop)?
+                .build(bytes, &pool, &stop)?
                 .ok_or("Stopped.")?,
         );
         let opts = Options {
@@ -63,7 +68,7 @@ impl Answer {
             rounds: tuning.rounds,
             check_every: if tuning.goal().is_some() { 8 } else { 0 },
             target: tuning.target(game.info.chips.pot),
-            bytes: tuning.bytes(),
+            bytes,
         };
         let fit = p
             .train(opts, &pool, &stop, |s| {
@@ -72,6 +77,7 @@ impl Answer {
             .ok_or("Stopped.")?;
         let reading = fit.read(0, None, &pool, &stop)?.ok_or("Stopped.")?;
         Ok(Self {
+            source: game.source,
             explaining: false,
             comparison: None,
             trace: progress.finish(),
@@ -83,6 +89,32 @@ impl Answer {
             turn_sizes: game.turn_sizes,
             solution: Arc::new(fit),
             reading,
+        })
+    }
+
+    pub(super) fn edit(&self) -> Result<Game, String> {
+        let menu = self.info.river;
+        let turn_sizes = self.turn_sizes;
+        let prepared = self.solution.plan().prepare_again(
+            turn_sizes.levels(2),
+            menu.levels(turn_sizes),
+            menu == River::Cached,
+        )?;
+        let mut source = self.source.clone();
+        if let Ok(s) = &mut source {
+            s.example = self.info.hand;
+        }
+        Ok(Game {
+            info: self.info.clone(),
+            turn_sizes,
+            source,
+            prepared,
+            reserved: self.solution.retained_bytes(),
+            receipt: None,
+            save: None,
+            editor: None,
+            turn_edit: None,
+            turn_error: None,
         })
     }
 
