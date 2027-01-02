@@ -56,7 +56,9 @@ impl Limits {
             .memory
             .trim()
             .parse()
-            .map_err(|_| "Allow 1 to 4096 MiB of memory.")?;
+            .ok()
+            .filter(|v| (1..=wsolver::MAX_SOLVE_MIB).contains(v))
+            .ok_or_else(|| format!("Allow 1 to {} MiB of memory.", wsolver::MAX_SOLVE_MIB))?;
         d.time_ms = if self.time.trim().is_empty() {
             None
         } else {
@@ -140,7 +142,7 @@ impl Limits {
         box_at(0, 1, "Time (seconds)", &mut self.time);
         box_at(1, 1, "Workers", &mut self.workers);
         box_at(2, 1, "Memory (MiB)", &mut self.memory);
-        let note = "The goal limits any one player’s gain against the other two. Use 0 for no goal. Leave time blank for no deadline. A round and its check can run past the time limit. Workers split future cards or river actions. Broad rivers use fewer if needed to fit memory.";
+        let note = "The goal limits any one player’s gain against the other two. Use 0 for no goal. Leave time blank for no deadline. A round and its check can run past the time limit. Workers split future cards or river actions. Allow up to 8192 MiB. Broad rivers may use fewer workers to fit.";
         let hint = r.with_min_y(y + 333.);
         paragraph(ui, hint, note, MUTED);
         readout(ui, hint, "limit info", || note.into());

@@ -70,7 +70,7 @@ impl Preview {
 
     pub fn check(&self) -> Result<(), String> {
         self.estimate.check(self.study.memory_mib).map_err(|e|{
-            if self.estimate.game.ranks.final_boards==1 && self.estimate.solve.workers==1 && self.estimate.check(4096).is_ok(){
+            if self.estimate.game.ranks.final_boards==1 && self.estimate.solve.workers==1 && self.estimate.check(wsolver::MAX_SOLVE_MIB).is_ok(){
                 let needed=digits(self.estimate.peak_bytes().div_ceil(1<<20));
                 format!("With one worker this study needs {needed} MiB. Raise Memory in Solver or remove a bet size.")
             }else{e}
