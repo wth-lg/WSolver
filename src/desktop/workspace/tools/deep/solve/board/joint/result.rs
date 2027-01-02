@@ -129,23 +129,8 @@ impl Answer {
         let who = self.info.seats[node.actor().unwrap()];
         let mut cards = self.info.board.to_vec();
         cards.extend(d.card);
-        let actions = node.choices().map(|(a, _)| a).collect();
-        let names = r
-            .range()
-            .unwrap()
-            .iter()
-            .map(|m| move_name(node, m))
-            .collect();
-        let mut grid = hands::Range::new(cards, who, actions, names);
-        for pair in d.hands.iter().filter(|h| h.reach > 0.) {
-            let moves = r.hand(pair.combo).unwrap();
-            grid.set(
-                pair.combo as usize,
-                pair.reach / d.reach,
-                moves.iter().map(|m| [m.frequency, m.net]),
-            );
-        }
-        hands::Chart::new(grid, self.info.hand)
+        hands::Chart::joint(r, cards, who, self.info.hand, |m| move_name(node, m))
+            .expect("range checked before browsing")
     }
 
     pub(super) fn show(&mut self, ui: &Ui, area: Rect) {

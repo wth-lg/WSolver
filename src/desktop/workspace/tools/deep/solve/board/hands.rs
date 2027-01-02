@@ -96,6 +96,28 @@ fn legend(ui: &Ui, g: Rect, actions: &[Move]) -> String {
 }
 
 impl Chart {
+    pub(super) fn joint(
+        r: &wsolver::table::turn::Reading,
+        cards: Vec<Card>,
+        who: &'static str,
+        hand: [Card; 2],
+        name: impl Fn(&wsolver::table::turn::Price) -> String,
+    ) -> Option<Self> {
+        let d = r.decision();
+        let moves = r.range()?;
+        let actions = moves.iter().map(|m| m.action).collect();
+        let names = moves.iter().map(name).collect();
+        let mut grid = Range::new(cards, who, actions, names);
+        for pair in d.hands.iter().filter(|h| h.reach > 0.) {
+            let moves = r.hand(pair.combo)?;
+            grid.set(
+                pair.combo as usize,
+                pair.reach / d.reach,
+                moves.iter().map(|m| [m.frequency, m.net]),
+            );
+        }
+        Some(Self::new(grid, hand))
+    }
     pub(super) fn new(p: Range, hand: [Card; 2]) -> Self {
         Self::select(Arc::new(p), hand, None, 0)
     }
