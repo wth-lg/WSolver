@@ -129,7 +129,9 @@ impl Import {
                 Err(e) => self.error = Some(e),
             }
         }
-        let note = if entry.recipe.version() == 3 {
+        let note = if entry.recipe.version() == 4 {
+            super::RESOURCE_NOTICE
+        } else if entry.recipe.version() == 3 {
             super::FORECAST_NOTICE
         } else {
             "Stores the setup and both ranges unencrypted on this Mac. You can open it later. Your current game stays in the editor."

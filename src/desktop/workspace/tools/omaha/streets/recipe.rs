@@ -82,7 +82,9 @@ impl Recipe {
 
     /// Minimum format that preserves every bet and the selected update rule.
     pub fn version(&self) -> u32 {
-        if matches!(self.method.schedule(), Method::Predictive(_)) {
+        if self.local {
+            4
+        } else if matches!(self.method.schedule(), Method::Predictive(_)) {
             3
         } else if self
             .sizes
