@@ -4,7 +4,9 @@
 mod checkdown;
 mod linked;
 pub use linked::{Linked, Prepared};
+mod quote;
 mod report;
+pub use quote::{Price, Reading};
 pub use report::{Breakdown, RiverReport, RiverRow};
 mod inspect;
 pub use inspect::{Decision, Offer, Pair};
