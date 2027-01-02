@@ -12,7 +12,7 @@ use std::{
 };
 use wsolver::table::{
     Action,
-    turn::flop::{FlopStudy, Prepared, Solution},
+    turn::flop::{FlopStudy, Precision, Prepared, Solution},
 };
 
 const HELP: &str = "Use flop path FILE [1|2|4s|...], flop compare CASE [rounds] [workers] [all|method] [compact|double|small], flop demo|duel, flop copy demo|duel|BOARD, flop example CASE, flop check FILE or flop open FILE. Use - for standard input.";
@@ -77,6 +77,10 @@ fn describe(d: &FlopStudy, p: &Prepared) {
         mib(b.bytes()),
         d.memory_mib
     );
+    println!(
+        "Small {:.1} MiB. This also rounds current turn and river probabilities. Prices use double precision.",
+        mib(b.training_bytes(Precision::Small))
+    );
     if b.folds > 0 {
         let layout = if b.indexed {
             "Shared index"
@@ -85,8 +89,8 @@ fn describe(d: &FlopStudy, p: &Prepared) {
         };
         println!(
             "Folded cards. {layout}. Direct {:.1} MiB. Shared {:.1} MiB.",
-            mib(b.storage_bytes(false, d.compact)),
-            mib(b.storage_bytes(true, d.compact))
+            mib(b.storage_in(false, d.precision())),
+            mib(b.storage_in(true, d.precision()))
         );
     }
     println!(
@@ -94,7 +98,7 @@ fn describe(d: &FlopStudy, p: &Prepared) {
         d.rounds,
         d.method,
         d.workers,
-        if d.compact { "Compact" } else { "Double" }
+        d.precision().label()
     );
 }
 
@@ -175,7 +179,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let p = d.prepare(&pool, &STOP)?.ok_or("Preflop cancelled.")?;
     describe(&d, &p);
     let o = d.options(p.start().chips().pot)?;
-    if p.bytes(d.compact) > o.bytes {
+    if p.budget().training_bytes(d.precision()) > o.bytes {
         return Err("This study exceeds the selected memory limit.".into());
     }
     if check {
@@ -183,16 +187,13 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let g = p
-        .build(o.bytes, d.compact, &pool, &STOP)?
+        .build_in(o.bytes, d.precision(), &pool, &STOP)?
         .ok_or("Setup cancelled.")?;
     let start = Instant::now();
     let progress = |_: wsolver::table::turn::Progress| {};
-    let solved = if d.compact {
-        g.train_compact(o, &pool, &STOP, progress)
-    } else {
-        g.train(o, &pool, &STOP, progress)
-    }?
-    .ok_or("Training cancelled.")?;
+    let solved = g
+        .train_in(d.precision(), o, &pool, &STOP, progress)?
+        .ok_or("Training cancelled.")?;
     println!(
         "Training and evaluation {:.3} s.",
         start.elapsed().as_secs_f64()

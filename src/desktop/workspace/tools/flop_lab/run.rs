@@ -56,19 +56,14 @@ fn calculate(
         .build()
         .map_err(|e| e.to_string())?;
     let options = d.options(p.start().chips().pot)?;
-    let Some(game) = p.build(options.bytes, d.compact, &pool, &stop)? else {
+    let Some(game) = p.build_in(options.bytes, d.precision(), &pool, &stop)? else {
         return Ok(None);
     };
     let mut trace = Vec::new();
     let pot = game.chips().pot;
     let advance = |v: Progress| count.advance(v, pot, start, &mut trace);
     let training = Instant::now();
-    let Some(s) = (if d.compact {
-        game.train_compact(options, &pool, &stop, advance)
-    } else {
-        game.train(options, &pool, &stop, advance)
-    })?
-    else {
+    let Some(s) = game.train_in(d.precision(), options, &pool, &stop, advance)? else {
         return Ok(None);
     };
     let compare = compare::Panel::new(s.method_score(training.elapsed()));

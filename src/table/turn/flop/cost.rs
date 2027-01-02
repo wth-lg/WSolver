@@ -16,6 +16,14 @@ pub enum Precision {
 }
 
 impl Precision {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Compact => "Compact",
+            Self::Double => "Double",
+        }
+    }
+
     pub fn history(compact: bool) -> Self {
         if compact { Self::Compact } else { Self::Double }
     }
@@ -60,9 +68,12 @@ impl Budget {
 
     /// Number of bytes for the same game using an index when available,
     /// or direct matchup matrices. Precision is unchanged.
-    pub fn storage_bytes(mut self, indexed: bool, compact: bool) -> usize {
+    pub fn storage_bytes(self, indexed: bool, compact: bool) -> usize {
+        self.storage_in(indexed, Precision::history(compact))
+    }
+    pub fn storage_in(mut self, indexed: bool, precision: Precision) -> usize {
         self.select_index(indexed);
-        self.required(compact)
+        self.training_bytes(precision)
     }
 
     /// Store just regret and cumulative reach-weighted strategy in

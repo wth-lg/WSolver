@@ -1,6 +1,6 @@
 //! Replayable three-street inputs. The example hand is a viewer selection.
 //! Earlier board actions and the chosen turn and river never enter the solve.
-use super::{AtomicBool, Card, Linked, Ordering, cost::tree};
+use super::{AtomicBool, Card, Linked, Ordering, Precision, cost::tree};
 use crate::{
     postflop::update::METHODS,
     table::{
@@ -24,6 +24,10 @@ pub struct FlopStudy {
     pub workers: usize,
     pub memory_mib: usize,
     pub compact: bool,
+    /// With compact history, additionally round live later-street play.
+    /// Older studies keep their original arithmetic.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub small_play: bool,
     /// None chooses the layout from the number of turns and allowance.
     /// This affects storage only, never the folded players' ranges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,7 +45,23 @@ struct Document<T> {
 impl FlopStudy {
     pub const MAX_BYTES: usize = 64 * 1024;
 
+    pub fn precision(&self) -> Precision {
+        if self.small_play {
+            Precision::Small
+        } else {
+            Precision::history(self.compact)
+        }
+    }
+
+    pub fn set_precision(&mut self, mode: Precision) {
+        self.compact = mode != Precision::Double;
+        self.small_play = mode == Precision::Small;
+    }
+
     pub fn options(&self, pot: u32) -> Result<Options, &'static str> {
+        if self.small_play && !self.compact {
+            return Err("Small play requires compact history.");
+        }
         if !(1..=512).contains(&self.rounds)
             || !(1..=16).contains(&self.workers)
             || !(1..=32768).contains(&self.memory_mib)
