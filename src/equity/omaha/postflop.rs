@@ -26,7 +26,10 @@ use crate::pot_limit::{Game, Node, Tree};
 use chop_solver::cards::Card;
 use std::{ops::Range, sync::atomic::AtomicBool};
 
-pub use index::{Estimate, Limits, SolveEstimate, estimate, estimate_solve, estimate_training};
+pub use index::{
+    Estimate, Limits, SolveEstimate, estimate, estimate_local_solve, estimate_solve,
+    estimate_training,
+};
 pub use sweep::prizes::{PrizeEstimate, PrizeEvaluator, PrizeHand, PrizeReport, PrizeValue};
 pub use sweep::{Hand, Report, Value};
 

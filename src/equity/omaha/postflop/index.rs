@@ -120,9 +120,38 @@ pub fn estimate_solve(
     order: super::navigation::UpdateOrder,
     cancel: &AtomicBool,
 ) -> Result<Option<SolveEstimate>, String> {
-    let Some(deals) = deals::shape(board, ranges, threads, cancel)? else {
+    let Some(deals) = deals::Scope::Standard.shape(board, ranges, threads, cancel)? else {
         return Ok(None);
     };
+    quote(betting, deals, threads, options, order, cancel)
+}
+
+/// Price the exact game using [deals::Scope::Local]. The quote includes
+/// retained deals alongside training. Compare [SolveEstimate::total_bytes]
+/// to the local limit before building a large deal plan.
+pub fn estimate_local_solve(
+    betting: &Betting,
+    board: &str,
+    ranges: [&str; 2],
+    threads: usize,
+    options: super::TrainOptions<impl Into<super::Method>>,
+    order: super::navigation::UpdateOrder,
+    cancel: &AtomicBool,
+) -> Result<Option<SolveEstimate>, String> {
+    let Some(deals) = deals::Scope::Local.shape(board, ranges, threads, cancel)? else {
+        return Ok(None);
+    };
+    quote(betting, deals, threads, options, order, cancel)
+}
+
+fn quote(
+    betting: &Betting,
+    deals: deals::Shape,
+    threads: usize,
+    options: super::TrainOptions<impl Into<super::Method>>,
+    order: super::navigation::UpdateOrder,
+    cancel: &AtomicBool,
+) -> Result<Option<SolveEstimate>, String> {
     let Some(layout) = project(
         betting,
         deals.start,
