@@ -498,21 +498,29 @@ impl Desk {
         let p = main.center() - vec2(210., 74.);
         heading(ui, p, title, 25., color);
         paragraph(ui, rect(p.x, p.y + 34., 430., 130.), &body, MUTED);
-        #[cfg(target_os = "macos")]
         if matches!(self.state, State::Failed(_))
-            && body.starts_with(model::COMPACT_MEMORY)
-            && self.setup.limits.compact == Some(model::Compact::Stock)
-            && !self.setup.limits.isomorphism
-            && self.setup.cards().is_ok_and(|cards| cards.len() == 3)
+            && (body.starts_with(model::COMPACT_MEMORY)
+                || (body.starts_with("tree exceeds the ")
+                    && body.contains("MiB budget or node limit")))
         {
-            let tip = "Try fewer bet sizes. Or choose Estimate in Solve settings to see if you can approve a wider solve for this run only.";
-            paragraph(ui, rect(p.x, p.y + 94., 430., 64.), tip, TEXT);
-            readout(ui, rect(p.x, p.y, 430., 158.), "wide retry", || {
+            let tip = "Check how much memory this game needs. If it fits within 8 GiB, you can raise the limit without changing the cards or bets.";
+            paragraph(ui, rect(p.x, p.y + 98., 430., 66.), tip, TEXT);
+            readout(ui, rect(p.x, p.y, 430., 164.), "memory review", || {
                 format!("{title}. {body} {tip}")
             });
-            let open = rect(p.x, p.y + 166., 194., 40.);
-            if button(ui, open, "Open solve settings", Some(MINT)) {
+            let open = rect(p.x, p.y + 178., 194., 40.);
+            if button(ui, open, "Open solve settings", None) {
                 self.limits.open(self.setup.limits);
+            }
+            if button(
+                ui,
+                open.translate(vec2(206., 0.)),
+                "Check memory",
+                Some(MINT),
+            ) {
+                self.limits.check_memory(self.setup.limits);
+                ui.ctx()
+                    .request_discard("Check this spot's memory requirement");
             }
             return;
         }
