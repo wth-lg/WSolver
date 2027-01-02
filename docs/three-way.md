@@ -550,7 +550,7 @@ The guided flop needs 1,368,912 strategy entries. The turn example has
 18 deals but just 30,033 entries. Additional streets multiply the public
 histories. The app quotes solver buffers, so leave room for the interface,
 allocator and operating system. Limits include 262,144 betting nodes,
-32 workers, 100,000 rounds and 4,096 MiB. The checks also limit ranking
+32 workers, 100,000 rounds and 8,192 MiB. The checks also limit ranking
 comparisons, runout work and visits in one pass to 500 million each.
 Broad ranges with many actions can exceed these limits.
 
