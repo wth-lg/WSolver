@@ -19,6 +19,7 @@ enum Phase {
     Prices(Box<Answer>),
 }
 
+#[derive(Clone)]
 struct Info {
     seats: [&'static str; 2],
     chips: Chips,

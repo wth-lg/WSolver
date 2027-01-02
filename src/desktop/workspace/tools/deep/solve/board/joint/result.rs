@@ -1,5 +1,6 @@
 mod gap;
 mod path;
+mod practice;
 use super::*;
 use chop_solver::equity::combo_index;
 use path::Walk;
@@ -11,6 +12,7 @@ use wsolver::{
 pub(super) struct Answer {
     explaining: bool,
     walk: Walk,
+    drill: Option<practice::Drill>,
     info: Info,
     solution: Arc<Solution>,
     reading: Reading,
@@ -64,6 +66,7 @@ impl Answer {
         Ok(Self {
             explaining: false,
             walk: Walk::new(stop, pool),
+            drill: None,
             info: game.info,
             solution: Arc::new(fit),
             reading,
