@@ -29,6 +29,8 @@ pub(super) struct Walk {
     error: Option<String>,
     outcome: usize,
     chart: Option<cards::Cards>,
+    grid: Option<JointGrid>,
+    drill: Option<practice::Set>,
 }
 impl Walk {
     pub(super) fn new(out: &Output, d: &FlopStudy) -> Self {
@@ -45,6 +47,8 @@ impl Walk {
             job: None,
             error: None,
             outcome: 1,
+            grid: None,
+            drill: None,
             chart: None,
         }
     }
@@ -116,19 +120,6 @@ impl Walk {
         }
         let at = line.node();
         let stage = line.stage();
-        let title = match line.board().len() {
-            3 => "Flop",
-            4 => "Turn",
-            _ => "River",
-        };
-        heading(ui, head.left_center(), title, 21., TEXT);
-        label(
-            ui,
-            head.left_center() + vec2(100., 0.),
-            &step.label,
-            16.,
-            MUTED,
-        );
         let x = area.left() + area.width() * 0.51;
         let side = area.with_min_x(x + 12.);
         let a = side.shrink(20.);
@@ -148,6 +139,35 @@ impl Walk {
                     .is_some_and(|h| h.reach > 0.)
             })
         });
+        if let Some(grid) = &mut self.grid {
+            let r = step.reading.as_ref().unwrap();
+            let mut choice = example(r, display);
+            if let Some(action) = grid.show(ui, head, area, &mut choice) {
+                match action {
+                    GridChange::Back => {}
+                    GridChange::Pick => self.hands[who] = Some(choice),
+                    GridChange::Practice(group) => {
+                        self.drill = practice::Set::start(r, 0, Some(group))
+                    }
+                }
+                self.grid = None;
+                ui.ctx().request_discard("Return to the active seat");
+            }
+            return false;
+        }
+        let title = match line.board().len() {
+            3 => "Flop",
+            4 => "Turn",
+            _ => "River",
+        };
+        heading(ui, head.left_center(), title, 21., TEXT);
+        label(
+            ui,
+            head.left_center() + vec2(100., 0.),
+            &step.label,
+            16.,
+            MUTED,
+        );
         let status = match stage {
             Stage::Choice => None,
             Stage::Turn => Some("Waiting for the turn"),
@@ -160,13 +180,22 @@ impl Walk {
         let view = felt::Felt {
             stage: status,
             board: line.board(),
-            hand: display,
+            hand: self.drill.as_ref().map(practice::Set::hand).or(display),
             pot,
             seats: order.map(|s| self.names[s]),
             stacks: order.map(|s| f64::from(chips.left[s] - committed[s]) / bb),
         };
         felt::table(ui, area.with_max_x(x), view);
         panel(ui, side);
+        if let Some(set) = &mut self.drill {
+            let r = step.reading.as_ref().unwrap();
+            let gap = self.fit.evaluation().gap() * 100. / f64::from(chips.pot);
+            if set.show(ui, a, r, gap) {
+                self.drill = None;
+                ui.ctx().request_discard("Leave practice");
+            }
+            return false;
+        }
         if let Some(j) = &self.job {
             let pending = j.stop.load(Ordering::Relaxed);
             let text = if pending {
@@ -232,6 +261,32 @@ impl Walk {
                 let r = step.reading.as_ref().unwrap();
                 let actor = self.names[who];
                 let gap = self.fit.evaluation().gap() * 100. / f64::from(chips.pot);
+                if r.decision().reach > 0. {
+                    let spot = a.with_min_y(a.bottom() - 137.).with_max_y(a.bottom() - 96.);
+                    if button(ui, spot.with_max_x(a.center().x - 4.), "Browse hands", None)
+                        || key(ui, Key::G)
+                    {
+                        let choice = example(r, display);
+                        let faces = at.choices().any(|(a, _)| a == wsolver::table::Action::Call);
+                        self.grid =
+                            JointGrid::joint(r, line.board().to_vec(), actor, choice, |v| {
+                                prices::name(v, faces)
+                            });
+                        ui.ctx().request_discard("Browse the active seat");
+                        return false;
+                    }
+                    if button(
+                        ui,
+                        spot.with_min_x(a.center().x + 4.),
+                        "Practice here",
+                        None,
+                    ) || key(ui, Key::P)
+                    {
+                        self.drill = practice::Set::start(r, 0, None);
+                        ui.ctx().request_discard("Practise the active seat");
+                        return false;
+                    }
+                }
                 if let Some((i, name)) = choices::moves(ui, a, r, actor, display, gap) {
                     self.advance(
                         ui.ctx(),
@@ -249,4 +304,17 @@ impl Walk {
         }
         false
     }
+}
+
+fn example(r: &Reading, display: Option<[u8; 2]>) -> [u8; 2] {
+    display.unwrap_or_else(|| {
+        chop_solver::equity::combo_cards(
+            r.decision()
+                .hands
+                .iter()
+                .max_by(|a, b| a.reach.total_cmp(&b.reach))
+                .unwrap()
+                .combo as usize,
+        )
+    })
 }
