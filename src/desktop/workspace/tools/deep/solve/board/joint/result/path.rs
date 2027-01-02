@@ -51,6 +51,13 @@ impl Answer {
     }
 
     pub(in super::super) fn navigate(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+        if let Some(drill) = &mut self.drill {
+            if drill.show(ui, head, area, &self.reading, &self.solution) {
+                self.drill = None;
+                ui.ctx().request_discard("Return to joint strategy");
+            }
+            return true;
+        }
         if self.explaining {
             self.gap(ui, head, area);
             return true;
@@ -90,6 +97,19 @@ impl Answer {
             };
         }
         let prices = matches!(step, Step::Prices);
+        if prices
+            && self.reading.decision().reach > 0.
+            && (button(
+                ui,
+                rect(head.left() + 345., head.top(), 120., head.height()),
+                "Practice here",
+                None,
+            ) || key(ui, Key::P))
+        {
+            self.drill = practice::Drill::new(&self.info, &self.reading, 0);
+            ui.ctx().request_discard("Try the current decision");
+            return true;
+        }
         if prices && self.walk.past.is_empty() {
             return false;
         }
