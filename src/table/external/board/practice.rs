@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 #[derive(Debug, PartialEq)]
 pub struct Exercise<const N: usize = 5> {
     /// Proposal starts for selection, first scoring and second scoring.
+    /// All three offsets are zero for a full price report.
     pub starts: [u64; 3],
     pub draws: u32,
     pub questions: [Question; N],
@@ -19,6 +20,7 @@ pub struct Question {
     pub probability: f64,
     /// Missing support leaves a question unscored. Never substitute
     /// a whole-range price or a different combination in this case.
+    /// For an exhaustive comparison only the first slot is used.
     pub samples: [Option<Reading>; 2],
 }
 
@@ -27,10 +29,37 @@ pub struct Assessment {
     pub signal: Signal,
     pub other: usize,
     /// Chosen action less the comparison, in ticks.
+    /// For full coverage both entries hold the same known gap.
     pub gaps: [Figure; 2],
 }
 
 impl Analysis {
+    /// Reuse the complete prices of this decision. The seed changes
+    /// only which hands appear. No second sample is needed.
+    pub fn full_practice(
+        &self,
+        seed: u64,
+        include: impl Fn(usize) -> bool,
+    ) -> Result<Exercise, &'static str> {
+        if !self.range.complete() {
+            return Err("Choose a full report before practicing exact prices.");
+        }
+        let ids = self.practice_matching(seed, include)?;
+        let questions = ids.map(|hand| {
+            let value = self.hand(hand).unwrap();
+            Question {
+                hand,
+                probability: value.probability,
+                samples: [Some(value.clone()), None],
+            }
+        });
+        Ok(Exercise {
+            starts: [0; 3],
+            draws: self.draws,
+            questions,
+        })
+    }
+
     /// Sample from the remaining range after each pick. Repeated
     /// ranks with different suits are allowed on a public board.
     pub fn practice_five(&self, seed: u64) -> Result<[usize; 5], &'static str> {
@@ -162,6 +191,39 @@ impl Question {
     /// pairing, then the narrowest consistent advantage. This
     /// teaching rule only compares deals within a fixed strategy.
     pub fn assess(&self, chosen: usize) -> Result<Assessment, &'static str> {
+        if let [Some(a), None] = &self.samples
+            && a.complete()
+        {
+            let count = a.strategy().len();
+            if chosen >= count {
+                return Err("Choose an available move.");
+            }
+            let other = (0..count)
+                .filter(|&i| i != chosen)
+                .max_by(|&i, &j| {
+                    a.price(i)
+                        .unwrap()
+                        .ticks
+                        .total_cmp(&a.price(j).unwrap().ticks)
+                        .then(j.cmp(&i))
+                })
+                .ok_or("No other move could be priced.")?;
+            let gap = a
+                .difference(chosen, other)
+                .ok_or("Missing comparison price.")?;
+            let signal = if gap.ticks > 0. {
+                Signal::Ahead
+            } else if gap.ticks < 0. {
+                Signal::Behind
+            } else {
+                Signal::Close
+            };
+            return Ok(Assessment {
+                signal,
+                other,
+                gaps: [gap; 2],
+            });
+        }
         let [Some(a), Some(b)] = &self.samples else {
             return Err("This hand did not appear in both checks.");
         };
