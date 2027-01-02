@@ -503,6 +503,11 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             "Turn lab",
             "Compare two pots, solve both streets and practice a turn or river decision.",
         ),
+        (
+            Tool::FlopLab,
+            "Flop lab",
+            "Compare two flop setups. Check the cards and the memory needed to play all three streets.",
+        ),
     ];
     let count = choices.len() as f32;
     let space = right - left - 7. * (count - 1.);
@@ -534,6 +539,7 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
         let shade = match tool {
             Tool::CallDrill => MINT,
             Tool::TurnLab => GOLD,
+            Tool::FlopLab => MINT,
             _ => BLUE,
         };
         let fill = PANEL.lerp_to_gamma(shade, if over { 0.22 } else { 0.09 });

@@ -314,6 +314,12 @@ pub(super) const TASKS: &[Task] = &[
         "practice library manage saved drills replay again new hands resume collection postflop rename copy delete bookmark",
     ),
     task(
+        Calculator(Tool::FlopLab),
+        "Flop lab",
+        "Choose a pot and check the cost of a three-street game.",
+        "flop lab solve all three streets texas holdem card removal hand ranges",
+    ),
+    task(
         Calculator(Tool::TurnLab),
         "Turn lab",
         "Try top pair in two pots. Solve the turn and every river.",

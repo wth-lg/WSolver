@@ -1,5 +1,6 @@
 mod cash;
 mod deep;
+mod flop_lab;
 mod heads_up;
 mod lab;
 mod multi;
@@ -26,6 +27,7 @@ pub(super) enum Tool {
     ThreeBets,
     Deep,
     TurnLab,
+    FlopLab,
     FlopDrill,
     ThroughDrill,
     CallDrill,
@@ -50,6 +52,7 @@ pub(super) struct Tools {
     heads_up: heads_up::Charts,
     shove: shove::PushFold,
     table: table::Table,
+    flop_lab: Option<Box<flop_lab::Panel>>,
     turn_lab: Option<Box<deep::Lesson>>,
     deep: Option<Box<deep::Panel>>,
     cash: cash::Cash,
@@ -216,6 +219,7 @@ impl Tools {
                             | Tool::SavedDrills
                             | Tool::Deep
                             | Tool::TurnLab
+                            | Tool::FlopLab
                             | Tool::Defend
                     ))
                 || (tool == Tool::Three && self.active == Tool::ThreeStudy)
@@ -288,6 +292,7 @@ impl Tools {
             | Tool::SavedDrills
             | Tool::Deep
             | Tool::TurnLab
+            | Tool::FlopLab
             | Tool::Defend => {
                 let r = strip.with_min_x(x + gap);
                 let narrow = r.width() < 452.;
@@ -333,7 +338,9 @@ impl Tools {
                         label(ui, r.left_center(), self.table.caption(), 14., MUTED);
                     }
                 } else {
-                    let status = if self.active == Tool::TurnLab {
+                    let status = if self.active == Tool::FlopLab {
+                        "Flop lab   ·   No rake"
+                    } else if self.active == Tool::TurnLab {
                         "Turn lab   ·   No rake"
                     } else if self.active == Tool::Deep {
                         if self.deep.as_ref().is_some_and(|d| d.on_board()) {
@@ -459,6 +466,7 @@ impl Tools {
             Tool::JointStudy => self.table.flop_drill(ui, body, gap, table::Lesson::Joint),
             Tool::CallDrill => self.table.flop_drill(ui, body, gap, table::Lesson::Call),
             Tool::SavedDrills => self.table.saved_drills(ui, body),
+            Tool::FlopLab => self.flop_lab.get_or_insert_default().show(ui, body, gap),
             Tool::TurnLab => self.turn_lab.get_or_insert_default().show(ui, body, gap),
             Tool::Deep => self.deep.get_or_insert_default().show(ui, body, gap),
             Tool::Defend => self.table.defend(ui, body, gap),
