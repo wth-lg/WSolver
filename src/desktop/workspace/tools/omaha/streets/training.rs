@@ -1,4 +1,4 @@
-use super::{super::method::selected, draft::Draft};
+use super::{super::method::selected, draft::Draft, spots::Work};
 use crate::desktop::{
     model::{Compact as Rule, schedule_name},
     paint::*,
@@ -96,16 +96,22 @@ impl Training {
         )
     }
 
-    fn controls(&mut self, ui: &mut Ui, rerun: bool) -> Option<Choice> {
+    fn controls(&mut self, ui: &mut Ui, run: Option<Work>) -> Option<Choice> {
+        let rerun = run.is_some();
         let (_, r) = ui.allocate_space(vec2(520., 442.));
         let at = |y| r.min + vec2(0., y);
         heading(ui, at(12.), "Training method", 22., TEXT);
-        label(
+        let tip = if run == Some(Work::Timed) {
+            "Compare for 30 s each or re-solve for 5 min. Timers finish a round."
+        } else {
+            "Compare methods with the same hands, bets and gap goal."
+        };
+        label(ui, at(40.), tip, 15., MUTED);
+        readout(
             ui,
-            at(40.),
-            "Compare methods with the same hands, bets and gap goal.",
-            15.,
-            MUTED,
+            rect(r.left(), at(28.).y, r.width(), 24.),
+            "training limits",
+            || tip.to_owned(),
         );
         for (i, method) in RULES.into_iter().enumerate() {
             let start = at(61. + (i / 3) as f32 * 44.) + vec2((i % 3) as f32 * 176., 0.);
@@ -173,11 +179,11 @@ impl Training {
         .then_some(Choice::Apply)
     }
 
-    pub(super) fn dialog(&mut self, ctx: &Context, rerun: bool) -> Option<Choice> {
+    pub(super) fn dialog(&mut self, ctx: &Context, run: Option<Work>) -> Option<Choice> {
         let frame = Frame::new().fill(PANEL).inner_margin(24).corner_radius(16);
         let modal = Modal::new(Id::unique("Omaha training method"))
             .frame(frame)
-            .show(ctx, |ui| self.controls(ui, rerun));
+            .show(ctx, |ui| self.controls(ui, run));
         if modal.should_close() {
             Some(Choice::Discard)
         } else {
@@ -191,7 +197,7 @@ impl Draft {
         let Some(choice) = &mut self.picker else {
             return false;
         };
-        let Some(apply) = choice.dialog(ctx, false) else {
+        let Some(apply) = choice.dialog(ctx, None) else {
             return false;
         };
         let apply = matches!(apply, Choice::Apply);

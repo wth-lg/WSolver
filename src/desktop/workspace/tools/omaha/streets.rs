@@ -452,7 +452,7 @@ impl Panel {
             return;
         }
         if let Some(choice) = &mut self.rerun {
-            if let Some(run) = choice.dialog(ui.ctx(), true) {
+            if let Some(run) = choice.dialog(ui.ctx(), Some(self.spot.work)) {
                 let mut spot = self.spot.clone();
                 spot.training = *choice;
                 self.rerun = None;

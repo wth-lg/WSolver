@@ -93,6 +93,11 @@ impl Sheet {
             order_name(self.training.order),
             spot.rounds
         );
+        let conditions = if spot.work == super::spots::Work::Timed {
+            format!("{conditions}  ·  30 s each")
+        } else {
+            conditions
+        };
         let count = self.rows.iter().filter(|r| r.stop == Stop::Target).count();
         let score = if self.error.is_some() {
             "Comparison interrupted".to_owned()
@@ -292,7 +297,11 @@ impl Sheet {
         } else if self.job.is_some() {
             "Each method starts with the same game. Pick a row to inspect it as the others finish."
         } else if row.is_some_and(|r| matches!(r.stop, Stop::Iterations | Stop::Deadline)) {
-            "Provisional result. This run missed the goal. Choose Use method to try again with the same limits."
+            if spot.work == super::spots::Work::Timed {
+                "Provisional result. Use method runs this choice again with the full 5 min training limit."
+            } else {
+                "Provisional result. This run missed the goal. Choose Use method to try again with the same limits."
+            }
         } else if close {
             "Both actions are within 0.001% of the pot in each run. When the values are this close, the mix can shift with little change in return."
         } else {
