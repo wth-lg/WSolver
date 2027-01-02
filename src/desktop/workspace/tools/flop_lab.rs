@@ -1,0 +1,229 @@
+//! Three-street, two-player board studies.
+use crate::desktop::{jobs::Job, paint::*};
+use eframe::egui::*;
+use rayon::ThreadPoolBuilder;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use wsolver::table::turn::flop::{FlopStudy, Prepared};
+mod felt;
+
+#[derive(Default)]
+pub(super) struct Panel {
+    large: bool,
+    loading: Option<Loading>,
+    ready: Option<Arc<Prepared>>,
+    error: Option<String>,
+}
+struct Loading {
+    stop: Arc<AtomicBool>,
+    job: Job<Option<Arc<Prepared>>>,
+}
+impl Drop for Loading {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+fn key(ui: &Ui, k: Key) -> bool {
+    ui.memory(|m| m.allows_interaction(ui.layer_id()))
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
+}
+impl Panel {
+    fn check(&mut self, ctx: &Context, d: FlopStudy) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = stop.clone();
+        self.error = None;
+        let job = Job::start(ctx, move || {
+            let pool = ThreadPoolBuilder::new()
+                .num_threads(d.workers)
+                .build()
+                .map_err(|e| e.to_string())?;
+            Ok(d.prepare(&pool, &done)?.map(Arc::new))
+        });
+        self.loading = Some(Loading { stop, job });
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, body: Rect, gap: f32) {
+        let ui = &mut ui.new_child(UiBuilder::new().id_salt("Flop lab").max_rect(body));
+        let head = body.with_max_y(body.top() + 36.);
+        let main = body.with_min_y(head.bottom() + gap);
+        let x = main.left() + main.width() * 0.53;
+        let right = main.with_min_x(x + gap);
+        let a = right.shrink(22.);
+        let line = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
+        let foot = a.with_min_y(a.bottom() - 44.);
+        let d = FlopStudy::lesson(self.large).expect("valid starting flop");
+        let accent = if self.large { GOLD } else { MINT };
+        heading(ui, head.left_center(), "Flop lab", 22., TEXT);
+        label(
+            ui,
+            head.left_center() + vec2(124., 0.),
+            "Plan the flop, turn and river together",
+            16.,
+            MUTED,
+        );
+        felt::table(ui, main.with_max_x(x), &d);
+        panel(ui, right);
+        if let Some(x) = &self.loading
+            && let Some(r) = x.job.poll(ui.ctx())
+        {
+            let cancelled = x.stop.load(Ordering::Relaxed);
+            self.loading = None;
+            if !cancelled {
+                match r {
+                    Ok(p) => self.ready = p,
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+        if let Some(x) = &self.loading {
+            let note = "Rebuilding the preflop ranges and checking the available cards…";
+            heading(
+                ui,
+                line(0., 29.).left_center(),
+                "Checking memory",
+                22.,
+                TEXT,
+            );
+            paragraph(ui, line(54., 100.), note, MUTED);
+            readout(ui, a, "checking", || note.to_owned());
+            if button(ui, foot, "Stop and return", None) || key(ui, Key::Escape) {
+                x.stop.store(true, Ordering::Relaxed);
+                self.loading = None;
+                ui.ctx().request_discard("Stop preparing the board");
+            }
+        } else if let Some(p) = &self.ready {
+            let b = p.budget();
+            heading(
+                ui,
+                line(0., 26.).left_center(),
+                "Training memory",
+                21.,
+                TEXT,
+            );
+            let coverage = if b.complete {
+                "All 49 turns"
+            } else {
+                "Only the four or ace of spades"
+            };
+            let mib = |x: usize| format!("{:.1} MiB", x as f64 / 1048576.);
+            let rows = [
+                ("Turns", coverage.to_string()),
+                ("Rivers", "All legal cards".to_owned()),
+                ("Compact history", mib(b.compact_bytes())),
+                ("Double precision", mib(b.bytes())),
+                ("Your limit", format!("{} MiB", d.memory_mib)),
+            ];
+            for (i, (name, v)) in rows.iter().enumerate() {
+                let row = line(48. + i as f32 * 37., 31.);
+                label(ui, row.left_center(), name, 15., MUTED);
+                crate::desktop::paint::right(
+                    ui,
+                    row.right_center(),
+                    v,
+                    15.,
+                    if i == 2 { MINT } else { TEXT },
+                );
+            }
+            let help = "Compact history rounds the stored training numbers. Final prices use double precision. Allow extra memory for the app.";
+            paragraph(ui, line(254., 109.), help, MUTED);
+            readout(ui, a, "flop budget", || {
+                format!(
+                    "{}. {help}",
+                    rows.iter()
+                        .map(|(k, v)| format!("{k} {v}"))
+                        .collect::<Vec<_>>()
+                        .join(". ")
+                )
+            });
+            if button(ui, foot, "Change pot", None) || key(ui, Key::Escape) {
+                self.ready = None;
+                ui.ctx().request_discard("Return to pots");
+            }
+        } else {
+            heading(
+                ui,
+                line(0., 24.).left_center(),
+                "Would you bet top pair?",
+                23.,
+                TEXT,
+            );
+            let note = "You act first. Choose a pot to see what can happen next.";
+            paragraph(ui, line(41., 56.), note, MUTED);
+            for (i, (title, amount, button_key)) in [
+                ("Single raise", "5 bb", Key::Num1),
+                ("4-bet pot", "48.5 bb", Key::Num2),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let r = line(105. + i as f32 * 64., 54.);
+                let selected = self.large == (i == 1);
+                let hot = hit(ui, r, ("choose pot", title));
+                let color = if selected { accent } else { MUTED };
+                hot.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, *title));
+                ui.ctx()
+                    .accesskit_node_builder(hot.id, |a| a.set_selected(selected));
+                if hot.clicked() || key(ui, *button_key) {
+                    self.large = i == 1;
+                    self.error = None;
+                    ui.ctx().request_discard("Compare starting pots");
+                }
+                ui.painter().rect_filled(
+                    r,
+                    9,
+                    if selected {
+                        PANEL.lerp_to_gamma(accent, 0.12)
+                    } else {
+                        WELL
+                    },
+                );
+                outline(
+                    ui,
+                    r,
+                    9,
+                    if hot.has_focus() || hot.hovered() {
+                        TEXT
+                    } else if selected {
+                        color
+                    } else {
+                        LINE
+                    },
+                );
+                label(ui, r.left_center() + vec2(16., 0.), i + 1, 15., color);
+                heading(ui, r.left_center() + vec2(48., 0.), *title, 16., color);
+                crate::desktop::paint::right(
+                    ui,
+                    r.right_center() - vec2(18., 0.),
+                    *amount,
+                    17.,
+                    color,
+                );
+            }
+            let (scope, why) = if self.large {
+                (
+                    "Two possible turns",
+                    "Four players folded. In this exercise the turn must be the four or ace of spades. That changes how you play the flop.",
+                )
+            } else {
+                (
+                    "Every turn and river",
+                    "Two players started. You called the button’s raise to 2.5 bb. Both players can bet half the pot on each street.",
+                )
+            };
+            heading(ui, line(250., 27.).left_center(), scope, 18., accent);
+            let info = self.error.as_deref().unwrap_or(why);
+            paragraph(
+                ui,
+                line(290., 100.),
+                info,
+                if self.error.is_some() { CORAL } else { MUTED },
+            );
+            readout(ui, a, "flop cards", || format!("{note} {scope}. {info}"));
+            if button(ui, foot, "Check memory", Some(accent)) || key(ui, Key::C) {
+                self.check(ui.ctx(), d);
+                ui.ctx().request_discard("Check the game");
+            }
+        }
+    }
+}
