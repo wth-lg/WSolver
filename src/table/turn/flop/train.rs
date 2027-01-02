@@ -5,7 +5,7 @@ use crate::{
         streets::Street,
         turn::{
             Evaluation, Options, Progress,
-            train::{Rule, Tables, normalize},
+            train::{History, Rule, Tables, normalize},
         },
     },
 };
@@ -17,6 +17,7 @@ pub struct Solution {
     pub(super) report: Evaluation,
     method: Method,
     rounds: u32,
+    compact: bool,
 }
 
 impl Solution {
@@ -29,6 +30,9 @@ impl Solution {
     pub fn evaluation(&self) -> &Evaluation {
         &self.report
     }
+    pub fn compact(&self) -> bool {
+        self.compact
+    }
     pub fn method(&self) -> Method {
         self.method
     }
@@ -37,24 +41,24 @@ impl Solution {
     }
 }
 
-fn zeros(n: usize) -> Result<Vec<f64>, &'static str> {
+fn zeros<H: History>(n: usize) -> Result<Vec<H>, &'static str> {
     let mut out = Vec::new();
     out.try_reserve_exact(n)
         .map_err(|_| "Cannot reserve the flop training arrays.")?;
-    out.resize(n, 0.);
+    out.resize(n, H::default());
     Ok(out)
 }
 
 impl Game {
-    fn opening_average(&self, sum: &[f64], dst: &mut [f64]) {
+    fn opening_average<H: History>(&self, sum: &[H], dst: &mut [f64]) {
         let first = self.layout.opening;
-        dst[..first].copy_from_slice(&sum[..first]);
+        H::expand(&sum[..first], &mut dst[..first]);
         for r in self.rows.iter().flatten() {
             normalize(&mut dst[r.cells.clone()], self.layout.hands[r.side]);
         }
     }
 
-    fn average(&self, sum: &[f64], dst: &mut [f64]) {
+    fn average<H: History>(&self, sum: &[H], dst: &mut [f64]) {
         self.opening_average(sum, dst);
         for t in &self.turns.branches {
             let part = t.data.span.clone();
@@ -65,10 +69,10 @@ impl Game {
 
     // A checkpoint needs only the shared flop and one turn's average.
     // Leave the live strategy and the two cumulative tables untouched.
-    fn checkpoint(
+    fn checkpoint<H: History>(
         &self,
         walk: &mut Walk<'_>,
-        sum: &[f64],
+        sum: &[H],
         scratch: &mut [f64],
         pool: &ThreadPool,
         stop: &AtomicBool,
@@ -94,6 +98,28 @@ impl Game {
         opts: Options,
         pool: &ThreadPool,
         stop: &AtomicBool,
+        progress: impl FnMut(Progress),
+    ) -> Result<Option<Solution>, &'static str> {
+        self.fit::<f64>(opts, pool, stop, progress)
+    }
+
+    /// Store regret and the accumulated strategy in f32. Evaluation
+    /// still prices the actual returned profile with f64 arithmetic.
+    pub fn train_compact(
+        self: &Arc<Self>,
+        opts: Options,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+        progress: impl FnMut(Progress),
+    ) -> Result<Option<Solution>, &'static str> {
+        self.fit::<f32>(opts, pool, stop, progress)
+    }
+
+    fn fit<H: History>(
+        self: &Arc<Self>,
+        opts: Options,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
         mut progress: impl FnMut(Progress),
     ) -> Result<Option<Solution>, &'static str> {
         if stop.load(Ordering::Relaxed) {
@@ -102,13 +128,13 @@ impl Game {
         if opts.rounds == 0 || opts.target.is_some_and(|v| !v.is_finite() || v < 0.) {
             return Err("Use a positive round count and a finite nonnegative target.");
         }
-        if self.layout.bytes() > opts.bytes {
+        if self.layout.required(H::COMPACT) > opts.bytes {
             return Err("This flop exceeds the training memory budget.");
         }
         let mut walk = Walk::new(self, pool, stop);
         let mut current = self.uniform()?;
-        let mut regret = zeros(self.layout.cells)?;
-        let mut sum = zeros(self.layout.cells)?;
+        let mut regret = zeros::<H>(self.layout.cells)?;
+        let mut sum = zeros::<H>(self.layout.cells)?;
         let mut scratch = if opts.check_every > 0 && opts.check_every < opts.rounds {
             let largest = self
                 .turns
@@ -179,6 +205,7 @@ impl Game {
                         report,
                         method: opts.method,
                         rounds: round,
+                        compact: H::COMPACT,
                     }));
                 }
             } else {
