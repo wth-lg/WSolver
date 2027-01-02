@@ -175,7 +175,7 @@ impl Browser {
             self.message = None;
             self.page = Page::Paste;
         }
-        let notice = if draft.local {
+        let notice = if draft.local || draft.work == super::spots::Work::Full {
             RESOURCE_NOTICE
         } else if matches!(draft.training.method.schedule(), Method::Predictive(_)) {
             FORECAST_NOTICE

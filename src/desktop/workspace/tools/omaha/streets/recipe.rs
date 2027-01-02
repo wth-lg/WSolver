@@ -1,6 +1,6 @@
 //! The library stores inputs only. Reconstruct the betting game through
 //! the editor so the two paths cannot disagree about stack caps or work.
-use super::{blinds::Opening, draft::Draft, menus::Sizes, training::Training};
+use super::{blinds::Opening, draft::Draft, menus::Sizes, spots::Work, training::Training};
 use crate::desktop::model::Compact as Rule;
 use serde::{Deserialize, Serialize};
 use wsolver::equity::omaha::postflop::{Method, navigation::UpdateOrder};
@@ -39,6 +39,8 @@ pub(super) struct Recipe {
     pub extended: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full_work: bool,
 }
 
 impl Recipe {
@@ -75,14 +77,15 @@ impl Recipe {
             rounds: spot.rounds,
             target: spot.target.to_string(),
             threads: spot.threads,
-            extended: spot.extended,
+            extended: spot.work == Work::Turn,
+            full_work: spot.work == Work::Full,
             local: spot.local_training_bytes.is_some(),
         })
     }
 
     /// Minimum format that preserves every bet and the selected update rule.
     pub fn version(&self) -> u32 {
-        if self.local {
+        if self.local || self.full_work {
             4
         } else if matches!(self.method.schedule(), Method::Predictive(_)) {
             3
@@ -95,6 +98,16 @@ impl Recipe {
             2
         } else {
             1
+        }
+    }
+
+    pub fn work(&self) -> Work {
+        if self.full_work {
+            Work::Full
+        } else if self.extended {
+            Work::Turn
+        } else {
+            Work::Regular
         }
     }
 
@@ -122,7 +135,7 @@ impl Recipe {
             rounds: self.rounds.to_string(),
             target: self.target.clone(),
             threads: self.threads.to_string(),
-            extended: self.extended,
+            work: self.work(),
             local: self.local,
         };
         // A blind line determines its own pot and remaining stacks. Do not

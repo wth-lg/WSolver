@@ -17,7 +17,43 @@ use wsolver::{
     pot_limit::{Action, Game, Kind, Round, Street},
 };
 
-pub(super) const NODES: usize = 128;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Work {
+    Regular,
+    Turn,
+    Full,
+}
+
+impl Work {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Regular => "200M work cap",
+            Self::Turn => "500M work cap · 15 s soft training limit",
+            Self::Full => "2B work cap · 256 nodes",
+        }
+    }
+    fn limit(self) -> u64 {
+        match self {
+            Self::Regular => TRAIN_WORK,
+            Self::Turn => TURN_WORK,
+            Self::Full => 2_000_000_000,
+        }
+    }
+    pub fn nodes(self) -> usize {
+        match self {
+            Self::Full => 256,
+            _ => 128,
+        }
+    }
+    fn preparation(self) -> u64 {
+        if self == Self::Full {
+            500_000_000
+        } else {
+            PREP_WORK
+        }
+    }
+}
+
 const TARGET: f64 = 0.1;
 const LOCAL_BYTES: usize = wsolver::MAX_SOLVE_MIB << 20;
 const BYTES: usize = 48 << 20;
@@ -47,7 +83,7 @@ pub(super) struct Spot {
     pub target: f64,
     pub threads: usize,
     pub origin: Origin,
-    pub extended: bool,
+    pub work: Work,
     // The large local allowance reserves space for the retained deal plan.
     pub local_training_bytes: Option<usize>,
     pub tournament: Option<Tournament>,
@@ -124,7 +160,7 @@ impl Spot {
                 threads: 2,
                 opening: None,
                 origin: Origin::Demo,
-                extended: false,
+                work: Work::Regular,
                 local_training_bytes:None,
                 tournament: None,
                 blocked: Default::default(),
@@ -147,7 +183,7 @@ impl Spot {
                 threads: 2,
                 opening: None,
                 origin: Origin::Demo,
-                extended: false,
+                work: Work::Regular,
                 local_training_bytes:None,
                 tournament: None,
                 blocked: Default::default(),
@@ -169,7 +205,7 @@ impl Spot {
                 threads: 2,
                 opening: None,
                 origin: Origin::Demo,
-                extended: false,
+                work: Work::Regular,
                 local_training_bytes:None,
                 tournament: None,
                 blocked: Default::default(),
@@ -222,16 +258,14 @@ impl Spot {
     }
 
     fn betting(&self) -> Result<Betting, String> {
-        Betting::new(&self.game, NODES)
-            .map_err(|_| "Over 128 betting nodes. Remove a size or raise.".into())
-    }
-
-    fn work_limit(&self) -> u64 {
-        if self.extended && self.game.start == Street::Turn {
-            TURN_WORK
-        } else {
-            TRAIN_WORK
-        }
+        Betting::new(&self.game, self.work.nodes()).map_err(|_| {
+            if self.work == Work::Full {
+                "Over 256 betting nodes. Remove a size or raise."
+            } else {
+                "Over 128 betting nodes. Choose 2B for 256 nodes or remove a size."
+            }
+            .into()
+        })
     }
 
     fn deal_bytes(&self) -> usize {
@@ -273,18 +307,28 @@ impl Spot {
             wagers::check(&self.game, tree.tree(), self.opening.is_some())?;
         }
         let visits = 2 * tree.tree().node_count() as u64 * worlds as u64;
-        if visits > PREP_WORK {
+        if visits > self.work.preparation() {
+            if self.work != Work::Full && visits <= Work::Full.preparation() {
+                return Err(
+                    "Setup exceeds the current work limit. Choose 2B or reduce hands or sizes."
+                        .into(),
+                );
+            }
             return Err("Too many decisions and deals. Reduce hands or remove a size.".into());
         }
-        let limit = self.work_limit();
+        let limit = self.work.limit();
         if matches!(tree.tree().root().kind(), Kind::Decision(_))
             && visits * u64::from(self.rounds) > limit
         {
             let help = if self.game.start == Street::Turn
-                && !self.extended
+                && self.work == Work::Regular
                 && visits * u64::from(self.rounds) <= TURN_WORK
             {
                 "Choose 500M or cut rounds."
+            } else if self.work != Work::Full
+                && visits * u64::from(self.rounds) <= Work::Full.limit()
+            {
+                "Choose 2B or cut rounds."
             } else {
                 "Reduce rounds, hands or sizes."
             };
@@ -358,7 +402,7 @@ impl Spot {
         Limits {
             threads: self.threads,
             max_bytes: self.training_bytes(),
-            max_work: PREP_WORK,
+            max_work: self.work.preparation(),
         }
     }
 
@@ -367,9 +411,9 @@ impl Spot {
             schedule: self.training.method.schedule(),
             max_iterations: self.rounds,
             target_pct: Some(self.target),
-            max_work: self.work_limit(),
+            max_work: self.work.limit(),
             max_bytes: self.training_bytes(),
-            time_limit: self.extended.then(|| std::time::Duration::from_secs(15)),
+            time_limit: (self.work == Work::Turn).then(|| std::time::Duration::from_secs(15)),
         }
     }
 

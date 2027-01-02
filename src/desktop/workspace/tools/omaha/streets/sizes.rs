@@ -4,7 +4,7 @@ mod requests;
 mod summary;
 mod table;
 use super::{Draft, Street};
-use super::{Job, Spot, announce, cards, decimal, spots::NODES};
+use super::{Job, Spot, announce, cards, decimal};
 use crate::desktop::paint::*;
 use chop_solver::cards::parse_board;
 use eframe::egui::*;
@@ -164,7 +164,7 @@ impl Study {
             let options = Options {
                 order: spot.training.order,
                 layout: spot.limits(),
-                max_nodes: NODES,
+                max_nodes: spot.work.nodes(),
                 training: spot.train_options(),
                 total_time: Duration::from_secs(60),
             };

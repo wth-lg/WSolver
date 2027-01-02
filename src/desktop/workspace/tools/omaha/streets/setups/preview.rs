@@ -75,11 +75,7 @@ pub(super) fn details(ui: &mut Ui, origin: Pos2, entry: &Entry) {
         g.threads,
         if g.threads == 1 { "worker" } else { "workers" }
     );
-    let work = if g.extended {
-        "500M work cap   ·   15 s soft training limit"
-    } else {
-        "200M work cap"
-    };
+    let work = g.work().label();
     let details = if g.local {
         super::super::spots::Spot::LOCAL_LIMIT
     } else {

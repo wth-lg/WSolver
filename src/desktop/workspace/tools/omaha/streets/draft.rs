@@ -1,7 +1,7 @@
 use super::{
     blinds::Opening,
     menus::{self, Sizes},
-    spots::{Origin, Spot},
+    spots::{Origin, Spot, Work},
     training::Training,
 };
 use chop_solver::cards::{Card, parse_board};
@@ -25,7 +25,7 @@ pub(super) struct Draft {
     pub rounds: String,
     pub target: String,
     pub threads: String,
-    pub extended: bool,
+    pub work: Work,
     pub local: bool,
 }
 
@@ -46,7 +46,7 @@ impl From<&Spot> for Draft {
             rounds: spot.rounds.to_string(),
             target: spot.target.to_string(),
             threads: spot.threads.to_string(),
-            extended: spot.extended,
+            work: spot.work,
             local: spot.local_training_bytes.is_some(),
         }
     }
@@ -302,7 +302,10 @@ impl Draft {
             origin: Origin::Editor,
             tournament: None,
             blocked,
-            extended: start == 1 && self.extended,
+            work: match self.work {
+                Work::Turn if start != 1 => Work::Regular,
+                w => w,
+            },
             local_training_bytes: self
                 .local
                 .then(|| Spot::local_allowance(projection))

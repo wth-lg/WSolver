@@ -1,6 +1,6 @@
 use super::{
     draft::{Draft, STREETS},
-    spots::Spot,
+    spots::{Spot, Work},
 };
 use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
@@ -26,6 +26,15 @@ fn capacity(
 ) -> Result<(), (String, bool)> {
     let fit = spot.train_options();
     let total = plan.total_bytes.div_ceil(1 << 20);
+    if plan.layout.work > spot.limits().max_work
+        && spot.work != Work::Full
+        && plan.layout.work <= 500_000_000
+    {
+        return Err((
+            format!("{total} MiB total. Choose 2B for more setup work or reduce hands or sizes."),
+            false,
+        ));
+    }
     if plan.layout.work > spot.limits().max_work {
         return Err((
             format!("{total} MiB total. Too much setup work. Use fewer hands or bet sizes."),
@@ -35,9 +44,14 @@ fn capacity(
     if plan.training.work > fit.max_work {
         let needed = plan.training.work.div_ceil(1_000_000);
         let cap = fit.max_work / 1_000_000;
+        let next = if spot.work != Work::Full && needed <= 2000 {
+            "Choose 2B or cut rounds."
+        } else {
+            "Reduce rounds or choices."
+        };
         return Err((
             format!(
-                "{total} MiB total. Training needs {needed}M work units at a {cap}M limit. Reduce rounds or choices."
+                "{total} MiB total. Training needs {needed}M work units at a {cap}M limit. {next}"
             ),
             false,
         ));
@@ -215,11 +229,7 @@ impl Draft {
                     "deal quote",
                     || quote.clone(),
                 );
-                let limits = if spot.extended {
-                    "500M work cap · 15 s soft training limit"
-                } else {
-                    "200M work cap"
-                };
+                let limits = spot.work.label();
                 let note = format!(
                     "{} MiB total · {limits} · Cancel keeps your line.",
                     plan.total_bytes.div_ceil(1 << 20)
@@ -514,18 +524,26 @@ impl Draft {
                 ui.ctx().request_discard("Update the Omaha allowance");
             }
         }
-        if first == 1 {
-            label(ui, pos2(x, y + 108.), "Work cap", 14., TEXT);
-            for (i, name) in ["200M", "500M"].into_iter().enumerate() {
-                let b = rect(x + 82. + i as f32 * 74., y + 92., 68., 32.);
-                if button(ui, b, name, (self.extended == (i == 1)).then_some(BLUE)) {
-                    self.extended = i == 1;
-                    changed = true;
-                }
+        if first != 1 && self.work == Work::Turn {
+            self.work = Work::Regular;
+        }
+        label(ui, pos2(x, y + 108.), "Work cap", 14., TEXT);
+        let choices = [
+            ("200M", Work::Regular),
+            ("500M", Work::Turn),
+            ("2B", Work::Full),
+        ];
+        for (i, (name, option)) in choices
+            .into_iter()
+            .filter(|(_, option)| first == 1 || *option != Work::Turn)
+            .enumerate()
+        {
+            let b = rect(x + 72. + i as f32 * 63., y + 92., 57., 32.);
+            if button(ui, b, name, (self.work == option).then_some(BLUE)) {
+                self.work = option;
+                changed = true;
+                ui.ctx().request_discard("Update Omaha work allowance");
             }
-        } else {
-            self.extended = false;
-            label(ui, pos2(x, y + 108.), "200M work  ·  128 nodes", 14., MUTED);
         }
         let hint = if self.local {
             "The local limit covers deals and training. Leave room for the app."
