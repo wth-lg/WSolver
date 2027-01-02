@@ -1,4 +1,4 @@
-//! Run with `demo`, `copy` or `open FILE`. Use - for standard input.
+//! Run with `demo`, `duel`, `copy [duel]` or `open FILE`. Use - for standard input.
 //! A linked study fixes each earlier strategy. It never trains an
 //! earlier decision against bets from a later street.
 #[path = "linked_board/compare.rs"]
@@ -28,7 +28,7 @@ use wsolver::{
     },
 };
 
-const USAGE: &str = "Use demo [workers], copy, open FILE [workers], compare, or practice [set [decision [FILE]]]. Use - to read standard input. Or compare [series seats [board number]].";
+const USAGE: &str = "Use demo [workers], duel [workers], copy [duel], open FILE [workers], compare, or practice [set [decision [FILE]]]. Use - to read standard input. Or compare [series seats [board number]].";
 
 fn example() -> Result<BoardStudy, String> {
     let preflop = Study {
@@ -87,6 +87,17 @@ fn example() -> Result<BoardStudy, String> {
     })
 }
 
+fn duel() -> Result<BoardStudy, String> {
+    let mut d = example()?;
+    d.preflop.game.stacks = vec![200; 2];
+    d.preflop.game.button = 0;
+    d.preflop.line = vec![RaiseTo(5)];
+    d.rounds[0].moves = vec![Check, Check];
+    d.rounds[1].config.rule = Algorithm::Stock;
+    d.rounds[2].moves.clear();
+    Ok(d)
+}
+
 fn read(path: &str) -> Result<BoardStudy, String> {
     let reader: Box<dyn Read> = if path == "-" {
         Box::new(io::stdin())
@@ -115,8 +126,14 @@ fn replay(study: &BoardStudy) -> Result<(), String> {
     let id = combo_index(study.example[0], study.example[1]);
     let bb = f64::from(s.game.big_blind);
     println!("Earlier play stays fixed. Each street assumes no betting on later cards. No rake.");
+    let full = s.game.stacks.len() == 2;
+    let scope = if full {
+        "Full prices for the fitted strategies. Training can still change them."
+    } else {
+        "SE covers pricing draws only."
+    };
     println!(
-        "Example {} at each seat separately. Net and from here in bb. SE covers pricing draws only.",
+        "Example {} at each seat separately. Net and from here in bb. {scope}",
         study.example.map(card_name).concat()
     );
     for (stage, row) in path.iter().enumerate() {
@@ -130,8 +147,17 @@ fn replay(study: &BoardStudy) -> Result<(), String> {
             .collect::<String>();
         let config = study.rounds[stage].config;
         let draws = (config.batches * 4).max(128);
+        let coverage = if full {
+            let n = board.checkdowns().len();
+            format!(
+                "{n} public finish{} before hand removal",
+                if n == 1 { "" } else { "es" }
+            )
+        } else {
+            format!("{draws} price draws")
+        };
         println!(
-            "\n{name}  {:?}  {} batches  {draws} price draws",
+            "\n{name}  {:?}  {} batches  {coverage}",
             config.rule, config.batches
         );
         for &index in &row.path {
@@ -141,9 +167,12 @@ fn replay(study: &BoardStudy) -> Result<(), String> {
             };
             let pot = node.committed().iter().map(|&x| f64::from(x)).sum::<f64>() / bb;
             let spent = f64::from(node.committed()[actor]) / bb;
-            let report = fit
-                .analyze(index, 0, draws, stop)?
-                .ok_or("Pricing stopped.")?;
+            let report = if full {
+                fit.price_all(index, stop)?
+            } else {
+                fit.analyze(index, 0, draws, stop)?
+            }
+            .ok_or("Pricing stopped.")?;
             println!("Seat {}  pot {pot:.2} bb  paid {spent:.2} bb", actor + 1);
             let hand = report.hand(id);
             for (i, &action) in report.actions.iter().enumerate() {
@@ -164,11 +193,16 @@ fn replay(study: &BoardStudy) -> Result<(), String> {
                     let frequency = r.strategy()[i] * 100.;
                     let net = price.ticks / bb;
                     let remaining = if action == Fold { 0. } else { net + spent };
-                    let se = price
-                        .error
-                        .map_or_else(|| "unavailable".into(), |x| format!("{:.4}", x / bb));
+                    let se = if full {
+                        String::new()
+                    } else {
+                        price.error.map_or_else(
+                            || "  SE unavailable".into(),
+                            |x| format!("  SE {:.4}", x / bb),
+                        )
+                    };
                     println!(
-                        "  hand {frequency:.4}%  net {net:+.4}  from here {remaining:+.4}  SE {se}"
+                        "  hand {frequency:.4}%  net {net:+.4}  from here {remaining:+.4}{se}"
                     );
                 } else {
                     println!("  no measured price for this hand");
@@ -196,6 +230,11 @@ fn main() -> Result<(), String> {
             print!("{}", example()?.to_json()?);
             return Ok(());
         }
+        [cmd, key] if cmd == "copy" && key == "duel" => {
+            print!("{}", duel()?.to_json()?);
+            return Ok(());
+        }
+        [cmd, rest @ ..] if cmd == "duel" => (duel()?, rest),
         [cmd, rest @ ..] if cmd == "demo" => (example()?, rest),
         [cmd, path, rest @ ..] if cmd == "open" => (read(path)?, rest),
         _ => return Err(USAGE.into()),
