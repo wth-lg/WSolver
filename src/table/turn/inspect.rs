@@ -46,6 +46,16 @@ impl Decision {
     /// the remaining reach weights. Keep the same round to repeat a drill.
     /// This is a teaching sample, not an estimator for the whole range.
     pub fn practice_hands(&self, round: u32) -> Result<Vec<u16>, &'static str> {
+        self.practice_matching(round, |_| true)
+    }
+
+    /// Draw without replacement inside the requested hand group. A short
+    /// group returns every reached member once, in the order drawn.
+    pub fn practice_matching(
+        &self,
+        round: u32,
+        include: impl Fn(u16) -> bool,
+    ) -> Result<Vec<u16>, &'static str> {
         if self
             .hands
             .iter()
@@ -53,9 +63,13 @@ impl Decision {
         {
             return Err("Practice needs finite, nonnegative hand weights.");
         }
-        let mut left: Vec<_> = self.hands.iter().filter(|h| h.reach > 0.).collect();
+        let mut left: Vec<_> = self
+            .hands
+            .iter()
+            .filter(|h| h.reach > 0. && include(h.combo))
+            .collect();
         if left.is_empty() {
-            return Err("No hands reach this choice. Step back and try another move.");
+            return Err("No matching hands reach this choice. Try another group or move.");
         }
         let salt = (self.node as u64).wrapping_mul(0x94d0_49bb_1331_11eb)
             ^ (self.seat as u64).rotate_left(48)
