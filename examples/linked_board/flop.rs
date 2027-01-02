@@ -15,7 +15,7 @@ use wsolver::table::{
     turn::flop::{FlopStudy, Prepared, Solution},
 };
 
-const HELP: &str = "Use flop path FILE [1|2|4s|...], flop compare CASE [rounds] [workers] [all|method] [compact|double], flop demo|duel, flop copy demo|duel|BOARD, flop example CASE, flop check FILE or flop open FILE. Use - for standard input.";
+const HELP: &str = "Use flop path FILE [1|2|4s|...], flop compare CASE [rounds] [workers] [all|method] [compact|double|small], flop demo|duel, flop copy demo|duel|BOARD, flop example CASE, flop check FILE or flop open FILE. Use - for standard input.";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn lesson(name: &str) -> Result<FlopStudy, String> {
