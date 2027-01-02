@@ -88,7 +88,7 @@ impl Job {
                     _ => input.run_compact(guarded, &cancel, notify),
                 }
             } else {
-                input.solve().map_err(Failure::from)
+                input.run_native()
             };
             let _ = tx.send(result);
             ctx.request_repaint();

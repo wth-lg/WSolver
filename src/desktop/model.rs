@@ -201,6 +201,17 @@ pub(super) struct Failure {
     pub retry_mib: Option<u32>,
 }
 
+pub(super) fn native_price(mut spot: Spot) -> Result<(wsolver::Estimate, Option<u32>), String> {
+    let budget = spot.max_memory_mb;
+    // Count once at the local ceiling so a node limit never looks like a memory fix.
+    spot.max_memory_mb = Limits::LOCAL_MIB as usize;
+    let mut estimate = wsolver::estimate(spot)?;
+    let needed = estimate.total_mb.ceil() as u32;
+    let raise = (estimate.fits && needed as usize > budget).then_some(needed);
+    estimate.fits &= needed as usize <= budget;
+    Ok((estimate, raise))
+}
+
 impl From<String> for Failure {
     fn from(message: String) -> Self {
         Self {
@@ -444,6 +455,22 @@ impl Setup {
         } else {
             self.study(false, Tree::solve)
         }
+    }
+
+    pub(super) fn run_native(&self) -> Result<Study, Failure> {
+        // Only recount a refused tree. Its error rounds to three decimal places
+        // and does not distinguish a memory refusal from a node ceiling.
+        self.solve().map_err(|message| {
+            let mut failure = Failure::from(message);
+            if failure.message.starts_with("tree exceeds the ")
+                && failure.message.contains("MiB budget or node limit")
+                && let Ok(tree) = self.study_tree()
+                && let Ok((_, retry)) = native_price(tree.spot().clone())
+            {
+                failure.retry_mib = retry;
+            }
+            failure
+        })
     }
 
     pub(super) fn run_compact(

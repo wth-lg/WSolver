@@ -39,14 +39,7 @@ fn estimate(input: Setup, previous: Option<usize>, cancel: &AtomicBool) -> Estim
         let quote = quote.with_wide(tree, method, cancel)?;
         Ok(Report::Compact(Box::new(quote)))
     } else {
-        let mut spot = tree.spot().clone();
-        let budget = spot.max_memory_mb;
-        // Count once at the local ceiling so a node limit never looks like a memory fix.
-        spot.max_memory_mb = Limits::LOCAL_MIB as usize;
-        let mut estimate = wsolver::estimate(spot)?;
-        let needed = estimate.total_mb.ceil() as u32;
-        let raise = (estimate.fits && needed as usize > budget).then_some(needed);
-        estimate.fits &= needed as usize <= budget;
+        let (estimate, raise) = super::model::native_price(tree.spot().clone())?;
         Ok(Report::Native(estimate, raise))
     }
 }
