@@ -222,7 +222,12 @@ impl Draft {
                     spot.lesson,
                     spot.counts()
                 );
-                heading(ui, status.min + vec2(0., 10.), &quote, 15., MINT);
+                let size = if status.width() < 855. && quote.len() > 93 {
+                    13.
+                } else {
+                    15.
+                };
+                heading(ui, status.min + vec2(0., 10.), &quote, size, MINT);
                 readout(
                     ui,
                     status.with_max_y(status.top() + 20.),
@@ -375,7 +380,7 @@ impl Draft {
             if linked {
                 "Use weights for hands that reached this flop. Only postflop play is solved. Separate hands with commas. Add :0.5 for half weight or leave it off for full weight."
             } else {
-                "Separate hands with commas, like QhQdJh3s:0.5, AsAh8c7c. Weights are above 0 through 1. A flop allows 639 pairs before private cards block each other."
+                "Separate hands with commas, like QhQdJh3s:0.5, AsAh8c7c. Weights are above 0 through 1. On the flop, up to 639 pairs can play after removing shared cards."
             },
             MUTED,
         );
