@@ -153,14 +153,30 @@ impl Prepared {
     /// Replace only the final betting menu, in original seat order.
     /// A bad edit leaves the previous budget and betting tree intact.
     pub fn set_river(&mut self, river: Vec<Level>) -> Result<Cost, &'static str> {
+        self.set_menus(self.turn.clone(), river, false)
+    }
+
+    /// Replace either or both menus while retaining the same cards,
+    /// earlier actions and seat order. On failure nothing changes.
+    pub fn set_menus(
+        &mut self,
+        turn: Vec<Level>,
+        river: Vec<Level>,
+        cache: bool,
+    ) -> Result<Cost, &'static str> {
         let sizes = Sizes {
-            turn: self.turn.clone(),
+            turn: turn.clone(),
             river,
             ..Sizes::default()
         }
         .last_two(self.players, self.chance.seats())?;
         let layout = Layout::new(&self.chance, self.chips, &sizes)?;
-        let cost = layout.cost(&self.chance);
+        let cost = if cache {
+            layout.cached_cost(&self.chance)?
+        } else {
+            layout.cost(&self.chance)
+        };
+        self.turn = turn;
         self.layout = layout;
         self.cost = cost;
         Ok(cost)
