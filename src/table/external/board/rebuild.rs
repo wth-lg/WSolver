@@ -167,7 +167,7 @@ impl BoardStudy {
         Ok((!stop.load(Ordering::Relaxed)).then_some(rebuilt))
     }
 
-    fn start_line(&self, reply: &Profile) -> Result<super::Line, String> {
+    pub(in crate::table) fn start_line(&self, reply: &Profile) -> Result<super::Line, String> {
         self.validate()?;
         if reply.game() != &self.preflop.game
             || reply
