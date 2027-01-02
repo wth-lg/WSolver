@@ -105,6 +105,12 @@ impl Session {
             }
             return false;
         }
+        if let Some(Ok(Phase::Prices(answer))) = &mut self.result
+            && answer.explaining
+        {
+            answer.gap(ui, head, area);
+            return false;
+        }
         let tuning = self.tuning;
         heading(ui, head.left_center(), "Turn + river", 20., TEXT);
         if button(
@@ -120,7 +126,7 @@ impl Session {
             self.result = self.job.poll(ui.ctx());
         }
 
-        match &self.result {
+        match &mut self.result {
             Some(Ok(Phase::Setup(game))) => {
                 game.preview(ui, area);
                 let slot = rect(head.right() - 341., head.top(), 173., head.height());
@@ -171,7 +177,7 @@ impl Session {
             }
             Some(Err(e)) => {
                 panel(ui, area);
-                paragraph(ui, area.shrink(26.), e, CORAL);
+                paragraph(ui, area.shrink(26.), e.as_str(), CORAL);
                 readout(ui, area, "joint issue", || e.clone());
             }
             None => {
