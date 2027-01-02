@@ -4,7 +4,7 @@ use wsolver::table::turn::Chips;
 
 pub(super) struct Felt<'a> {
     pub board: &'a [u8],
-    pub hand: [u8; 2],
+    pub hand: Option<[u8; 2]>,
     pub pot: f64,
     pub seats: [&'static str; 2],
     pub stacks: [f64; 2],
@@ -35,7 +35,7 @@ impl Snapshot {
         let bb = f64::from(c.blind);
         Felt {
             board: &self.setup.source.board,
-            hand,
+            hand: Some(hand),
             pot: f64::from(c.pot) / bb,
             seats: roles(&self.setup, self.seats),
             stacks: c.left.map(|x| f64::from(x) / bb),
@@ -74,8 +74,8 @@ pub(super) fn table(ui: &Ui, r: Rect, view: Felt<'_>) {
         let b = felt.shrink(inset * h);
         p.rect_filled(b, (b.height() / 2.) as u8, col);
     }
-    for x in [-23., 23.] {
-        let a = area(x, -172., 41., 56.);
+    let back = |a: Rect, scale: f32| {
+        let h = h * scale;
         p.rect_filled(a, 5, rgb(167, 200, 221));
         p.rect_filled(a.shrink(2.), 4, rgb(39, 67, 100));
         outline(ui, a.shrink(5.), 3, rgb(86, 124, 155));
@@ -101,6 +101,9 @@ pub(super) fn table(ui: &Ui, r: Rect, view: Felt<'_>) {
                 ));
             }
         }
+    };
+    for x in [-23., 23.] {
+        back(area(x, -172., 41., 56.), 1.);
     }
     let size = (15. * h).min(17.);
     let rival = format!("{other}    ·    {theirs} bb");
@@ -147,23 +150,38 @@ pub(super) fn table(ui: &Ui, r: Rect, view: Felt<'_>) {
             );
         }
     }
-    let hand = wsolver::equity::features::describe(board, hole).expect("valid displayed hand");
-    let name = if hole.iter().any(|&c| c / 4 == 11)
-        && board.iter().all(|&c| c / 4 <= 10)
-        && hand.label() == "Top pair"
-    {
-        "Top pair, king kicker"
+    let detail = if let Some(hole) = hole {
+        let hand = wsolver::equity::features::describe(board, hole).expect("valid displayed hand");
+        let name = if hole.iter().any(|&c| c / 4 == 11)
+            && board.iter().all(|&c| c / 4 <= 10)
+            && hand.label() == "Top pair"
+        {
+            "Top pair, king kicker"
+        } else {
+            hand.label()
+        };
+        p.text(at(0., 73.), Align2::CENTER_CENTER, name, bold(size), TEXT);
+        for (i, c) in hole.iter().enumerate() {
+            card(
+                ui,
+                area(if i == 0 { -35. } else { 35. }, 173., 63., 87.),
+                *c,
+            );
+        }
+        format!("Your example hand {}. {name}.", card_names(&hole))
     } else {
-        hand.label()
-    };
-    p.text(at(0., 73.), Align2::CENTER_CENTER, name, bold(size), TEXT);
-    for (i, c) in hole.iter().enumerate() {
-        card(
-            ui,
-            area(if i == 0 { -35. } else { 35. }, 173., 63., 87.),
-            *c,
+        for x in [-35., 35.] {
+            back(area(x, 173., 63., 87.), 1.54);
+        }
+        p.text(
+            at(0., 73.),
+            Align2::CENTER_CENTER,
+            "Whole range",
+            bold(size),
+            TEXT,
         );
-    }
+        "Showing the whole range. No private cards selected.".to_owned()
+    };
     let hidden = match board.len() {
         3 => "Turn and river unknown. ",
         4 => "River unknown. ",
@@ -171,9 +189,8 @@ pub(super) fn table(ui: &Ui, r: Rect, view: Felt<'_>) {
     };
     readout(ui, r, "board and seat", || {
         format!(
-            "Board {}. {hidden}Your example hand {}. {name}. Pot {pot} bb. {actor} to act with {mine} bb. {other} has {theirs} bb.",
-            card_names(board),
-            card_names(&hole)
+            "Board {}. {hidden}{detail} Pot {pot} bb. {actor} to act with {mine} bb. {other} has {theirs} bb.",
+            card_names(board)
         )
     });
 }

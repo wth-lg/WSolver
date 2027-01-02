@@ -76,7 +76,11 @@ impl Panel {
             16.,
             MUTED,
         );
-        felt::table(ui, main.with_max_x(x), snap.view(d.source.example));
+        let mut view = snap.view(d.source.example);
+        if self.solve.range_only() {
+            view.hand = None;
+        }
+        felt::table(ui, main.with_max_x(x), view);
         panel(ui, right);
         if let Some(x) = &self.loading
             && let Some(r) = x.job.poll(ui.ctx())
