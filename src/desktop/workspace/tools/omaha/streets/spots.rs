@@ -37,7 +37,7 @@ impl Work {
             Self::Timed => "5 min soft training limit · up to 256 nodes",
         }
     }
-    fn limit(self) -> u64 {
+    pub(super) fn limit(self) -> u64 {
         match self {
             Self::Regular => TRAIN_WORK,
             Self::Turn => TURN_WORK,
