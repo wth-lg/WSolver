@@ -137,8 +137,15 @@ impl Tree {
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
     ) -> Result<Solved, String> {
-        let trainer = self.compact_trainer(sharing, cancel)?;
+        self.check_compact_input()?;
         let schedule = schedule.into();
+        let trainer = Trainer::for_navigation(
+            self.spot().clone(),
+            schedule,
+            sharing,
+            Some(opening.update),
+            cancel,
+        )?;
         let storage = trainer.storage_mode();
         let payload = trainer.payload_bytes();
         let run = trainer.run_frequency_with(
@@ -160,15 +167,6 @@ impl Tree {
         Ok(solved)
     }
 
-    fn compact_trainer(&self, sharing: Mode, cancel: &AtomicBool) -> Result<Trainer, String> {
-        self.check_compact_input()?;
-        let spot = self.spot().clone();
-        match sharing {
-            Mode::Physical => Trainer::new(spot, cancel),
-            Mode::Suits => Trainer::with_suit_sharing(spot, cancel),
-        }
-    }
-
     fn solve_compact_inner(
         self,
         schedule: impl Into<TrainingMethod>,
@@ -177,8 +175,11 @@ impl Tree {
         notify: impl FnMut(Progress),
         guarded: bool,
     ) -> Result<Solved, String> {
-        let trainer = self.compact_trainer(sharing, cancel)?;
-        self.run_compact(trainer, schedule.into(), sharing, cancel, notify, guarded)
+        self.check_compact_input()?;
+        let schedule = schedule.into();
+        let trainer =
+            Trainer::for_navigation(self.spot().clone(), schedule, sharing, None, cancel)?;
+        self.run_compact(trainer, schedule, sharing, cancel, notify, guarded)
     }
 
     pub(crate) fn run_compact(

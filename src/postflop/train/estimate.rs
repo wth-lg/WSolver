@@ -184,3 +184,37 @@ impl Preflight {
         }
     }
 }
+
+impl Trainer {
+    // Navigation always returns an explorable street. Reject the full cost
+    // before building runouts or reserving the two baseline arrays.
+    pub(crate) fn for_navigation(
+        spot: Spot,
+        method: Method,
+        mode: Mode,
+        opening: Option<crate::postflop::frequency::Update>,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        let threads = spot.threads;
+        let limit = spot.max_memory_mb << 20;
+        let (plan, clock) = Self::prepare(spot, cancel, mode)?;
+        let (name, bytes) = match opening {
+            Some(update) => (
+                "compact frequency solve",
+                plan.frequency_bytes_with(method, update)?,
+            ),
+            None => (
+                "compact training",
+                plan.estimate(method)?.with_reports_bytes,
+            ),
+        };
+        clock.check(cancel)?;
+        if bytes > limit {
+            return Err(format!(
+                "{name} with reports needs {bytes} bytes, above max_memory_mb"
+            ));
+        }
+        let size = plan.sizing(threads);
+        Self::allocate(plan, clock, size, Vec::new(), cancel)
+    }
+}
