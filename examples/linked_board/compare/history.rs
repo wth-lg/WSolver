@@ -1,4 +1,15 @@
 use super::{ALL, Algorithm, HALF, Hs15, LINEAR, PC, PD, Series, Stock};
+const COST: &[&str] = &[
+    "As9d5hTc2s",
+    "QcJs8hAc4s",
+    "8c7c6c4h5d",
+    "4h4d4c7sJd",
+    "9s8s3c7h2h",
+    "Kh7d3s3hJc",
+    "Th6h2s9c5h",
+    "AdAh4d5sTd",
+    "5h7c8s3c2d",
+];
 const CONFIRM: &[&str] = &[
     "Ac9c4d8s6d",
     "QdQc9cAh8s",
@@ -45,6 +56,10 @@ const FIVE: &[Algorithm] = &[LINEAR, Stock, PC, PD, HALF];
 const FOUR: &[Algorithm] = &[LINEAR, Stock, PD, HALF];
 
 impl Series {
+    pub(super) fn cost(&self) -> bool {
+        matches!(self.name.as_str(), "cost-bet" | "cost-check")
+    }
+
     pub(super) fn later(&mut self) -> Result<(), String> {
         let n = self.seats;
         self.bet = self.name.ends_with("-bet");
@@ -90,7 +105,17 @@ impl Series {
                 self.rules=if n==3{&[Hs15,PD,HALF]}else{&[LINEAR,PD,HALF]};
                 self.checks=2048;
             }
-            _=>return Err("Choose sample, initial, following, standard, first-bet, matched-check, matched-bet, quick-check, quick-bet, confirm-check or confirm-bet.".into()),
+            "cost-bet"|"cost-check"=>{
+                self.boards=COST;
+                self.first=5;
+                self.repeats=2;
+                self.stride=17;
+                self.start=1_656_000_000;
+                self.budgets=&[128];
+                self.rules=&[LINEAR,HALF,LINEAR,PD];
+                self.checks=2048;
+            }
+            _=>return Err("Choose sample, initial, following, standard, first-bet, matched-check, matched-bet, quick-check, quick-bet, confirm-check, confirm-bet, cost-check or cost-bet.".into()),
         }
         Ok(())
     }
