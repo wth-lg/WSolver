@@ -57,7 +57,7 @@ impl Breakdown {
         self.mix.iter_mut().for_each(|v| *v /= self.reach);
         Some(self)
     }
-    fn combine<'a>(n: usize, items: impl Iterator<Item = &'a Self>) -> Option<Self> {
+    pub(super) fn combine<'a>(n: usize, items: impl Iterator<Item = &'a Self>) -> Option<Self> {
         let mut all = Self::new(n);
         for x in items {
             all.reach += x.reach;
@@ -115,25 +115,7 @@ impl Solution {
             .map(|(a, _)| a)
             .collect();
         let n = actions.len();
-        let summarize = |d: Decision| {
-            let mut range = Breakdown::new(n);
-            let mut hand = Breakdown::new(n);
-            for h in &d.hands {
-                range.add(h);
-                if Some(h.combo) == combo {
-                    hand.add(h)
-                }
-            }
-            let net = |mut v: Breakdown| {
-                v.net_bb = (v.net_bb - f64::from(p.chips.paid[side])) / f64::from(p.chips.blind);
-                v
-            };
-            RiverRow {
-                card: d.card.unwrap(),
-                range: range.finish().map(net),
-                hand: hand.finish().map(net),
-            }
-        };
+        let summarize = |d: Decision| RiverRow::summarize(d, n, combo, p.chips, side);
         let deck: Vec<_> = p.cards.cards().collect();
         let results: Vec<_> = pool.install(|| {
             deck.par_iter()
@@ -163,5 +145,33 @@ impl Solution {
             range,
             hand,
         }))
+    }
+}
+
+impl RiverRow {
+    pub(super) fn summarize(
+        d: Decision,
+        n: usize,
+        combo: Option<u16>,
+        chips: super::Chips,
+        side: usize,
+    ) -> Self {
+        let mut range = Breakdown::new(n);
+        let mut hand = Breakdown::new(n);
+        for h in &d.hands {
+            range.add(h);
+            if Some(h.combo) == combo {
+                hand.add(h)
+            }
+        }
+        let net = |mut v: Breakdown| {
+            v.net_bb = (v.net_bb - f64::from(chips.paid[side])) / f64::from(chips.blind);
+            v
+        };
+        RiverRow {
+            card: d.card.unwrap(),
+            range: range.finish().map(net),
+            hand: hand.finish().map(net),
+        }
     }
 }
