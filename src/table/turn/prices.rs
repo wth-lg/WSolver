@@ -1,6 +1,6 @@
 use super::{
-    Card, Plan,
-    runouts::{River, Weights},
+    Card, Hand, Plan,
+    runouts::{Entry, River, Weights},
 };
 use crate::table::streets::Tree;
 
@@ -43,6 +43,46 @@ fn add(sum: &mut Batch, weights: &[f64], prices: &[Batch]) {
     for (&w, row) in weights.iter().zip(prices) {
         for (v, &p) in sum.iter_mut().zip(row) {
             *v = w.mul_add(p, *v);
+        }
+    }
+}
+
+// Prepare the opponent's win, tie and loss prices once per batch of
+// terminal nodes. The same list can serve any consecutive group of hands.
+#[inline]
+fn fill_prices(group: &[Pay], other: &[Entry], y: &[Hand], reach: &[f64], scratch: &mut [Batch]) {
+    let n = other.len();
+    for (j, k) in other.iter().enumerate() {
+        for (a, p) in group.iter().enumerate() {
+            let w = y[k.index].weight * reach[p.node * y.len() + k.index];
+            scratch[j][a] = w * p.amounts[0];
+            scratch[n + j][a] = w * p.amounts[1];
+            scratch[2 * n + j][a] = w * p.amounts[2];
+        }
+    }
+}
+
+#[inline]
+fn price_rows(
+    group: &[Pay],
+    own: &[Entry],
+    x: &[Hand],
+    matrix: &[f64],
+    scratch: &[Batch],
+    out: &mut [f64],
+) {
+    let n = scratch.len() / 3;
+    debug_assert_eq!(matrix.len(), own.len() * n);
+    let rows = matrix.chunks_exact(n);
+    for (h, w) in own.iter().zip(rows) {
+        let mut sum = [0.; LANES];
+        add(&mut sum, &w[..h.win], &scratch[..h.win]);
+        add(&mut sum, &w[h.win..h.tie], &scratch[n + h.win..n + h.tie]);
+        add(&mut sum, &w[h.tie..], &scratch[2 * n + h.tie..]);
+        let own = &x[h.index];
+        let scale = own.weight / own.probability;
+        for (p, v) in group.iter().zip(sum) {
+            out[p.node * x.len() + h.index] = v * scale;
         }
     }
 }
@@ -131,28 +171,8 @@ impl Plan {
         };
         scratch.resize(3 * n, [0.; LANES]);
         for group in self.pay[side].chunks(LANES) {
-            // Read the opponent once for the entire group of terminals.
-            // The three segments differ only by the hand comparison.
-            for (j, k) in other.iter().enumerate() {
-                for (a, p) in group.iter().enumerate() {
-                    let w = y[k.index].weight * reach[p.node * y.len() + k.index];
-                    scratch[j][a] = w * p.amounts[0];
-                    scratch[n + j][a] = w * p.amounts[1];
-                    scratch[2 * n + j][a] = w * p.amounts[2];
-                }
-            }
-            let rows = matrix.chunks_exact(n);
-            for (h, w) in own.iter().zip(rows) {
-                let mut sum = [0.; LANES];
-                add(&mut sum, &w[..h.win], &scratch[..h.win]);
-                add(&mut sum, &w[h.win..h.tie], &scratch[n + h.win..n + h.tie]);
-                add(&mut sum, &w[h.tie..], &scratch[2 * n + h.tie..]);
-                let own = &x[h.index];
-                let scale = own.weight / own.probability;
-                for (p, v) in group.iter().zip(sum) {
-                    out[p.node * x.len() + h.index] = v * scale;
-                }
-            }
+            fill_prices(group, other, y, reach, scratch);
+            price_rows(group, own, x, matrix, scratch, out);
         }
     }
 }
