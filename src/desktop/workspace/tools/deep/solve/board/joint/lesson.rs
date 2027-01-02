@@ -107,11 +107,12 @@ fn context(ui: &Ui, area: Rect, study: &BoardStudy, note: &str) {
 fn choice(ui: &Ui, area: Rect, large: bool) -> bool {
     panel(ui, area);
     let b = area.shrink(23.);
-    let (step, name, amount, history, prompt, go, tint) = if large {
+    let (step, name, pot, left, history, prompt, go, tint) = if large {
         (
             "2    /    FOUR FOLDS",
             "4-bet pot",
-            "97.5 bb",
+            97.5_f32,
+            51.5_f32,
             "You called the 4-bet, then checked and called 24.5 bb on the flop.",
             "What changes with only 51.5 bb left?",
             "Open 4-bet pot",
@@ -121,25 +122,49 @@ fn choice(ui: &Ui, area: Rect, large: bool) -> bool {
         (
             "1    /    HEADS-UP",
             "Single raise",
-            "5 bb",
+            5.,
+            97.5,
             "You called the button’s raise. Both of you checked the flop.",
             "What can a bet accomplish with 97.5 bb left?",
             "Open small pot",
             MINT,
         )
     };
+    let amount = format!("{pot} bb");
     let at = |dy| b.min + vec2(0., dy);
     let tall = b.height() > 293.;
     let title_y = if tall { 62. } else { 49. };
     let size = if tall { 27. } else { 23. };
     heading(ui, at(8.), step, 13., tint);
     heading(ui, at(title_y), name, size, TEXT);
-    right(ui, pos2(b.right(), at(title_y).y), amount, size, tint);
+    right(ui, pos2(b.right(), at(title_y).y), &amount, size, tint);
     paragraph(ui, b.with_min_y(at(title_y + 25.).y), history, TEXT);
     let action = b.with_min_y(b.bottom() - 44.);
+    let ratio = format!("Each stack is {:.2} times the pot.", left / pot);
+    let mid = (at(title_y + 51.).y + action.top() - 30.) * 0.5;
+    let spacing = if tall { 29. } else { 17. };
+    let mut bars = String::new();
+    if b.height() >= 245. {
+        for (i, (caption, value, color)) in [("In the pot", pot, tint), ("Each stack", left, BLUE)]
+            .into_iter()
+            .enumerate()
+        {
+            let line = mid + (i as f32 - 0.5) * (spacing + 10.) - if tall { 18. } else { 0. };
+            let track = rect(b.left() + 100., line - 5., b.width() - 183., 10.);
+            let filled = track.with_max_x(track.left() + value / 100. * track.width());
+            ui.painter().rect_filled(track, 6, rgb(44, 57, 75));
+            ui.painter().rect_filled(filled, 6, color);
+            label(ui, pos2(b.left(), line), caption, 15., TEXT);
+            right(ui, pos2(b.right(), line), format!("{value} bb"), 15., TEXT);
+            bars += &format!("{caption} {value} bb. ");
+        }
+        if tall {
+            label(ui, pos2(b.left(), mid + 41.), &ratio, 15., MUTED);
+        }
+    }
     label(ui, action.left_top() - vec2(0., 30.), prompt, 15., MUTED);
     readout(ui, b.with_max_y(action.top() - 8.), name, || {
-        format!("{step}. {name}. {amount} in play. {history} {prompt}")
+        format!("{step}. {name}. {amount} in play. {history} {bars}{ratio} {prompt}")
     });
     button(ui, action, go, Some(tint))
 }
