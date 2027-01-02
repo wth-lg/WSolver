@@ -119,6 +119,9 @@ impl Info {
 }
 
 impl Game {
+    pub(super) fn bytes(&self) -> usize {
+        self.prepared.cost().bytes() + self.reserved
+    }
     pub(super) fn preview(&mut self, ui: &Ui, area: Rect, tuning: Tuning) -> bool {
         let top = area.with_max_y(area.top() + (area.height() * 0.32).clamp(142., 192.));
         self.info.top(ui, top, None);
@@ -130,7 +133,7 @@ impl Game {
         panel(ui, panel_rect);
         let b = panel_rect.shrink(21.);
         let cost = self.prepared.cost();
-        let total = mib(cost.bytes());
+        let total = mib(self.bytes());
         let point = |h| pos2(b.left(), b.top() + h);
         heading(ui, point(9.), "Training memory", 18., TEXT);
         right(ui, pos2(b.right(), point(9.).y), &total, 17., MINT);
@@ -149,18 +152,28 @@ impl Game {
             ("Showdown cache", cost.checkdown, rgb(195, 164, 248)),
             ("Calculations", cost.traversal, rgb(137, 176, 248)),
             ("Strategies", cost.strategies, GOLD),
+            ("Previous result", self.reserved, rgb(249, 153, 152)),
         ]
         .into_iter()
-        .filter(|(label, bytes, _)| *label != "Showdown cache" || *bytes != 0)
+        .filter(|(label, bytes, _)| {
+            !matches!(*label, "Showdown cache" | "Previous result") || *bytes != 0
+        })
         .enumerate()
         {
-            let w = b.width() * bytes as f32 / cost.bytes() as f32;
+            let w = b.width() * bytes as f32 / self.bytes() as f32;
             if w > 0. {
                 ui.painter()
                     .rect_filled(rect(x, point(39.).y, w, 9.), 0, tint);
             }
             x += w;
-            let y = point(70. + if cost.checkdown > 0 { 25. } else { 32. } * i as f32).y;
+            let y = point(
+                70. + match (cost.checkdown > 0, self.reserved > 0) {
+                    (true, true) => 20.,
+                    (false, false) => 32.,
+                    _ => 25.,
+                } * i as f32,
+            )
+            .y;
             ui.painter().circle_filled(pos2(b.left() + 5., y), 4., tint);
             label(ui, pos2(b.left() + 19., y), name, 15., TEXT);
             let value = mib(bytes);
@@ -177,6 +190,7 @@ impl Game {
                 "Copied {n} bytes including the bets and your example hand. Open the setup to calculate the prices again."
             ),
             Some(Err(e)) => e.as_str(),
+            None if self.reserved>0&&self.turn_error.is_none()=>"The original prices stay available until the new solve finishes. Only the turn and river are trained again.",
             None => self.turn_error.unwrap_or(
                 "Earlier moves stay fixed. No rake. Allow extra memory for the app and hand rankings.",
             ),
