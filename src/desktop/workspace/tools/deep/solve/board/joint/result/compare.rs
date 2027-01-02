@@ -1,3 +1,4 @@
+mod field;
 use super::*;
 use wsolver::table::turn::Trial;
 
@@ -15,6 +16,7 @@ enum View {
 }
 
 pub(super) struct Compare {
+    field: Option<field::Field>,
     trial: Arc<Trial>,
     river: Option<River>,
     tuning: Tuning,
@@ -38,6 +40,7 @@ impl Compare {
         };
         tuning.index = METHODS.iter().position(|m| m.2 == key).unwrap();
         Self {
+            field: None,
             trial: Arc::new(a.solution.trial(None).expect("same tree")),
             tuning,
             river: None,
@@ -100,6 +103,13 @@ impl Compare {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect, first: &Answer) -> bool {
+        if let Some(f) = &mut self.field {
+            if f.show(ui, head, area, first.tuning, &self.trial) {
+                self.field = None;
+                ui.ctx().request_discard("Back to the second method");
+            }
+            return false;
+        }
         if let View::Running(job) = &self.view
             && let Some(out) = job.poll(ui.ctx())
         {
@@ -242,6 +252,12 @@ impl Compare {
                         self.change_river(first)
                     }
                     ui.ctx().request_discard("Switch comparison");
+                    return false;
+                }
+                let all = rect(switch.left() - 162., head.top(), 152., head.height());
+                if self.river.is_none() && button(ui, all, "All methods", None) {
+                    self.field = Some(field::Field::default());
+                    ui.ctx().request_discard("Open the method comparison");
                     return false;
                 }
                 self.choose(ui, area, first);
