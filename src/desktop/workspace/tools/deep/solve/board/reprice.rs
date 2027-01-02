@@ -111,7 +111,7 @@ impl Study {
         let cards = if all {
             String::new()
         } else {
-            card_names(&hand)
+            format!("{}. ", card_names(&hand))
         };
         readout(
             ui,
@@ -119,7 +119,7 @@ impl Study {
             "fresh subject",
             || {
                 format!(
-                    "{title}. {seat}. {cards}. Board {}.",
+                    "{title}. {seat}. {cards}Board {}.",
                     card_names(board.cards())
                 )
             },

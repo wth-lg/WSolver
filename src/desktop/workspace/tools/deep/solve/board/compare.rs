@@ -39,7 +39,14 @@ impl Study {
         if !exact && self.check_prices(ui, head, area, hand) {
             return;
         }
-        heading(ui, head.left_center(), "Compare moves", 19., TEXT);
+        let title = "Compare moves";
+        heading(ui, head.left_center(), title, 19., TEXT);
+        readout(
+            ui,
+            head.with_max_x(head.left() + 220.),
+            "comparison heading",
+            || title.into(),
+        );
         if button(
             ui,
             head.with_min_x(head.right() - 146.),
@@ -124,11 +131,11 @@ impl Study {
         let cards = if range {
             String::new()
         } else {
-            card_names(&hand)
+            format!("{}. ", card_names(&hand))
         };
         readout(ui, b, "pair subject", || {
             format!(
-                "{who}. Board {}. {intro}. {cards}. {portion}{explain}",
+                "{who}. Board {}. {intro}. {cards}{portion}{explain}",
                 card_names(board.cards())
             )
         });
