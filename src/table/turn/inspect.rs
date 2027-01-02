@@ -1,12 +1,14 @@
+use super::Hand;
 use super::{AtomicBool, Card, Engine, Ordering, Plan, Solution, ThreadPool, sweep::Work};
-use crate::table::Action;
+use crate::table::{Action, streets::Node};
 use rayon::prelude::*;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
     pub action: Action,
     pub frequency: f64,
-    /// Net ticks since the turn, forced choice then average play.
+    /// Net ticks since the start of this solve, forced choice then average play.
     pub played: f64,
     /// Same choice, then the best response at all later decisions.
     pub improved: f64,
@@ -109,7 +111,7 @@ impl Decision {
 }
 
 impl Plan {
-    fn support(
+    pub(super) fn support(
         &self,
         side: usize,
         river: Option<usize>,
@@ -168,67 +170,101 @@ impl Solution {
         pool: &ThreadPool,
         stop: &AtomicBool,
     ) -> Result<Option<Decision>, &'static str> {
-        if stop.load(Ordering::Relaxed) {
+        inspect(&self.plan, &self.policy, node, card, pool, stop)
+    }
+}
+
+pub(super) fn inspect(
+    p: &Arc<Plan>,
+    policy: &[f64],
+    node: usize,
+    card: Option<Card>,
+    pool: &ThreadPool,
+    stop: &AtomicBool,
+) -> Result<Option<Decision>, &'static str> {
+    if stop.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let base = p.actions(node, card)?.start;
+    let row = p.rows[node].as_ref().unwrap();
+    let s = row.side;
+    let widths = p.cards.chance.hands().map(<[_]>::len);
+    let river = card.and_then(|c| p.cards.cards().position(|r| r == c));
+    let w = if let Some(i) = river {
+        let mut work = Work::new(p.tree.node_count(), widths, true);
+        work.card(p, i, s, policy, true);
+        work
+    } else {
+        let mut e = Engine::new(p.clone(), p.sweep_bytes())?;
+        if !e.pass(s, policy, pool, stop, true) {
             return Ok(None);
         }
-        let p = &self.plan;
-        let base = p.actions(node, card)?.start;
-        let row = p.rows[node].as_ref().unwrap();
-        let s = row.side;
-        let widths = p.cards.chance.hands().map(<[_]>::len);
-        let river = card.and_then(|c| p.cards.cards().position(|r| r == c));
-        let w = if let Some(i) = river {
-            let mut work = Work::new(p.tree.node_count(), widths, true);
-            work.card(p, i, s, &self.policy, true);
-            work
-        } else {
-            let mut e = Engine::new(p.clone(), p.sweep_bytes())?;
-            if !e.pass(s, &self.policy, pool, stop, true) {
-                return Ok(None);
-            }
-            e.turn
-        };
-        let [n, m] = [widths[s], widths[1 - s]];
-        let opp = &w.reach[1 - s][node * m..(node + 1) * m];
-        let support = p.support(s, river, opp, pool);
-        if stop.load(Ordering::Relaxed) {
-            return Ok(None);
+        e.turn
+    };
+    let m = widths[1 - s];
+    let opp = &w.reach[1 - s][node * m..(node + 1) * m];
+    let support = p.support(s, river, opp, pool);
+    if stop.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let at = p.tree.node(node).unwrap();
+    Ok(Some(priced(
+        at,
+        card,
+        p.cards.chance.seats[s],
+        &policy[base..],
+        &p.cards.chance.hands[s],
+        &support,
+        &w,
+    )))
+}
+
+pub(super) fn priced(
+    at: Node<'_>,
+    card: Option<Card>,
+    seat: usize,
+    policy: &[f64],
+    range: &[Hand],
+    support: &[f64],
+    w: &Work,
+) -> Decision {
+    let s = at.actor().unwrap();
+    let node = at.index();
+    let n = range.len();
+    let choices: Vec<_> = at.choices().collect();
+    let mut reach = 0.;
+    let mut hands = Vec::with_capacity(n);
+    for (i, (&support, h)) in support.iter().zip(range).enumerate() {
+        if support <= 0. {
+            continue;
         }
-        let choices: Vec<_> = p.tree.node(node).unwrap().choices().collect();
-        let mut reach = 0.;
-        let mut hands = Vec::with_capacity(n);
-        for (i, (&support, h)) in support.iter().zip(&p.cards.chance.hands[s]).enumerate() {
-            if support <= 0. {
-                continue;
-            }
-            let weight = h.probability * support * w.reach[s][node * n + i];
-            reach += weight;
-            let offers = choices
-                .iter()
-                .enumerate()
-                .map(|(a, (action, child))| {
-                    let j = child.index() * n + i;
-                    Offer {
-                        action: *action,
-                        frequency: self.policy[base + a * n + i],
-                        played: w.values[j] / support,
-                        improved: w.best[j] / support,
-                    }
-                })
-                .collect();
-            hands.push(Pair {
-                combo: h.combo,
-                support,
-                reach: weight,
-                offers,
-            });
-        }
-        Ok(Some(Decision {
-            node,
-            card,
-            seat: p.cards.chance.seats[s],
-            reach,
-            hands,
-        }))
+        let weight = h.probability * support * w.reach[s][node * n + i];
+        reach += weight;
+        let offers = choices
+            .iter()
+            .enumerate()
+            .map(|(a, (action, child))| {
+                let j = child.index() * n + i;
+                Offer {
+                    action: *action,
+                    frequency: policy[a * n + i],
+                    played: w.values[j] / support,
+                    improved: w.best[j] / support,
+                }
+            })
+            .collect();
+        hands.push(Pair {
+            combo: h.combo,
+            support,
+            reach: weight,
+            offers,
+        });
+    }
+    Decision {
+        node,
+        card,
+        seat,
+        reach,
+        hands,
     }
 }
