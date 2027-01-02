@@ -12,6 +12,7 @@ mod felt;
 mod gallery;
 mod local;
 mod method;
+mod offer;
 mod open;
 mod resources;
 mod run;
@@ -273,25 +274,30 @@ impl Panel {
                     },
                 );
             }
-            let help = if !resources::fits(&d, p)
-                && !b.indexed
-                && b.storage_in(true, d.precision()) <= d.memory_mib << 20
-            {
-                "These ranges fit with shared weights. Select Resources and choose Shared weights to keep the same game."
-            } else if !resources::fits(&d, p)
-                && b.training_bytes(Precision::Small) <= d.memory_mib << 20
-            {
-                "This game fits with Small. It also rounds current turn and river probabilities. Choose Resources to switch."
+            let suggestion = offer::Offer::for_game(&d, b);
+            let help = if let Some(next) = &suggestion {
+                next.note
             } else if !resources::fits(&d, p) {
                 "Over your limit. Choose Resources to change the precision or memory allowance."
             } else if d.small_play {
                 "Small also rounds live turn and river strategies. It can be slower. Final prices use double precision. Leave room for the app."
             } else if b.indexed {
                 "Shared weights keep the folded players’ cards in the calculation. This saves space without rounding those weights. Leave room for the app."
+            } else if d.precision() == Precision::Double {
+                "Double keeps the current strategy, training history and prices in double precision. Leave extra room for the app."
             } else {
                 "Compact history rounds the stored training numbers. Final prices use double precision. Allow extra memory for the app."
             };
-            paragraph(ui, line(206., 81.), help, MUTED);
+            if let Some(next) = suggestion {
+                paragraph(ui, line(199., 43.), help, MUTED);
+                if button(ui, line(245., 34.), &next.button, None) || key(ui, Key::U) {
+                    next.apply(&mut snap.setup, p);
+                    ui.ctx().request_discard("Review the fitting memory choice");
+                    return;
+                }
+            } else {
+                paragraph(ui, line(206., 81.), help, MUTED);
+            }
             readout(ui, a, "flop budget", || {
                 format!(
                     "{}. {help}",
