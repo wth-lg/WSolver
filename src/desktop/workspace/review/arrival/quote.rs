@@ -14,6 +14,7 @@ pub(super) struct Preview {
 pub(super) fn prepare(
     start: &Start,
     ranges: [String; 2],
+    memory_mib: usize,
     stop: &AtomicBool,
 ) -> Result<Preview, String> {
     // The general range parser permits overrides. Require one explicit weight
@@ -40,7 +41,7 @@ pub(super) fn prepare(
         }
     }
     let [oop, ip] = ranges;
-    let draft = start.study(&oop, &ip, 128, stop)?;
+    let draft = start.study(&oop, &ip, memory_mib, stop)?;
     let s = draft.tree.spot();
     // Simple sizes would reintroduce betting on the turn and river.
     let mut menus = Menus::new(0, "50");
