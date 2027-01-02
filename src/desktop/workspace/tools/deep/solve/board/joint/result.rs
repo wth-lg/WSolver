@@ -1,4 +1,6 @@
 mod gap;
+mod history;
+pub(super) use history::Trace;
 mod path;
 mod practice;
 use super::*;
@@ -11,6 +13,7 @@ use wsolver::{
 
 pub(super) struct Answer {
     explaining: bool,
+    trace: history::Chart,
     tuning: Tuning,
     walk: Walk,
     drill: Option<practice::Drill>,
@@ -40,7 +43,7 @@ impl Answer {
     pub(super) fn solve(
         game: Game,
         tuning: Tuning,
-        progress: &AtomicU32,
+        progress: &Trace,
         stop: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let pool = ThreadPoolBuilder::new()
@@ -61,12 +64,13 @@ impl Answer {
         };
         let fit = p
             .train(opts, &pool, &stop, |s| {
-                progress.store(s.round + 1, Ordering::Relaxed)
+                progress.record(s, game.info.chips.pot)
             })?
             .ok_or("Stopped.")?;
         let reading = fit.read(0, None, &pool, &stop)?.ok_or("Stopped.")?;
         Ok(Self {
             explaining: false,
+            trace: progress.finish(),
             tuning,
             walk: Walk::new(stop, pool),
             drill: None,

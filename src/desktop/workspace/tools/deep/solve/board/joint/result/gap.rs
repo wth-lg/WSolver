@@ -2,6 +2,10 @@ use super::*;
 
 impl Answer {
     pub(in super::super) fn gap(&mut self, ui: &Ui, head: Rect, area: Rect) {
+        if self.trace.open {
+            self.trace.show(ui, head, area, self.tuning);
+            return;
+        }
         heading(
             ui,
             head.left_center(),
@@ -18,6 +22,18 @@ impl Answer {
         {
             self.explaining = false;
             ui.ctx().request_discard("Return to the same prices");
+            return;
+        }
+        if self.trace.available()
+            && (button(
+                ui,
+                rect(head.right() - 339., head.top(), 159., head.height()),
+                "Gap by round",
+                Some(MINT),
+            ) || key(ui, Key::G))
+        {
+            self.trace.open = true;
+            ui.ctx().request_discard("Review gap checks");
             return;
         }
         let ev = self.solution.evaluation();

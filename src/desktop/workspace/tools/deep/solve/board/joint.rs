@@ -13,7 +13,7 @@ pub(in crate::desktop::workspace::tools) use lesson::Lesson;
 mod river;
 use river::{Editor, River};
 mod result;
-use result::Answer;
+use result::{Answer, Trace};
 
 mod settings;
 use settings::Tuning;
@@ -47,7 +47,7 @@ pub(super) struct Session {
     tuning: Tuning,
     edit: Option<Tuning>,
     job: Job<Phase>,
-    progress: Arc<AtomicU32>,
+    progress: Arc<Trace>,
     result: Option<Result<Phase, String>>,
 }
 
@@ -114,7 +114,7 @@ impl Session {
             job,
             tuning: Tuning::new(budget.limits.threads),
             edit: None,
-            progress: Arc::new(AtomicU32::new(0)),
+            progress: Arc::new(Trace::default()),
             result: None,
         }
     }
@@ -198,7 +198,7 @@ impl Session {
                     };
                     let stop = self.stop.clone();
                     let progress = self.progress.clone();
-                    progress.store(1, Ordering::Relaxed);
+                    progress.done.store(1, Ordering::Relaxed);
                     self.job = Job::start(ui.ctx(), move || {
                         let a = Answer::solve(*game, tuning, &progress, stop)?;
                         Ok(Phase::Prices(Box::new(a)))
@@ -219,7 +219,7 @@ impl Session {
             }
             None => {
                 panel(ui, area);
-                let done = self.progress.load(Ordering::Relaxed);
+                let done = self.progress.done.load(Ordering::Relaxed);
                 let s = match done {
                     0 => "Checking private hands and earlier folds…".to_owned(),
                     1 => "Preparing all possible rivers…".to_owned(),
@@ -250,7 +250,13 @@ impl Session {
                     15.,
                     MUTED,
                 );
-                readout(ui, area, "joint prepare", || s.clone());
+                let mut speech = s;
+                if let Some((round, gap)) = self.progress.last() {
+                    let value = format!("Last check at round {round}    ·    Gap {gap:.5}% of pot");
+                    right(ui, pos2(bar.right(), at.y + 73.), &value, 15., TEXT);
+                    speech += &format!(". {value}.");
+                }
+                readout(ui, area, "joint prepare", || speech.clone());
             }
         }
         false
