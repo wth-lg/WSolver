@@ -145,7 +145,7 @@ impl StudyDraft {
         cancel: &AtomicBool,
         notify: impl Fn(&'static str, RakedProgress),
     ) -> Result<Comparison, String> {
-        let tree = self.setup.tree()?;
+        let tree = self.setup.study_tree()?;
         let mut spot = tree.spot().clone();
         let (rake, rule) = self.options.configure(&mut spot)?;
         spot.max_memory_mb = self
@@ -153,8 +153,13 @@ impl StudyDraft {
             .trim()
             .parse()
             .ok()
-            .filter(|n| (1..=1536).contains(n))
-            .ok_or("Choose a memory limit of 1 to 1,536 MiB.")?;
+            .filter(|n| (1..=wsolver::MAX_SOLVE_MIB).contains(n))
+            .ok_or_else(|| {
+                format!(
+                    "Choose a memory limit of 1 to {} MiB.",
+                    wsolver::MAX_SOLVE_MIB
+                )
+            })?;
         let method = self.method.schedule();
         let run = |phase, fee| -> Result<_, String> {
             if cancel.load(Ordering::Relaxed) {

@@ -46,6 +46,8 @@ impl StudyDraft {
         let mut field = |x: f32, y: f32, title, value: &mut String| {
             label(ui, pos2(x, y), title, 13., MUTED);
             changed |= fields::input(ui, rect(x, y + 12., half, 30.), title, value, false);
+            ui.ctx()
+                .accesskit_node_builder(ui.make_persistent_id(title), |node| node.set_label(title));
             if value.len() > 48 {
                 *value = String::new();
                 return Err(format!("{title} was cleared. Use at most 48 bytes."));

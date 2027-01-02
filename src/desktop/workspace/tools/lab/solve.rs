@@ -100,8 +100,13 @@ impl Draft {
             .trim()
             .parse()
             .ok()
-            .filter(|n| (1..=1536).contains(n))
-            .ok_or("Enter a memory limit of 1 to 1,536 MiB.")?;
+            .filter(|n| (1..=wsolver::MAX_SOLVE_MIB).contains(n))
+            .ok_or_else(|| {
+                format!(
+                    "Enter a memory limit of 1 to {} MiB.",
+                    wsolver::MAX_SOLVE_MIB
+                )
+            })?;
         Ok(s)
     }
 }
@@ -240,7 +245,9 @@ impl Job {
             } else {
                 "Study copy · line ignored"
             };
-            let tree = input.tree().map_err(|e| format!("Study not copied. {e}"))?;
+            let tree = input
+                .study_tree()
+                .map_err(|e| format!("Study not copied. {e}"))?;
             Draft::from_tree(source, tree.spot().clone(), &tree).map(Reply::Copy)
         })
     }

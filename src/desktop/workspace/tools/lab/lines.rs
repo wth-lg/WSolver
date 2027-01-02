@@ -61,7 +61,7 @@ impl Game {
             .limits
             .compact
             .map_or(Schedule::Stock.into(), |m| m.schedule());
-        let tree = setup.tree()?;
+        let tree = setup.study_tree()?;
         let current = tree.decision(&setup.line)?.index;
         let mut game = Self::new("Study draft", tree, method, setup.limits.isomorphism)?;
         game.current = current;
