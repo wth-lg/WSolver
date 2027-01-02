@@ -68,7 +68,7 @@ fn capacity(
 impl Draft {
     // Try the exact same ranges, game, horizon and worker count. A button
     // changes the displayed limits and always leaves starting the run to the user.
-    fn offer(&self) -> Option<(bool, Work, usize)> {
+    fn offer(&self, message: &mut String) -> Option<(bool, Work, usize)> {
         if self.local && self.work == Work::Timed {
             return None;
         }
@@ -77,7 +77,20 @@ impl Draft {
         next.work = Work::Timed;
         let (mut spot, nodes) = next.spot().ok()?;
         let plan = spot.quote().ok()?;
-        capacity(&spot, plan).ok()?;
+        if let Err(reason) = capacity(&spot, plan) {
+            *message = reason;
+            return None;
+        }
+        let mib = plan.total_bytes.div_ceil(1 << 20);
+        if plan.deals.worlds > wsolver::equity::omaha::deals::MAX_WORLDS
+            || plan.layout.work > 500_000_000
+        {
+            let pairs = plan.deals.worlds / plan.deals.estimate.runouts_per_pair;
+            *message = format!(
+                "{pairs} legal pairs · {mib} MiB total. Use 5 min with the local limit. Review before solving."
+            );
+            return Some((true, Work::Timed, mib));
+        }
         spot.work = self.work;
         spot.local_training_bytes = None;
         let old = spot.train_options();
@@ -94,11 +107,7 @@ impl Draft {
         } else {
             self.work
         };
-        (local != self.local || work != self.work).then_some((
-            local,
-            work,
-            plan.total_bytes.div_ceil(1 << 20),
-        ))
+        (local != self.local || work != self.work).then_some((local, work, mib))
     }
 
     fn warning(
@@ -109,7 +118,7 @@ impl Draft {
         mut message: String,
         error: &mut Option<String>,
     ) {
-        if let Some((local, work, mib)) = self.offer() {
+        if let Some((local, work, mib)) = self.offer(&mut message) {
             let option = match (local != self.local, work != self.work) {
                 (true, true) if work == Work::Timed => {
                     message = format!(
@@ -431,7 +440,7 @@ impl Draft {
             if linked {
                 "Use weights for hands that reached this flop. Only postflop play is solved. Separate hands with commas. Add :0.5 for half weight or leave it off for full weight."
             } else {
-                "Separate hands with commas, like QhQdJh3s:0.5, AsAh8c7c. Weights are above 0 through 1. On the flop, up to 639 pairs can play after removing shared cards."
+                "Separate hands with commas, like QhQdJh3s:0.5, AsAh8c7c. Weights run from just above 0 to 1. For larger games, try 5 min and the local limit."
             },
             MUTED,
         );
