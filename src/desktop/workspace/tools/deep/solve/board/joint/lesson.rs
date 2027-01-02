@@ -1,5 +1,6 @@
 use super::*;
 mod gallery;
+mod guide;
 use gallery::{Gallery, Pick};
 use wsolver::table::external::board::{BoardStudy, presets};
 
@@ -7,6 +8,7 @@ use wsolver::table::external::board::{BoardStudy, presets};
 pub(in crate::desktop::workspace::tools) struct Lesson {
     session: Option<Session>,
     gallery: Option<Gallery>,
+    guide: Option<guide::Study>,
     open: Option<reopen::Open>,
     saved: Option<local::Shelf>,
 }
@@ -16,6 +18,13 @@ impl Lesson {
         let ui = &mut ui.new_child(UiBuilder::new().id_salt("Turn lab").max_rect(body));
         let head = body.with_max_y(body.top() + 36.);
         let area = body.with_min_y(head.bottom() + gap);
+        if let Some(g) = &mut self.guide {
+            if g.show(ui, head, area) {
+                self.guide = None;
+                ui.ctx().request_discard("Back to the starting turns");
+            }
+            return;
+        }
         if let Some(session) = &mut self.session {
             if session.show(ui, head, area) {
                 self.session = None;
@@ -83,17 +92,20 @@ impl Lesson {
         }
         heading(ui, head.left_center(), "Turn lab", 21., TEXT);
         let note = "Same hand, two different pots. Should you check or bet?";
-        right(
+        if button(
             ui,
-            head.right_center(),
-            if head.width() > 1120. {
-                note
-            } else {
-                "Same hand. Two different pots."
-            },
-            16.,
-            MUTED,
-        );
+            rect(head.left() + 602., head.top(), 156., head.height()),
+            "Method guide",
+            None,
+        ) || key(ui, Key::G)
+        {
+            self.guide = Some(guide::Study::default());
+            ui.ctx().request_discard("Learn about the turn methods");
+            return;
+        }
+        if head.width() > 1240. {
+            right(ui, head.right_center(), note, 16., MUTED);
+        }
         let study = presets::heads_up().expect("known cards");
         let strip = area.with_max_y(area.top() + (area.height() * 0.36).min(199.));
         context(ui, strip, &study, note);
