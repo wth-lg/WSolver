@@ -1,3 +1,4 @@
+mod boards;
 mod cash;
 mod deck;
 mod deep;

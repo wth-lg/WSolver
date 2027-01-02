@@ -9,6 +9,7 @@ use std::sync::{
 use wsolver::table::turn::flop::{FlopStudy, Prepared};
 mod cards;
 mod felt;
+mod gallery;
 mod local;
 mod method;
 mod open;
@@ -35,6 +36,7 @@ pub(super) struct Panel {
 enum Open {
     Paste(open::Panel),
     Saved(local::Shelf),
+    Boards(gallery::Gallery),
 }
 struct Loading {
     stop: Arc<AtomicBool>,
@@ -76,6 +78,7 @@ impl Panel {
             let decision = match open {
                 Open::Paste(p) => p.show(ui, head, main),
                 Open::Saved(s) => s.show(ui, head, main),
+                Open::Boards(s) => s.show(ui, head, main),
             };
             if let Some(next) = decision {
                 self.open = None;
@@ -394,7 +397,17 @@ impl Panel {
                 if self.error.is_some() { CORAL } else { MUTED },
             );
             readout(ui, a, "flop cards", || format!("{note} {scope}. {info}"));
-            if button(ui, foot, "Check memory", Some(accent)) || key(ui, Key::C) {
+            if button(ui, foot.with_max_x(a.left() + 155.), "More boards", None) || key(ui, Key::B)
+            {
+                self.open = Some(Open::Boards(gallery::Gallery::new(self.large)));
+                ui.ctx().request_discard("Choose another flop");
+            } else if button(
+                ui,
+                foot.with_min_x(a.left() + 165.),
+                "Check memory",
+                Some(accent),
+            ) || key(ui, Key::C)
+            {
                 self.check(ui.ctx(), d);
                 ui.ctx().request_discard("Check the game");
             }
