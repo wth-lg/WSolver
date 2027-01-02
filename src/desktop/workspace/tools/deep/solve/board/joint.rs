@@ -11,8 +11,8 @@ mod budget;
 mod result;
 use result::Answer;
 
-const ROUNDS: u32 = 64;
-const LIMIT: usize = 1024 << 20;
+mod settings;
+use settings::Tuning;
 
 enum Phase {
     Setup(Box<Game>),
@@ -26,7 +26,6 @@ struct Info {
     hand: [Card; 2],
     menu: String,
     folded: usize,
-    workers: usize,
 }
 
 struct Game {
@@ -36,6 +35,8 @@ struct Game {
 
 pub(super) struct Session {
     stop: Arc<AtomicBool>,
+    tuning: Tuning,
+    edit: Option<Tuning>,
     job: Job<Phase>,
     progress: Arc<AtomicU32>,
     result: Option<Result<Phase, String>>,
@@ -71,7 +72,6 @@ impl Session {
                 hand,
                 menu: budget.sizes.summary(2),
                 folded: n - 2,
-                workers: budget.limits.threads,
             };
             let pool = ThreadPoolBuilder::new()
                 .num_threads(budget.limits.threads)
@@ -85,12 +85,27 @@ impl Session {
         Self {
             stop,
             job,
+            tuning: Tuning::new(budget.limits.threads),
+            edit: None,
             progress: Arc::new(AtomicU32::new(0)),
             result: None,
         }
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+        if let Some(draft) = &mut self.edit
+            && let Some(Ok(Phase::Setup(game))) = &self.result
+        {
+            if let Some(apply) = draft.show(ui, head, area, game.prepared.cost().bytes()) {
+                if apply {
+                    self.tuning = *draft;
+                }
+                self.edit = None;
+                ui.ctx().request_discard("Back to the turn and river");
+            }
+            return false;
+        }
+        let tuning = self.tuning;
         heading(ui, head.left_center(), "Turn + river", 20., TEXT);
         if button(
             ui,
@@ -109,20 +124,31 @@ impl Session {
             Some(Ok(Phase::Setup(game))) => {
                 game.preview(ui, area);
                 let slot = rect(head.right() - 341., head.top(), 173., head.height());
-                let fits = game.prepared.cost().bytes() <= LIMIT;
+                let fits = game.prepared.cost().bytes() <= tuning.bytes();
+                let settings = rect(slot.left() - 169., head.top(), 159., head.height());
                 let note = if fits {
-                    "DCFR+    ·    64 rounds    ·    1,024 MiB limit"
+                    format!(
+                        "{}    ·    {} rounds    ·    {} MiB",
+                        tuning.label(),
+                        tuning.rounds,
+                        tuning.mb
+                    )
                 } else {
-                    "Over 1,024 MiB. Try fewer sizes in Board options."
+                    format!("Over {} MiB. Raise the limit.", tuning.mb)
                 };
                 right(
                     ui,
-                    slot.left_center() - vec2(17., 0.),
-                    note,
+                    settings.left_center() - vec2(16., 0.),
+                    &note,
                     15.,
                     if fits { MUTED } else { GOLD },
                 );
-                readout(ui, head, "joint limit", || note.to_owned());
+                readout(ui, head, "joint limit", || note.clone());
+                if button(ui, settings, "Solve settings", None) || key(ui, Key::M) {
+                    self.edit = Some(tuning);
+                    ui.ctx().request_discard("Review solver settings");
+                    return false;
+                }
                 if fits && (button(ui, slot, "Solve both", Some(MINT)) || key(ui, Key::S)) {
                     let Some(Ok(Phase::Setup(game))) = self.result.take() else {
                         unreachable!()
@@ -131,13 +157,18 @@ impl Session {
                     let progress = self.progress.clone();
                     progress.store(1, Ordering::Relaxed);
                     self.job = Job::start(ui.ctx(), move || {
-                        let a = Answer::solve(*game, &progress, &stop)?;
+                        let a = Answer::solve(*game, tuning, &progress, &stop)?;
                         Ok(Phase::Prices(Box::new(a)))
                     });
                     ui.ctx().request_discard("Solve both streets");
                 }
             }
-            Some(Ok(Phase::Prices(a))) => a.show(ui, area),
+            Some(Ok(Phase::Prices(a))) => {
+                let note = format!("{}    ·    {} rounds", tuning.label(), tuning.rounds);
+                right(ui, head.right_center() - vec2(178., 0.), &note, 15., MUTED);
+                readout(ui, head, "used method", || note.clone());
+                a.show(ui, area)
+            }
             Some(Err(e)) => {
                 panel(ui, area);
                 paragraph(ui, area.shrink(26.), e, CORAL);
@@ -150,8 +181,10 @@ impl Session {
                     0 => "Checking private hands and earlier folds…".to_owned(),
                     1 => "Preparing all possible rivers…".to_owned(),
                     _ => format!(
-                        "Solving both streets    ·    {} of {ROUNDS} rounds",
-                        done - 1
+                        "{}    ·    {} of {} rounds",
+                        tuning.label(),
+                        done - 1,
+                        tuning.rounds
                     ),
                 };
                 let at = area.left_center() + vec2(34., -24.);
@@ -161,7 +194,7 @@ impl Session {
                 if done > 1 {
                     ui.painter().rect_filled(
                         bar.with_max_x(
-                            bar.left() + bar.width() * (done - 1) as f32 / ROUNDS as f32,
+                            bar.left() + bar.width() * (done - 1) as f32 / tuning.rounds as f32,
                         ),
                         5,
                         MINT,

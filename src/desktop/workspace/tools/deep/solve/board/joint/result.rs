@@ -1,7 +1,7 @@
 use super::*;
 use chop_solver::equity::combo_index;
 use wsolver::{
-    postflop::update::{Method, Schedule},
+    postflop::update::METHODS,
     table::turn::{Options, Price, Reading, Solution},
 };
 
@@ -33,20 +33,25 @@ fn rate(x: f64) -> String {
 impl Answer {
     pub(super) fn solve(
         game: Game,
+        tuning: Tuning,
         progress: &AtomicU32,
         stop: &AtomicBool,
     ) -> Result<Self, String> {
         let pool = ThreadPoolBuilder::new()
-            .num_threads(game.info.workers)
+            .num_threads(tuning.workers)
             .build()
             .map_err(|e| e.to_string())?;
-        let p = Arc::new(game.prepared.build(LIMIT, &pool, stop)?.ok_or("Stopped.")?);
+        let p = Arc::new(
+            game.prepared
+                .build(tuning.bytes(), &pool, stop)?
+                .ok_or("Stopped.")?,
+        );
         let opts = Options {
-            method: Method::Standard(Schedule::DcfrPlus),
-            rounds: ROUNDS,
+            method: METHODS[tuning.index].0,
+            rounds: tuning.rounds,
             check_every: 0,
             target: None,
-            bytes: LIMIT,
+            bytes: tuning.bytes(),
         };
         let fit = p
             .train(opts, &pool, stop, |s| {
