@@ -1,9 +1,10 @@
-use super::{Betting, Branch, Group, Index, Node, Offset, Prepared, Seat, Street, deals};
+use super::{
+    Betting, Branch, Group, Index, MAX_BYTES, Node, Offset, Prepared, Seat, Street, deals,
+};
 use crate::pot_limit::Kind;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_WORK: u64 = 500_000_000;
-const MAX_BYTES: usize = 512 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -168,7 +169,8 @@ fn layout(
 
 impl<'a> Prepared<'a> {
     /// Check the requested budgets before allocating. Hard ceilings are
-    /// 512 MiB and 500 million work units. Cancellation returns Ok(None).
+    /// [crate::MAX_SOLVE_MIB] MiB and 500 million work units. Cancellation
+    /// returns Ok(None).
     pub fn new(
         betting: &'a Betting,
         plan: &'a deals::Plan,
