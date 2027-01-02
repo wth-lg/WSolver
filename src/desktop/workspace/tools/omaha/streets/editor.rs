@@ -443,6 +443,19 @@ impl Draft {
             changed |=
                 fields::named_input(ui, rect(x, y + 48., col, 34.), title, title, value, false);
         }
+        let local = Spot::LOCAL_LIMIT;
+        for (i, name) in ["48 MiB", local].into_iter().enumerate() {
+            let b = if i == 0 {
+                rect(r.right() - 183., y + 92., 71., 32.)
+            } else {
+                rect(r.right() - 106., y + 92., 106., 32.)
+            };
+            if button(ui, b, name, (self.local == (i == 1)).then_some(BLUE)) {
+                self.local = i == 1;
+                changed = true;
+                ui.ctx().request_discard("Update the Omaha allowance");
+            }
+        }
         if first == 1 {
             label(ui, pos2(x, y + 108.), "Work cap", 14., TEXT);
             for (i, name) in ["200M", "500M"].into_iter().enumerate() {
@@ -452,29 +465,18 @@ impl Draft {
                     changed = true;
                 }
             }
-            right(
-                ui,
-                pos2(r.right(), y + 108.),
-                "128 nodes · 48 MiB training",
-                14.,
-                MUTED,
-            );
-            label(
-                ui,
-                pos2(x, y + 142.),
-                "Gap averages both players’ gains from best play, as % of pot.",
-                14.,
-                MUTED,
-            );
         } else {
             self.extended = false;
-            paragraph(
-                ui,
-                r.with_min_y(y + 98.),
-                "Gap is a share of the starting pot. The full round budget must fit 200 million work units, 128 betting nodes and 48 MiB for training.",
-                MUTED,
-            );
+            label(ui, pos2(x, y + 108.), "200M work  ·  128 nodes", 14., MUTED);
         }
+        let hint = if self.local {
+            "The local limit covers deals and training. Leave room for the app."
+        } else {
+            "Memory covers training. Deals can use another 32 MiB."
+        };
+        let bar = rect(x, y + 126., w, 26.);
+        label(ui, bar.left_center(), hint, 13., MUTED);
+        readout(ui, bar, "memory help", || hint.to_owned());
         changed
     }
 }

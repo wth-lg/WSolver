@@ -19,6 +19,7 @@ use wsolver::{
 
 pub(super) const NODES: usize = 128;
 const TARGET: f64 = 0.1;
+const LOCAL_BYTES: usize = wsolver::MAX_SOLVE_MIB << 20;
 const BYTES: usize = 48 << 20;
 const DEAL_BYTES: usize = 32 << 20;
 const PREP_WORK: u64 = 10_000_000;
@@ -47,6 +48,8 @@ pub(super) struct Spot {
     pub threads: usize,
     pub origin: Origin,
     pub extended: bool,
+    // The large local allowance reserves space for the retained deal plan.
+    pub local_training_bytes: Option<usize>,
     pub tournament: Option<Tournament>,
     pub blocked: [Vec<bool>; 2],
 }
@@ -86,6 +89,11 @@ fn round(oop: u8, ip: u8, raise: u8) -> Round {
 }
 
 impl Spot {
+    pub const LOCAL_LIMIT: &'static str = if usize::BITS >= 64 {
+        "8 GiB local"
+    } else {
+        "2 GiB local"
+    };
     pub fn new(start: Street) -> Self {
         let base = Game {
             start,
@@ -117,6 +125,7 @@ impl Spot {
                 opening: None,
                 origin: Origin::Demo,
                 extended: false,
+                local_training_bytes:None,
                 tournament: None,
                 blocked: Default::default(),
             },
@@ -139,6 +148,7 @@ impl Spot {
                 opening: None,
                 origin: Origin::Demo,
                 extended: false,
+                local_training_bytes:None,
                 tournament: None,
                 blocked: Default::default(),
             },
@@ -160,6 +170,7 @@ impl Spot {
                 opening: None,
                 origin: Origin::Demo,
                 extended: false,
+                local_training_bytes:None,
                 tournament: None,
                 blocked: Default::default(),
             },
@@ -223,12 +234,35 @@ impl Spot {
         }
     }
 
+    fn deal_bytes(&self) -> usize {
+        if self.local_training_bytes.is_some() {
+            LOCAL_BYTES
+        } else {
+            DEAL_BYTES
+        }
+    }
+
+    fn training_bytes(&self) -> usize {
+        self.local_training_bytes.unwrap_or(BYTES)
+    }
+
+    pub fn local_allowance(plan: deals::Estimate) -> Result<usize, String> {
+        LOCAL_BYTES
+            .checked_sub(plan.retained_bytes)
+            .ok_or_else(|| "The private deals exceed the local memory allowance.".into())
+    }
+
     pub fn check_budget(&self, plan: deals::Estimate, worlds: usize) -> Result<usize, String> {
-        if plan.build_bytes > DEAL_BYTES || plan.world_bound > deals::MAX_WORLDS {
-            return Err(
-                "Deals exceed 32 MiB or the runout limit. Use fewer hands or a later street."
-                    .into(),
-            );
+        if plan.world_bound > deals::MAX_WORLDS {
+            return Err("Too many possible deals. Use fewer hands or a later street.".into());
+        }
+        if plan.build_bytes > self.deal_bytes() {
+            return Err(if self.local_training_bytes.is_none() {
+                "Deals exceed 32 MiB. Choose the local memory limit or reduce the ranges."
+            } else {
+                "Deals exceed the local memory allowance. Use fewer hands."
+            }
+            .into());
         }
         // Even before indexing hands, a sweep visits each node and world for both seats.
         // The worker checks the full cost including cells, scratch and goal checks.
@@ -272,14 +306,14 @@ impl Spot {
             order: self.training.order,
             layout: self.limits(),
             cache: postflop::Limits {
-                max_bytes: BYTES,
+                max_bytes: self.training_bytes(),
                 max_work: PREP_WORK,
             },
             training: PrizeTrainOptions {
                 schedule: self.training.method.schedule(),
                 max_iterations: self.rounds,
                 target_gain: Some(PRIZE_TARGET),
-                max_bytes: BYTES,
+                max_bytes: self.training_bytes(),
                 max_work: TRAIN_WORK,
                 time_limit: None,
             },
@@ -313,7 +347,7 @@ impl Spot {
             self.hands.each_ref().map(String::as_str),
             deals::Options {
                 threads: self.threads,
-                max_bytes: DEAL_BYTES,
+                max_bytes: self.deal_bytes(),
             },
             cancel,
         )?
@@ -323,7 +357,7 @@ impl Spot {
     pub fn limits(&self) -> Limits {
         Limits {
             threads: self.threads,
-            max_bytes: BYTES,
+            max_bytes: self.training_bytes(),
             max_work: PREP_WORK,
         }
     }
@@ -334,7 +368,7 @@ impl Spot {
             max_iterations: self.rounds,
             target_pct: Some(self.target),
             max_work: self.work_limit(),
-            max_bytes: BYTES,
+            max_bytes: self.training_bytes(),
             time_limit: self.extended.then(|| std::time::Duration::from_secs(15)),
         }
     }

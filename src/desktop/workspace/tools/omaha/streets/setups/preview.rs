@@ -80,7 +80,12 @@ pub(super) fn details(ui: &mut Ui, origin: Pos2, entry: &Entry) {
     } else {
         "200M work cap"
     };
-    let sizes = format!("{work}   ·   Raises use the pot after calling.");
+    let details = if g.local {
+        super::super::spots::Spot::LOCAL_LIMIT
+    } else {
+        "Raises use the pot after calling."
+    };
+    let sizes = format!("{work}   ·   {details}");
     label(ui, at(0., 270.), &line, 15., TEXT);
     label(ui, at(0., 294.), &sizes, 14., MUTED);
     readout(ui, area(0., 34., 660., 276.), "settings", || {

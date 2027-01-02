@@ -26,6 +26,7 @@ pub(super) struct Draft {
     pub target: String,
     pub threads: String,
     pub extended: bool,
+    pub local: bool,
 }
 
 impl From<&Spot> for Draft {
@@ -46,6 +47,7 @@ impl From<&Spot> for Draft {
             target: spot.target.to_string(),
             threads: spot.threads.to_string(),
             extended: spot.extended,
+            local: spot.local_training_bytes.is_some(),
         }
     }
 }
@@ -301,6 +303,10 @@ impl Draft {
             tournament: None,
             blocked,
             extended: start == 1 && self.extended,
+            local_training_bytes: self
+                .local
+                .then(|| Spot::local_allowance(projection))
+                .transpose()?,
             title: if let Some(opening) = self.opening {
                 opening.title()
             } else if self.is_bet_menu() {
