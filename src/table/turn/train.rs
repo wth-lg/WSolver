@@ -115,6 +115,22 @@ pub(super) struct Tables<'a, H = f64> {
 
 pub(super) fn normalize(v: &mut [f64], n: usize) {
     let m = v.len() / n;
+    // A check versus one bet or a fold versus a call.
+    if m == 2 {
+        let (a, b) = v.split_at_mut(n);
+        for (left, right) in a.iter_mut().zip(b) {
+            let total = *left + *right;
+            if total > 0. {
+                *left /= total;
+                *right /= total;
+            } else {
+                *left = 0.5;
+                *right = 0.5;
+            }
+        }
+        return;
+    }
+
     for j in 0..n {
         let total = (0..m).map(|a| v[a * n + j]).sum::<f64>();
         for a in 0..m {
