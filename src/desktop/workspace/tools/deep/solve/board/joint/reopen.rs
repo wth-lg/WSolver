@@ -3,15 +3,15 @@ use wsolver::postflop::update::METHODS;
 use wsolver::table::turn::{RiverBets, TurnStudy};
 
 #[derive(Clone)]
-struct Setup {
-    data: TurnStudy,
+pub(super) struct Setup {
+    pub(super) data: TurnStudy,
     budget: Budget,
     tuning: Tuning,
     river: River,
 }
 
 impl Setup {
-    fn check(text: &str) -> Result<Self, String> {
+    pub(super) fn check(text: &str) -> Result<Self, String> {
         let data = TurnStudy::from_json(text.as_bytes())?;
         open::Input::check(&data.source.to_json()?)?;
         let budget = Budget::loaded(&data.source.rounds[1], 2)?;
@@ -55,7 +55,7 @@ impl Setup {
         })
     }
 
-    fn open(self, ctx: &Context) -> Session {
+    pub(super) fn open(self, ctx: &Context) -> Session {
         let data = self.data;
         Session::prepare(
             ctx,
@@ -204,7 +204,7 @@ impl Open {
 }
 
 impl Setup {
-    fn preview(&self, ui: &Ui, b: Rect) {
+    pub(super) fn preview(&self, ui: &Ui, b: Rect) {
         let s = &self.data.source;
         let w = ((b.width() - 68.) / 6.).min(74.);
         let h = w * 1.4;

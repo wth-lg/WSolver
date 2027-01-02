@@ -5,6 +5,7 @@ use wsolver::table::external::board::{BoardStudy, presets};
 pub(in crate::desktop::workspace::tools) struct Lesson {
     session: Option<Session>,
     open: Option<reopen::Open>,
+    saved: Option<local::Shelf>,
 }
 
 impl Lesson {
@@ -16,6 +17,13 @@ impl Lesson {
             if session.show(ui, head, area) {
                 self.session = None;
                 ui.ctx().request_discard("Return to examples");
+            }
+            return;
+        }
+        if let Some(shelf) = &mut self.saved {
+            if shelf.show(ui, head, area, &mut self.session) {
+                self.saved = None;
+                ui.ctx().request_discard("Return from saved turns");
             }
             return;
         }
@@ -35,6 +43,17 @@ impl Lesson {
         {
             self.open = Some(reopen::Open::default());
             ui.ctx().request_discard("Open turn setup");
+            return;
+        }
+        if button(
+            ui,
+            rect(head.left() + 289., head.top(), 150., head.height()),
+            "Saved turns",
+            None,
+        ) || key(ui, Key::L)
+        {
+            self.saved = Some(local::Shelf::default());
+            ui.ctx().request_discard("See saved turns");
             return;
         }
         heading(ui, head.left_center(), "Turn lab", 21., TEXT);

@@ -4,7 +4,7 @@ use wsolver::{
     table::turn::{RiverBets, TurnStudy},
 };
 impl Game {
-    fn document(&self, tuning: Tuning) -> Result<TurnStudy, String> {
+    pub(super) fn document(&self, tuning: Tuning) -> Result<TurnStudy, String> {
         let mut source = self.source.clone()?;
         source.rounds[1].levels = self.turn_sizes.levels(2);
         let river = match self.info.river {

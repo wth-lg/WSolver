@@ -134,7 +134,14 @@ impl Game {
         let point = |h| pos2(b.left(), b.top() + h);
         heading(ui, point(9.), "Training memory", 18., TEXT);
         right(ui, pos2(b.right(), point(9.).y), &total, 17., MINT);
-        self.copy(ui, rect(b.left() + 171., b.top() - 7., 124., 33.), tuning);
+        let save = rect(b.left() + 157., b.top() - 7., 70., 33.);
+        if button(ui, save, "Save", None) {
+            let text = self.document(tuning).and_then(|d| d.to_json());
+            self.save = Some(Box::new(local::Save::new(text)));
+            self.receipt = None;
+            ui.ctx().request_discard("Name the turn");
+        }
+        self.copy(ui, rect(save.right() + 8., save.top(), 105., 33.), tuning);
         let mut x = b.left();
         let mut speech = format!("Training memory {total}.");
         for (i, (name, bytes, tint)) in [
