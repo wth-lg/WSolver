@@ -54,6 +54,21 @@ pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &Prepared) -> boo
         &mut d.compact,
     );
     label_at(ui, 126., "Training memory limit");
+    let minimum = p.bytes(d.compact).div_ceil(1 << 20);
+    if (1..=16384).contains(&minimum) {
+        let action = row(118., 30.).with_min_x(a.right() - 161.);
+        if button(
+            ui,
+            action,
+            &format!("Use {minimum} MiB"),
+            (minimum == d.memory_mib).then_some(MINT),
+        ) || key(ui, Key::U)
+        {
+            d.memory_mib = minimum;
+            ui.ctx()
+                .request_discard("Set the minimum whole MiB allowance");
+        }
+    }
     buttons(
         ui,
         row(154., 40.),
@@ -81,10 +96,12 @@ pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &Prepared) -> boo
         ],
         &mut d.workers,
     );
-    let note = if !good {
-        "Over your limit. Choose a larger allowance or compact history. Keep enough memory free for the app and macOS."
+    let note = if !good && minimum > 16384 {
+        "This estimate exceeds the largest preset. Try compact history, fewer turns or a smaller bet menu."
+    } else if !good {
+        "Over your limit. Use the rounded estimate or choose a preset. Compact history needs less space. Allow extra room for the app and macOS."
     } else {
-        "Use fewer workers to leave your Mac responsive. Compact saves space on past rounds. Final prices always use double precision. Allow extra memory for the app."
+        "Use sets the smallest whole MiB limit that fits. This limit applies to training. Leave extra room for the app and macOS."
     };
     paragraph(ui, row(298., 105.), note, if good { MUTED } else { CORAL });
     readout(ui, a, "resource choices", || {
