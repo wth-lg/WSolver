@@ -133,6 +133,7 @@ pub struct Chance {
     hands: [Vec<Hand>; 2],
     folded: Folded,
     total: f64,
+    compatible: f64,
     fallback: [u16; 6],
 }
 
@@ -175,8 +176,8 @@ impl Chance {
         }
         let mut left = range(board, ranges[a])?;
         let mut right = range(board, ranges[b])?;
-        let folded = if ranges.len() == 2 {
-            Folded::None(board)
+        let (folded, fold_mass) = if ranges.len() == 2 {
+            (Folded::None(board), 1.)
         } else {
             // With fewer than four folds each legal deal (including
             // its river) has the same number of uniform completions.
@@ -190,10 +191,19 @@ impl Chance {
             let Some(four) = two()?.combine(&two()?, pool, stop)? else {
                 return Ok(None);
             };
+            let mass = four.compatible();
             let Some(r) = four.removal(stop)? else {
                 return Ok(None);
             };
-            Folded::Four(Box::new(r))
+            // Given disjoint real hands, each extra uniform seat can use
+            // any of the remaining pairs out of all pairs off the board.
+            let padding = (ranges.len()..6)
+                .map(|i| {
+                    let free = 48 - 2 * i;
+                    (free * (free - 1)) as f64 / (48. * 47.)
+                })
+                .product::<f64>();
+            (Folded::Four(Box::new(r)), mass / padding)
         };
         let mut total = 0.;
         for x in &mut left {
@@ -226,6 +236,7 @@ impl Chance {
             hands,
             folded,
             total,
+            compatible: (total * fold_mass).min(1.),
             fallback: [0; 6],
         }))
     }
@@ -270,6 +281,14 @@ impl Chance {
         };
         chance.fallback = fallback;
         Ok(Some(chance))
+    }
+
+    /// Probability that independent draws from the original seats'
+    /// ranges are disjoint after each seat filters out this board.
+    /// To compare different boards, also include each seat's mass
+    /// remaining after that filter.
+    pub fn compatible(&self) -> f64 {
+        self.compatible
     }
 
     pub fn board(&self) -> [Card; 4] {
