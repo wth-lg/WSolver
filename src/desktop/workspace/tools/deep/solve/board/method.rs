@@ -107,8 +107,17 @@ impl Budget {
         let method = self.current(live, stage);
         let title = self.describe(live, stage);
         let text = note(method);
-        let scope = if self.method.is_none() && live > 3 {
-            "Larger multiway tables use Linear CFR as a starting point. The comparison did not cover four or more live players."
+        let scope = if self.method.is_none()
+            && live == 4
+            && stage == 5
+            && self.checked_four
+            && self.counts(live).0 == 128
+        {
+            "Four players checked twice. At 128 batches, Half prediction left less room to improve on most test boards. Other games can favor a different method."
+        } else if self.method.is_none() && live == 4 && stage == 5 {
+            "Linear CFR is the starting point here. With four players, Auto uses Half prediction only at 128 batches after two rounds of checks at a table of four or six."
+        } else if self.method.is_none() && live > 3 {
+            "Linear CFR is the starting point for this many players. Try another method to see how the result changes."
         } else if self.method.is_none() && live == 3 && stage > 3 {
             "With three players, longer tests favored Linear CFR on the turn and Half prediction on the river. Shorter studies use PDCFR+. Other boards can favor a different method."
         } else if self.method.is_none() && live == 2 && stage == 4 {

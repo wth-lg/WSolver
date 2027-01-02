@@ -11,6 +11,7 @@ pub(super) struct Budget {
     pub method: Option<Algorithm>,
     pub choosing: bool,
     pub called_flop: bool,
+    pub checked_four: bool,
     pub sizing: bool,
     pub sizes: sizes::Menu,
     pub resources: bool,
@@ -67,6 +68,9 @@ impl Budget {
             (4, 3) if self.counts(live).0 >= 256 => Rule::Linear.into(),
             (5, 3) if self.counts(live).0 >= 256 => Algorithm::Predictive(Predictive::Half),
             (4 | 5, 3) => Algorithm::Predictive(Predictive::PdcfrPlus),
+            (5, 4) if self.checked_four && self.counts(live).0 == 128 => {
+                Algorithm::Predictive(Predictive::Half)
+            }
             _ => Rule::Linear.into(),
         })
     }
