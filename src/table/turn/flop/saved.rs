@@ -64,6 +64,12 @@ impl FlopStudy {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.opening().map(|_| ())
+    }
+
+    /// Replay the public line and return the first two seats in action order,
+    /// payments and remaining stacks. This does not fit any private ranges.
+    pub fn opening(&self) -> Result<([usize; 2], crate::table::turn::Chips), String> {
         self.options(1)?;
         let s = &self.source;
         if s.board.len() != 3 || s.rounds.len() != 1 || !s.rounds[0].moves.is_empty() {
@@ -91,7 +97,7 @@ impl FlopStudy {
         }
         .for_pair(g.stacks.len(), seats)?;
         tree(chips, &menus)?;
-        Ok(())
+        Ok((seats, chips))
     }
 
     pub fn to_json(&self) -> Result<String, String> {
