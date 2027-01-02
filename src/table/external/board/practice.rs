@@ -41,10 +41,17 @@ impl Analysis {
         seed: u64,
         include: impl Fn(usize) -> bool,
     ) -> Result<Exercise, &'static str> {
+        self.full_exercise(seed, include)
+    }
+    pub(super) fn full_exercise<const N: usize>(
+        &self,
+        seed: u64,
+        include: impl Fn(usize) -> bool,
+    ) -> Result<Exercise<N>, &'static str> {
         if !self.range.complete() {
             return Err("Choose a full report before practicing exact prices.");
         }
-        let ids = self.practice_matching(seed, include)?;
+        let ids = self.select::<N>(seed, include)?;
         let questions = ids.map(|hand| {
             let value = self.hand(hand).unwrap();
             Question {
@@ -187,6 +194,10 @@ impl Fit {
 }
 
 impl Question {
+    pub fn complete(&self) -> bool {
+        self.samples[0].as_ref().is_some_and(Reading::complete)
+    }
+
     /// Prefer an alternative that clearly wins twice, then a close
     /// pairing, then the narrowest consistent advantage. This
     /// teaching rule only compares deals within a fixed strategy.
