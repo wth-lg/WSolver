@@ -106,9 +106,8 @@ impl Session {
             return false;
         }
         if let Some(Ok(Phase::Prices(answer))) = &mut self.result
-            && answer.explaining
+            && answer.navigate(ui, head, area)
         {
-            answer.gap(ui, head, area);
             return false;
         }
         let tuning = self.tuning;
@@ -163,7 +162,7 @@ impl Session {
                     let progress = self.progress.clone();
                     progress.store(1, Ordering::Relaxed);
                     self.job = Job::start(ui.ctx(), move || {
-                        let a = Answer::solve(*game, tuning, &progress, &stop)?;
+                        let a = Answer::solve(*game, tuning, &progress, stop)?;
                         Ok(Phase::Prices(Box::new(a)))
                     });
                     ui.ctx().request_discard("Solve both streets");
