@@ -105,6 +105,7 @@ impl Budget {
         dealt: usize,
     ) -> Option<bool> {
         let full = stage == 5 && dealt == 2;
+        let endings = if stage == 3 { 1176 } else { 48 };
         if self.choosing {
             self.select(ui, head, area, live, stage);
             return None;
@@ -186,6 +187,8 @@ impl Budget {
             }
             let text = if full {
                 format!("{n} batches    ·    Full river")
+            } else if dealt == 2 {
+                format!("{n} batches    ·    Full pricing")
             } else {
                 format!("{n} batches    ·    {price} pricing draws")
             };
@@ -215,6 +218,8 @@ impl Budget {
         let (n, price) = self.counts(live);
         let detail = if full {
             format!("{n} batches    ·    All legal hand pairs in each batch")
+        } else if dealt == 2 {
+            format!("{n} batches of 16    ·    Prices cover all {endings} finishes")
         } else {
             format!("{live} live    ·    {n} batches of 16    ·    {price} new pricing draws")
         };
@@ -225,6 +230,8 @@ impl Budget {
         );
         let eval = if full {
             "Only two players were dealt in. Once you choose the river, every move can be priced against the full opposing range. More batches can still change the strategy."
+        } else if dealt == 2 {
+            "Training uses a sample of possible cards. Pricing then covers every legal hand and board finish for the trained strategy. A longer study can still change the result."
         } else {
             "After training, the solver holds those responses fixed and prices each move on new deals. A preview can put close moves in the wrong order."
         };
