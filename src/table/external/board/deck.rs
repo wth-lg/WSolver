@@ -21,6 +21,44 @@ pub struct Draw {
 }
 
 impl Board {
+    /// Public finishes before private card removal. With no betting on
+    /// later streets, both orders of a turn and river give the same
+    /// showdown. Count each legal combination once, then weight by
+    /// compatible hand mass. Do not use this for a turn betting tree.
+    pub fn checkdowns(&self) -> Vec<[Card; 5]> {
+        let known = &self.cards;
+        let mut board = [0; 5];
+        board[..known.len()].copy_from_slice(known);
+        let mut runouts = Vec::new();
+        match known.len() {
+            3 => {
+                for a in 0..52 {
+                    if known.contains(&a) {
+                        continue;
+                    }
+                    for b in 0..a {
+                        if known.contains(&b) {
+                            continue;
+                        }
+                        board[3] = a;
+                        board[4] = b;
+                        runouts.push(board);
+                    }
+                }
+            }
+            4 => {
+                for r in 0..52 {
+                    if !known.contains(&r) {
+                        board[4] = r;
+                        runouts.push(board);
+                    }
+                }
+            }
+            _ => runouts.push(board),
+        }
+        runouts
+    }
+
     /// Every legal private pair is integrated by one traversal.
     /// Earlier folds still leave unknown cards, even heads up.
     pub fn exact_river(&self) -> bool {
@@ -74,6 +112,17 @@ impl Deck<'_> {
 }
 
 impl Draw {
+    pub(super) fn duel(pair: [usize; 2], cards: [Card; 5]) -> Self {
+        debug_assert!(pair == [0, 1] || pair == [1, 0]);
+        Self {
+            pair,
+            cards,
+            hands: [[0; 2]; MAX_SEATS],
+            seats: 2,
+            weight: 1.,
+        }
+    }
+
     pub fn pair(&self) -> [usize; 2] {
         self.pair
     }
