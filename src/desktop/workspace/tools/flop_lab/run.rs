@@ -11,6 +11,7 @@ use wsolver::table::turn::{Progress, Reading, flop::Solution};
 #[derive(Default)]
 pub(super) struct Solve {
     long: Option<u32>,
+    pick_method: bool,
     walk: Option<walk::Walk>,
     accuracy: bool,
     grid: Option<JointGrid>,
@@ -129,6 +130,16 @@ impl Solve {
     pub(super) fn practice_hand(&self) -> Option<[u8; 2]> {
         self.drill.as_ref().map(|v| v.hand())
     }
+    pub(super) fn method(&mut self, ui: &mut Ui, a: Rect, d: &mut FlopStudy) -> bool {
+        if !self.pick_method {
+            return false;
+        }
+        if method::show(ui, a, d) {
+            self.pick_method = false;
+            ui.ctx().request_discard("Return from method choice");
+        }
+        true
+    }
     pub(super) fn settings(
         &mut self,
         ui: &mut Ui,
@@ -164,11 +175,19 @@ impl Solve {
         if let Some(e) = &self.error {
             paragraph(ui, row(88., 40.), e, CORAL);
         } else {
-            label(
+            let name = method::name(d.options(p.start().chips().pot).unwrap().method);
+            let select = format!("Method   ·   {name}");
+            if button(ui, row(88., 38.).with_max_x(a.left() + 177.), &select, None)
+                || key(ui, Key::M)
+            {
+                self.pick_method = true;
+                ui.ctx().request_discard("Choose a method");
+            }
+            crate::desktop::paint::right(
                 ui,
-                row(83., 27.).left_center(),
+                row(83., 27.).right_center(),
                 format!(
-                    "DCFR+  ·  {}  ·  {} history",
+                    "{}  ·  {} history",
                     resources::workers(&d),
                     resources::precision(&d)
                 ),
@@ -295,7 +314,8 @@ impl Solve {
         };
         heading(ui, row(0., 27.).left_center(), title, 22., TEXT);
         let caption = format!(
-            "DCFR+    ·    {} rounds    ·    {:.1} s",
+            "{}    ·    {} rounds    ·    {:.1} s",
+            method::name(s.method()),
             s.rounds(),
             out.seconds
         );
