@@ -44,20 +44,22 @@ impl Info {
             || "The river is still hidden".to_string(),
             |r| format!("{} bb left to play", r.left()),
         );
-        heading(ui, pos2(x, b.center().y - 7.), &pot, 23., TEXT);
-        label(ui, pos2(x, b.center().y + 25.), &note, 16., MINT);
+        let later = self.river.label();
+        heading(ui, pos2(x, b.center().y - 29.), &pot, 23., TEXT);
+        label(ui, pos2(x, b.center().y + 2.), &note, 16., MINT);
+        label(ui, pos2(x, b.center().y + 31.), later, 15., TEXT);
         readout(ui, area, "both cards", || {
             let mut cards = self.board.to_vec();
             cards.extend(river);
             format!(
-                "{street} {}. {note}. Your hand {}. {pot}.",
+                "{street} {}. {note}. Your hand {}. {pot}. {later}.",
                 card_names(&cards),
                 card_names(&self.hand)
             )
         });
     }
 
-    fn payments(&self, ui: &Ui, area: Rect) {
+    fn payments(&self, ui: &Ui, area: Rect) -> bool {
         panel(ui, area);
         let b = area.shrink(21.);
         let y = |h| b.top() + h;
@@ -91,20 +93,27 @@ impl Info {
             )
         };
         label(ui, pos2(x, y(170.)), &note, 15., MUTED);
-        let sizes = format!("Both streets   ·   {}", self.menu);
+        let sizes = format!("Turn   ·   {}", self.menu);
         paragraph(ui, b.with_min_y(y(199.)), &sizes, TEXT);
         readout(ui, area, "joint stacks", || {
             format!("{speech}{note}. {sizes}.")
         });
+        button(
+            ui,
+            rect(b.right() - 135., b.top() - 7., 135., 33.),
+            "River bets",
+            None,
+        )
     }
 }
 
 impl Game {
-    pub(super) fn preview(&self, ui: &Ui, area: Rect) {
+    pub(super) fn preview(&self, ui: &Ui, area: Rect) -> bool {
         let top = area.with_max_y(area.top() + (area.height() * 0.32).clamp(142., 192.));
         self.info.top(ui, top, None);
         let body = area.with_min_y(top.bottom() + 14.);
-        self.info
+        let edit = self
+            .info
             .payments(ui, body.with_max_x(body.center().x - 7.));
         let panel_rect = body.with_min_x(body.center().x + 7.);
         panel(ui, panel_rect);
@@ -118,10 +127,12 @@ impl Game {
         let mut speech = format!("Training memory {total}.");
         for (i, (name, bytes, tint)) in [
             ("River probabilities", cost.matrices, MINT),
+            ("Showdown cache", cost.checkdown, rgb(195, 164, 248)),
             ("Calculations", cost.traversal, rgb(137, 176, 248)),
             ("Strategies", cost.strategies, GOLD),
         ]
         .into_iter()
+        .filter(|(label, bytes, _)| *label != "Showdown cache" || *bytes != 0)
         .enumerate()
         {
             let w = b.width() * bytes as f32 / cost.bytes() as f32;
@@ -130,7 +141,7 @@ impl Game {
                     .rect_filled(rect(x, point(39.).y, w, 9.), 0, tint);
             }
             x += w;
-            let y = point(76. + 32. * i as f32).y;
+            let y = point(70. + if cost.checkdown > 0 { 25. } else { 32. } * i as f32).y;
             ui.painter().circle_filled(pos2(b.left() + 5., y), 4., tint);
             label(ui, pos2(b.left() + 19., y), name, 15., TEXT);
             let value = mib(bytes);
@@ -148,5 +159,6 @@ impl Game {
         readout(ui, panel_rect, "joint memory", || {
             format!("{speech} {detail}. {note}")
         });
+        edit
     }
 }

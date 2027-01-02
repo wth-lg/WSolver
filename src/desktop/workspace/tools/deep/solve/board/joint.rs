@@ -8,6 +8,8 @@ use std::sync::{
 use wsolver::table::turn::{Chips, Prepared};
 
 mod budget;
+mod river;
+use river::{Editor, River};
 mod result;
 use result::Answer;
 
@@ -26,12 +28,15 @@ struct Info {
     board: [Card; 4],
     hand: [Card; 2],
     menu: String,
+    river: River,
     folded: usize,
 }
 
 struct Game {
     info: Info,
     prepared: Prepared,
+    turn_sizes: sizes::Menu,
+    editor: Option<Editor>,
 }
 
 pub(super) struct Session {
@@ -72,6 +77,7 @@ impl Session {
                 board: board.cards().try_into().unwrap(),
                 hand,
                 menu: budget.sizes.summary(2),
+                river: River::Same,
                 folded: n - 2,
             };
             let pool = ThreadPoolBuilder::new()
@@ -81,7 +87,12 @@ impl Session {
             let prepared = turn
                 .prepare(budget.sizes.levels(2), &pool, &cancel)?
                 .ok_or("Study stopped.")?;
-            Ok(Phase::Setup(Box::new(Game { info, prepared })))
+            Ok(Phase::Setup(Box::new(Game {
+                info,
+                prepared,
+                turn_sizes: budget.sizes,
+                editor: None,
+            })))
         });
         Self {
             stop,
@@ -94,6 +105,12 @@ impl Session {
     }
 
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+        if let Some(Ok(Phase::Setup(game))) = &mut self.result
+            && game.editor.is_some()
+        {
+            game.river_editor(ui, head, area);
+            return false;
+        }
         if let Some(draft) = &mut self.edit
             && let Some(Ok(Phase::Setup(game))) = &self.result
         {
@@ -128,7 +145,11 @@ impl Session {
 
         match &mut self.result {
             Some(Ok(Phase::Setup(game))) => {
-                game.preview(ui, area);
+                if game.preview(ui, area) || key(ui, Key::R) {
+                    game.editor = Some(Editor::default());
+                    ui.ctx().request_discard("Review river bets");
+                    return false;
+                }
                 let slot = rect(head.right() - 341., head.top(), 173., head.height());
                 let fits = game.prepared.cost().bytes() <= tuning.bytes();
                 let settings = rect(slot.left() - 169., head.top(), 159., head.height());
