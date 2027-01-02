@@ -1,5 +1,5 @@
 use super::{
-    model::{Compact, Setup, Study, schedule_name},
+    model::{Compact, Failure, Setup, Study, schedule_name},
     paint::*,
 };
 use eframe::egui::*;
@@ -29,7 +29,7 @@ pub(super) enum Run {
 
 pub(super) struct Job {
     pub started: Instant,
-    pub rx: Receiver<Result<Study, String>>,
+    pub rx: Receiver<Result<Study, Failure>>,
     guarded: bool,
     pub(super) wide_mib: Option<usize>,
     cancel: Arc<AtomicBool>,
@@ -82,11 +82,13 @@ impl Job {
                 };
                 match run {
                     #[cfg(target_os = "macos")]
-                    Run::Wide(approved) => approved.solve(&input.line, &cancel, notify),
+                    Run::Wide(approved) => approved
+                        .solve(&input.line, &cancel, notify)
+                        .map_err(Failure::from),
                     _ => input.run_compact(guarded, &cancel, notify),
                 }
             } else {
-                input.solve()
+                input.solve().map_err(Failure::from)
             };
             let _ = tx.send(result);
             ctx.request_repaint();

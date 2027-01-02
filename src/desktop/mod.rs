@@ -52,7 +52,7 @@ enum State {
         input: Box<Setup>,
         job: running::Job,
     },
-    Failed(String),
+    Failed(model::Failure),
     Ready(Box<Session>),
 }
 
@@ -123,7 +123,7 @@ impl Desk {
     fn launch_solve(&mut self, ctx: &Context, focus: Option<Focus>, run: running::Run) {
         self.release_live();
         if let Err(message) = self.setup.check_size() {
-            self.state = State::Failed(message);
+            self.state = State::Failed(message.into());
             return;
         }
         let input = Box::new(self.setup.clone());
@@ -161,18 +161,31 @@ impl Desk {
                 return;
             }
             Err(TryRecvError::Disconnected) => {
-                Err("The solver stopped unexpectedly. Try a smaller range.".into())
+                Err("The solver stopped unexpectedly. Try a smaller range."
+                    .to_string()
+                    .into())
             }
             Ok(result) => result,
         };
         self.state = if job.cancelled() || **input != self.setup {
             State::Editing
         } else {
-            match result.and_then(|study| Session::from_solve(study, *focus, &input.line)) {
+            match result.and_then(|study| {
+                Session::from_solve(study, *focus, &input.line).map_err(model::Failure::from)
+            }) {
                 Ok(session) => State::Ready(Box::new(session)),
                 Err(error) => State::Failed(error),
             }
         };
+    }
+
+    fn draining(&self, ui: &Ui) -> bool {
+        self.report.is_some()
+            || self.retiring.is_some()
+            || ui.data(|data| {
+                data.get_temp::<std::sync::Weak<()>>(Id::unique("What if worker"))
+                    .is_some_and(|job| job.strong_count() > 0)
+            })
     }
 
     fn controls(&mut self, ui: &mut Ui, body: Rect, focused: bool) {
@@ -225,12 +238,7 @@ impl Desk {
         }
         let applied = sizing::show(ui.ctx(), &mut self.sizing, &mut self.setup);
         // A dismissed What if? or Check method can still be finishing a pass.
-        let draining = self.report.is_some()
-            || self.retiring.is_some()
-            || ui.data(|data| {
-                data.get_temp::<std::sync::Weak<()>>(Id::unique("What if worker"))
-                    .is_some_and(|job| job.strong_count() > 0)
-            });
+        let draining = self.draining(ui);
         let blocked = if self.live.is_some() {
             Some("Use Refine live to continue or end training. Applying changes releases it.")
         } else if busy || draining {
@@ -371,7 +379,8 @@ impl Desk {
             );
         }
         // A budget refusal leaves the decision reachable after changing limits.
-        let restart = matches!(&self.state, State::Failed(e) if e == model::LINE_UNAVAILABLE);
+        let restart =
+            matches!(&self.state, State::Failed(e) if e.message == model::LINE_UNAVAILABLE);
         if busy {
             ui.painter().text(
                 solve.center(),
@@ -460,7 +469,7 @@ impl Desk {
                 }
                 return;
             }
-            State::Failed(e) => ("Check your spot", e.clone(), CORAL),
+            State::Failed(e) => ("Check your spot", e.message.clone(), CORAL),
             State::Editing => match draft::show(ui, main, &self.setup) {
                 Ok(check) => {
                     if check {
@@ -503,24 +512,59 @@ impl Desk {
                 || (body.starts_with("tree exceeds the ")
                     && body.contains("MiB budget or node limit")))
         {
-            let tip = "Check how much memory this game needs. If it fits within 8 GiB, you can raise the limit without changing the cards or bets.";
-            paragraph(ui, rect(p.x, p.y + 98., 430., 66.), tip, TEXT);
+            let retry = match &self.state {
+                State::Failed(problem) if self.live.is_none() && !self.draining(ui) => {
+                    problem.retry_mib
+                }
+                _ => None,
+            };
+            let tip = if retry.is_some() {
+                "You can run this spot as entered. This updates the memory limit in Solve settings. Leave room for the app and macOS."
+            } else {
+                "Check how much memory this game needs. If it fits within 8 GiB, you can raise the limit without changing the cards or bets."
+            };
+            paragraph(ui, rect(p.x, p.y + 94., 430., 70.), tip, TEXT);
             readout(ui, rect(p.x, p.y, 430., 164.), "memory review", || {
                 format!("{title}. {body} {tip}")
             });
-            let open = rect(p.x, p.y + 178., 194., 40.);
+            let open = rect(p.x, p.y + 168., 204., 40.);
             if button(ui, open, "Open solve settings", None) {
                 self.limits.open(self.setup.limits);
             }
             if button(
                 ui,
-                open.translate(vec2(206., 0.)),
+                open.translate(vec2(216., 0.)),
                 "Check memory",
-                Some(MINT),
+                retry.is_none().then_some(MINT),
             ) {
                 self.limits.check_memory(self.setup.limits);
                 ui.ctx()
                     .request_discard("Check this spot's memory requirement");
+            }
+            if let Some(mib) = retry
+                && button(
+                    ui,
+                    rect(p.x, p.y + 220., 420., 44.),
+                    &format!("Use {mib} MiB & solve"),
+                    Some(MINT),
+                )
+                && !ui.input(|i| {
+                    i.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            Event::Key {
+                                key: Key::Enter | Key::Space,
+                                repeat: true,
+                                ..
+                            }
+                        )
+                    })
+                })
+            {
+                self.setup.limits.max_memory_mb = mib;
+                self.solve(ui.ctx(), None);
+                ui.ctx()
+                    .request_discard("Solve within the approved memory limit");
             }
             return;
         }
