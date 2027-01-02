@@ -34,10 +34,35 @@ impl Deal {
         pool: &ThreadPool,
         stop: &AtomicBool,
     ) -> Result<Option<Game>, &'static str> {
+        self.assemble(chips, sizes, turns, (bytes, false), pool, stop)
+    }
+
+    /// Accept a game whose compact training arrays fit the budget.
+    pub fn build_compact(
+        &self,
+        chips: Chips,
+        sizes: &Sizes,
+        turns: &[Card],
+        bytes: usize,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Game>, &'static str> {
+        self.assemble(chips, sizes, turns, (bytes, true), pool, stop)
+    }
+
+    fn assemble(
+        &self,
+        chips: Chips,
+        sizes: &Sizes,
+        turns: &[Card],
+        (bytes, compact): (usize, bool),
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Game>, &'static str> {
         let Some(layout) = self.budget(chips, sizes, turns, pool, stop)? else {
             return Ok(None);
         };
-        if layout.bytes() > bytes {
+        if layout.required(compact) > bytes {
             return Err("Choose fewer bets or turn cards, or raise the flop memory limit.");
         }
         let mut end = layout.opening;

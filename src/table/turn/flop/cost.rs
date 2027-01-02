@@ -22,6 +22,19 @@ pub struct Budget {
 }
 
 impl Budget {
+    /// Store just regret and cumulative reach-weighted strategy in
+    /// 32-bit cells. Use build_compact and train_compact with this limit.
+    pub fn compact_bytes(&self) -> usize {
+        self.bytes()
+            .saturating_sub(2 * self.cells * size_of::<f32>())
+    }
+    pub(super) fn required(&self, compact: bool) -> usize {
+        if compact {
+            self.compact_bytes()
+        } else {
+            self.bytes()
+        }
+    }
     pub fn bytes(&self) -> usize {
         self.matrices + self.folds + self.ranks + self.traversal + self.strategies
     }

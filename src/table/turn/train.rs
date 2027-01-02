@@ -81,10 +81,36 @@ impl Rule {
     }
 }
 
-pub(super) struct Tables<'a> {
+/// Arithmetic stays in f64. Only the two tables that carry history
+/// between rounds may round a value on write.
+pub(super) trait History: Copy + Default + Send + Sync + Into<f64> {
+    const COMPACT: bool;
+    fn store(x: f64) -> Self;
+    fn expand(src: &[Self], dst: &mut [f64]) {
+        for (&s, d) in src.iter().zip(dst) {
+            *d = s.into();
+        }
+    }
+}
+impl History for f64 {
+    const COMPACT: bool = false;
+    fn store(x: f64) -> Self {
+        x
+    }
+    fn expand(src: &[Self], dst: &mut [f64]) {
+        dst.copy_from_slice(src)
+    }
+}
+impl History for f32 {
+    const COMPACT: bool = true;
+    fn store(x: f64) -> Self {
+        x as f32
+    }
+}
+pub(super) struct Tables<'a, H = f64> {
     pub policy: &'a mut [f64],
-    pub regret: &'a mut [f64],
-    pub sum: &'a mut [f64],
+    pub regret: &'a mut [H],
+    pub sum: &'a mut [H],
 }
 
 pub(super) fn normalize(v: &mut [f64], n: usize) {
@@ -102,7 +128,7 @@ pub(super) fn normalize(v: &mut [f64], n: usize) {
     }
 }
 
-impl Tables<'_> {
+impl<H: History> Tables<'_, H> {
     pub(super) fn step(
         self,
         rows: &[Option<Choice>],
@@ -128,9 +154,9 @@ impl Tables<'_> {
                     let i = a * n + h;
                     // Average the behavior that was actually played. The
                     // prediction can overwrite the policy once that is done.
-                    sum[i] = rule.average * sum[i] + own[h] * policy[i];
+                    sum[i] = H::store(rule.average * sum[i].into() + own[h] * policy[i]);
                     let delta = actions[i] - value[h];
-                    let old = regret[i];
+                    let old: f64 = regret[i].into();
                     let next = match rule.regret {
                         Regret::Clipped(k) => (k * old + delta).max(0.),
                         Regret::Signed { positive, negative } => {
@@ -138,7 +164,7 @@ impl Tables<'_> {
                             k * old + delta
                         }
                     };
-                    regret[i] = next;
+                    regret[i] = H::store(next);
                     policy[i] = match rule.predict {
                         Some(f) => (f.next * next + f.lambda * delta).max(0.),
                         None => next.max(0.),
@@ -188,8 +214,8 @@ impl Plan {
         self.cost().bytes()
     }
 
-    pub(super) fn average(&self, src: &[f64], dst: &mut [f64]) {
-        dst.copy_from_slice(src);
+    pub(super) fn average<H: History>(&self, src: &[H], dst: &mut [f64]) {
+        H::expand(src, dst);
         for r in self.rows.iter().flatten() {
             let n = self.cards.chance.hands[r.side].len();
             if r.river() {
@@ -223,7 +249,7 @@ impl Plan {
         }
         let mut e = Engine::new(Arc::clone(self), self.sweep_bytes())?;
         let mut policy = self.uniform();
-        let mut regret = vec![0.; self.cells()];
+        let mut regret = vec![0_f64; self.cells()];
         let mut sum = vec![0.; self.cells()];
         let mut average = vec![0.; self.cells()];
         for round in 1..=opts.rounds {
