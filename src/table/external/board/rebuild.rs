@@ -86,18 +86,7 @@ impl BoardStudy {
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        self.validate()?;
-        if reply.game() != &self.preflop.game
-            || reply
-                .fixed()
-                .steps()
-                .iter()
-                .map(|s| s.action)
-                .ne(self.preflop.line.iter().copied())
-        {
-            return Err("Solve the saved preflop decision first.".into());
-        }
-        let line = reply.to_flop(&[self.close])?;
+        let line = self.start_line(reply)?;
         let mut rebuilt = Vec::<Rebuilt>::new();
         for (i, r) in self.rounds.iter().enumerate() {
             if stop.load(Ordering::Relaxed) {
@@ -133,5 +122,55 @@ impl BoardStudy {
             });
         }
         Ok((!stop.load(Ordering::Relaxed)).then_some(rebuilt))
+    }
+
+    fn start_line(&self, reply: &Profile) -> Result<super::Line, String> {
+        self.validate()?;
+        if reply.game() != &self.preflop.game
+            || reply
+                .fixed()
+                .steps()
+                .iter()
+                .map(|s| s.action)
+                .ne(self.preflop.line.iter().copied())
+        {
+            return Err("Solve the saved preflop decision first.".into());
+        }
+        Ok(reply.to_flop(&[self.close])?)
+    }
+
+    /// Reproduce just the inputs to a turn study. Keep the saved
+    /// preflop and flop decisions. A later street in the file is never
+    /// used to infer private cards, the next action or the river.
+    pub fn rebuild_turn(
+        &self,
+        reply: &Profile,
+        stop: &AtomicBool,
+        report: impl FnMut(Progress),
+    ) -> Result<Option<super::Board>, String> {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let line = self.start_line(reply)?;
+        let turn = self
+            .rounds
+            .get(1)
+            .ok_or("Save a study with a turn card first.")?;
+        let flop = &self.rounds[0];
+        let board = line.flop(
+            self.board[..3].try_into().unwrap(),
+            flop.levels.clone(),
+            Self::MAX_NODES,
+        )?;
+        let mut node = board.tree().root();
+        for &m in &flop.moves {
+            node = node.play(node.actor().ok_or("The flop is already complete.")?, m)?;
+        }
+        let index = node.index();
+        let Some(f) = train(Arc::new(board), flop.config, stop, report)? else {
+            return Ok(None);
+        };
+        let result = f.advance(index, self.board[3], turn.levels.clone(), Self::MAX_NODES)?;
+        Ok((!stop.load(Ordering::Relaxed)).then_some(result))
     }
 }
