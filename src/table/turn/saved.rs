@@ -59,9 +59,9 @@ impl TurnStudy {
     pub fn options(&self, pot: u32) -> Result<Options, &'static str> {
         if !(1..=512).contains(&self.rounds)
             || !(1..=16).contains(&self.workers)
-            || !(1..=2048).contains(&self.memory_mib)
+            || !(1..=8192).contains(&self.memory_mib)
         {
-            return Err("Choose up to 512 rounds, 16 workers and 2048 MiB.");
+            return Err("Choose up to 512 rounds, 16 workers and 8192 MiB.");
         }
         if self.goal_bp.is_some_and(|v| !(1..=10000).contains(&v)) {
             return Err("Choose a positive gap of at most 100%.");

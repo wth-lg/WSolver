@@ -17,7 +17,7 @@ impl Setup {
         let budget = Budget::loaded(&data.source.rounds[1], 2)?;
         if !matches!(data.rounds, 16 | 32 | 64 | 128 | 256 | 512)
             || !matches!(data.workers, 1 | 2 | 4 | 6 | 8 | 12 | 16)
-            || !matches!(data.memory_mib, 256 | 512 | 1024 | 2048)
+            || !matches!(data.memory_mib, 256 | 512 | 1024 | 2048 | 4096 | 8192)
             || !matches!(data.goal_bp, None | Some(1 | 5 | 10 | 50))
         {
             return Err("Use a round count, goal, worker count and memory limit from Solve settings. Other budgets can open in the terminal.".into());
