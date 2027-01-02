@@ -11,6 +11,7 @@ use wsolver::{
 
 pub(super) struct Answer {
     explaining: bool,
+    tuning: Tuning,
     walk: Walk,
     drill: Option<practice::Drill>,
     chart: Option<hands::Chart>,
@@ -54,8 +55,8 @@ impl Answer {
         let opts = Options {
             method: METHODS[tuning.index].0,
             rounds: tuning.rounds,
-            check_every: 0,
-            target: None,
+            check_every: if tuning.goal().is_some() { 8 } else { 0 },
+            target: tuning.target(game.info.chips.pot),
             bytes: tuning.bytes(),
         };
         let fit = p
@@ -66,6 +67,7 @@ impl Answer {
         let reading = fit.read(0, None, &pool, &stop)?.ok_or("Stopped.")?;
         Ok(Self {
             explaining: false,
+            tuning,
             walk: Walk::new(stop, pool),
             drill: None,
             chart: None,
@@ -73,6 +75,10 @@ impl Answer {
             solution: Arc::new(fit),
             reading,
         })
+    }
+
+    pub(super) fn rounds(&self) -> u32 {
+        self.solution.rounds()
     }
 
     fn browse(&self) -> hands::Chart {
@@ -120,6 +126,35 @@ impl Answer {
         let title = format!("{actor} to act    ·    {} bb already paid", r.paid());
         let gap = 100. * self.solution.evaluation().gap() / f64::from(self.info.chips.pot);
         let quality = format!("Local gap {gap:.5}% of pot");
+        if let (Some(goal), Some(limit)) =
+            (self.tuning.goal(), self.tuning.target(self.info.chips.pot))
+        {
+            let reached = self.solution.evaluation().gap() <= limit;
+            let status = if reached {
+                format!("{goal} goal reached")
+            } else {
+                format!("{goal} goal missed")
+            };
+            right(
+                ui,
+                b.right_top() - vec2(268., -11.),
+                &status,
+                15.,
+                if reached { MINT } else { GOLD },
+            );
+            readout(
+                ui,
+                rect(b.right() - 441., b.top() - 4., 175., 33.),
+                "joint goal",
+                || {
+                    format!(
+                        "{status} after {} of {} rounds.",
+                        self.rounds(),
+                        self.tuning.rounds
+                    )
+                },
+            );
+        }
         heading(ui, b.left_top() + vec2(0., 10.), &title, 18., TEXT);
         if button(
             ui,

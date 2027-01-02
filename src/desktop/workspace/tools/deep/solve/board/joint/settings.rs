@@ -5,6 +5,7 @@ use wsolver::postflop::update::METHODS;
 pub(super) struct Tuning {
     pub index: usize,
     pub rounds: u32,
+    goal: Option<u16>,
     pub workers: usize,
     pub mb: usize,
 }
@@ -14,9 +15,18 @@ impl Tuning {
         Self {
             index: METHODS.iter().position(|m| m.2 == "dcfr-plus").unwrap(),
             rounds: 64,
+            goal: None,
             workers,
             mb: 1024,
         }
+    }
+
+    pub fn target(self, pot: u32) -> Option<f64> {
+        self.goal.map(|bp| f64::from(pot) * f64::from(bp) / 10000.)
+    }
+
+    pub fn goal(self) -> Option<String> {
+        self.goal.map(|bp| format!("{}%", f64::from(bp) / 100.))
     }
 
     pub fn label(self) -> &'static str {
@@ -106,7 +116,7 @@ impl Tuning {
         let b = right.shrink(22.);
         let mut rounds = self.rounds as usize;
         let row = |idx: f32, title: &str, values: &[usize], chosen: &mut usize, suffix: &str| {
-            let y = b.top() + 10. + idx * (b.height() * 0.236).min(129.);
+            let y = b.top() + 10. + idx * (b.height() * 0.194).min(119.);
             heading(ui, pos2(b.left(), y), title, 16., TEXT);
             let w = (b.width() + 8.) / values.len() as f32;
             for (i, &v) in values.iter().enumerate() {
@@ -144,13 +154,36 @@ impl Tuning {
             &mut self.mb,
             " MiB",
         );
+        let y = b.top() + 10. + 3. * (b.height() * 0.194).min(119.);
+        heading(
+            ui,
+            pos2(b.left(), y),
+            "Stop at a local gap (% of pot)",
+            16.,
+            TEXT,
+        );
+        let w = (b.width() + 8.) / 5.;
+        for (i, goal) in [None, Some(50), Some(10), Some(5), Some(1)]
+            .into_iter()
+            .enumerate()
+        {
+            let name = goal.map_or_else(
+                || "Off".to_string(),
+                |bp| format!("{}%", f64::from(bp) / 100.),
+            );
+            let cell = rect(b.left() + w * i as f32, y + 22., w - 8., 43.);
+            if button(ui, cell, &name, (self.goal == goal).then_some(MINT)) {
+                self.goal = goal;
+                ui.ctx().request_discard("Set a local accuracy goal");
+            }
+        }
         let fit = need <= self.bytes();
         let value = format!(
             "Needs {:.1} MiB    ·    {}",
             need as f64 / 1048576.,
             if fit { "Fits" } else { "Over limit" }
         );
-        let at = b.bottom() - 91.;
+        let at = b.bottom() - 81.;
         heading(
             ui,
             pos2(b.left(), at),
@@ -158,8 +191,8 @@ impl Tuning {
             16.,
             if fit { MINT } else { GOLD },
         );
-        let note = "More rounds take longer. Check the final gap to see how much either player could gain by changing strategy.";
-        paragraph(ui, b.with_min_y(at + 20.), note, MUTED);
+        let note=self.goal().map_or_else(||"Use all rounds and check the local gap at the end.".into(),|goal|format!("Check every 8 rounds. Stop at {goal} or after {} rounds, whichever comes first.",self.rounds));
+        paragraph(ui, b.with_min_y(at + 20.), &note, MUTED);
         readout(ui, right, "joint limits", || {
             format!(
                 "{} rounds. {} workers. Limit {} MiB. {value}. {note}",
