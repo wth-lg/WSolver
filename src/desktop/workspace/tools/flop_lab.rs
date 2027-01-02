@@ -20,7 +20,7 @@ mod stop;
 pub(super) struct Panel {
     large: bool,
     custom: bool,
-    open: Option<open::Panel>,
+    open: Option<Open>,
     resources: bool,
     snapshot: Option<felt::Snapshot>,
     details: Option<setup::View>,
@@ -28,6 +28,10 @@ pub(super) struct Panel {
     loading: Option<Loading>,
     ready: Option<Arc<Prepared>>,
     error: Option<String>,
+}
+enum Open {
+    Paste(open::Panel),
+    Saved(local::Shelf),
 }
 struct Loading {
     stop: Arc<AtomicBool>,
@@ -66,7 +70,11 @@ impl Panel {
         let line = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
         let foot = a.with_min_y(a.bottom() - 44.);
         if let Some(open) = &mut self.open {
-            if let Some(next) = open.show(ui, head, main) {
+            let decision = match open {
+                Open::Paste(p) => p.show(ui, head, main),
+                Open::Saved(s) => s.show(ui, head, main),
+            };
+            if let Some(next) = decision {
                 self.open = None;
                 if let Some(item) = next {
                     *self = Self {
@@ -127,8 +135,21 @@ impl Panel {
                 None,
             ) || key(ui, Key::O))
         {
-            self.open = Some(open::Panel::default());
+            self.open = Some(Open::Paste(open::Panel::default()));
             ui.ctx().request_discard("Open a flop setup");
+        }
+        if self.loading.is_none()
+            && self.solve.configurable()
+            && !self.resources
+            && (button(
+                ui,
+                rect(head.right() - 465., head.top(), 143., head.height()),
+                "Saved flops",
+                None,
+            ) || key(ui, Key::L))
+        {
+            self.open = Some(Open::Saved(local::Shelf::default()));
+            ui.ctx().request_discard("Browse my flops");
         }
         let mut view = snap.view(d.source.example);
         if self.solve.range_only() {

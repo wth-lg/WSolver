@@ -17,7 +17,7 @@ use chop_solver::{
     equity::combo_index,
 };
 use eframe::egui::*;
-pub(in crate::desktop::workspace::tools) use share::local::book;
+pub(in crate::desktop::workspace::tools) use share::local::{book, edit::Editor};
 use std::{
     sync::{
         Arc, Mutex,
