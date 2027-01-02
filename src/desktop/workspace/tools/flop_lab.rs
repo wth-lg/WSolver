@@ -13,6 +13,7 @@ mod run;
 #[derive(Default)]
 pub(super) struct Panel {
     large: bool,
+    snapshot: Option<felt::Snapshot>,
     solve: run::Solve,
     loading: Option<Loading>,
     ready: Option<Arc<Prepared>>,
@@ -54,7 +55,12 @@ impl Panel {
         let a = right.shrink(22.);
         let line = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
         let foot = a.with_min_y(a.bottom() - 44.);
-        let mut d = FlopStudy::lesson(self.large).expect("valid starting flop");
+        let snap = self.snapshot.get_or_insert_with(|| {
+            FlopStudy::lesson(self.large)
+                .and_then(felt::Snapshot::new)
+                .expect("valid starting flop")
+        });
+        let mut d = snap.setup.clone();
         if self.solve.browsing(ui, head, main, &mut d) {
             return;
         }
@@ -70,7 +76,7 @@ impl Panel {
             16.,
             MUTED,
         );
-        felt::table(ui, main.with_max_x(x), &d);
+        felt::table(ui, main.with_max_x(x), snap.view(d.source.example));
         panel(ui, right);
         if let Some(x) = &self.loading
             && let Some(r) = x.job.poll(ui.ctx())
@@ -177,6 +183,7 @@ impl Panel {
                     .accesskit_node_builder(hot.id, |a| a.set_selected(selected));
                 if hot.clicked() || key(ui, *button_key) {
                     self.large = i == 1;
+                    self.snapshot = None;
                     self.error = None;
                     ui.ctx().request_discard("Compare starting pots");
                 }

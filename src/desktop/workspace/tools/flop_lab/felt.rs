@@ -1,10 +1,59 @@
 use super::*;
+use crate::desktop::workspace::tools::deep::seat;
+use wsolver::table::turn::Chips;
 
-/// Cards in the middle belong to everyone. Only the near seat's cards
-/// are visible, and only to explain a hand from that player's range.
-pub(super) fn table(ui: &Ui, r: Rect, d: &FlopStudy) {
-    let large = d.source.preflop.game.stacks.len() > 2;
-    let (pot, stack) = if large { ("48.5", "76") } else { ("5", "97.5") };
+pub(super) struct Felt<'a> {
+    pub board: &'a [u8],
+    pub hand: [u8; 2],
+    pub pot: f64,
+    pub seats: [&'static str; 2],
+    pub stacks: [f64; 2],
+}
+
+pub(super) fn roles(d: &FlopStudy, seats: [usize; 2]) -> [&'static str; 2] {
+    let game = &d.source.preflop.game;
+    let n = game.stacks.len();
+    let reference = n.saturating_sub(3);
+    seats.map(|s| seat(n, (s + n - game.button + reference) % n))
+}
+pub(super) struct Snapshot {
+    pub setup: FlopStudy,
+    seats: [usize; 2],
+    chips: Chips,
+}
+impl Snapshot {
+    pub(super) fn new(setup: FlopStudy) -> Result<Self, String> {
+        let (seats, chips) = setup.opening()?;
+        Ok(Self {
+            setup,
+            seats,
+            chips,
+        })
+    }
+    pub(super) fn view(&self, hand: [u8; 2]) -> Felt<'_> {
+        let c = self.chips;
+        let bb = f64::from(c.blind);
+        Felt {
+            board: &self.setup.source.board,
+            hand,
+            pot: f64::from(c.pot) / bb,
+            seats: roles(&self.setup, self.seats),
+            stacks: c.left.map(|x| f64::from(x) / bb),
+        }
+    }
+}
+
+/// The player to act sits nearest us. A visible hand describes that
+/// seat's range and never restricts the opponent's combinations.
+pub(super) fn table(ui: &Ui, r: Rect, view: Felt<'_>) {
+    let Felt {
+        board,
+        hand: hole,
+        pot,
+        seats: [actor, other],
+        stacks: [mine, theirs],
+    } = view;
+    let large = pot >= 30.;
     let p = ui.painter();
     let mid = r.center();
     let h = (r.height() / 499.).min(r.width() / 541.).min(1.35);
@@ -54,9 +103,8 @@ pub(super) fn table(ui: &Ui, r: Rect, d: &FlopStudy) {
         }
     }
     let size = (15. * h).min(17.);
-    let position = if large { "Opening raiser" } else { "Button" };
-    let rival = format!("{position}    ·    {stack} bb");
-    let player = format!("You  ·  Big blind    ·    {stack} bb");
+    let rival = format!("{other}    ·    {theirs} bb");
+    let player = format!("You  ·  {actor}    ·    {mine} bb");
     for (title, y, color) in [(&rival, -124., TEXT), (&player, 108., MINT)] {
         p.text(at(0., y), Align2::CENTER_CENTER, title, bold(size), color);
     }
@@ -85,7 +133,7 @@ pub(super) fn table(ui: &Ui, r: Rect, d: &FlopStudy) {
     );
     for j in 0..5 {
         let b = area((j as f32 - 2.) * 78., 0., 70., 98.);
-        if let Some(c) = d.source.board.get(j) {
+        if let Some(c) = board.get(j) {
             card(ui, b, *c)
         } else {
             p.rect_filled(b, 8, Color32::from_black_alpha(32));
@@ -99,10 +147,9 @@ pub(super) fn table(ui: &Ui, r: Rect, d: &FlopStudy) {
             );
         }
     }
-    let hand = wsolver::equity::features::describe(&d.source.board, d.source.example)
-        .expect("valid displayed hand");
-    let name = if d.source.example.iter().any(|&c| c / 4 == 11)
-        && d.source.board.iter().all(|&c| c / 4 <= 10)
+    let hand = wsolver::equity::features::describe(board, hole).expect("valid displayed hand");
+    let name = if hole.iter().any(|&c| c / 4 == 11)
+        && board.iter().all(|&c| c / 4 <= 10)
         && hand.label() == "Top pair"
     {
         "Top pair, king kicker"
@@ -110,18 +157,23 @@ pub(super) fn table(ui: &Ui, r: Rect, d: &FlopStudy) {
         hand.label()
     };
     p.text(at(0., 73.), Align2::CENTER_CENTER, name, bold(size), TEXT);
-    for (i, c) in d.source.example.iter().enumerate() {
+    for (i, c) in hole.iter().enumerate() {
         card(
             ui,
             area(if i == 0 { -35. } else { 35. }, 173., 63., 87.),
             *c,
         );
     }
-    readout(ui, r, "Flop example", || {
+    let hidden = match board.len() {
+        3 => "Turn and river unknown. ",
+        4 => "River unknown. ",
+        _ => "",
+    };
+    readout(ui, r, "board and seat", || {
         format!(
-            "Board {}. Turn and river unknown. Your example hand {}. {name}. Pot {pot} bb. {stack} bb left for each player. You act first.",
-            card_names(&d.source.board),
-            card_names(&d.source.example)
+            "Board {}. {hidden}Your example hand {}. {name}. Pot {pot} bb. {actor} to act with {mine} bb. {other} has {theirs} bb.",
+            card_names(board),
+            card_names(&hole)
         )
     });
 }

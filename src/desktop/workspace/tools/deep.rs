@@ -84,7 +84,7 @@ fn amount(n: impl Into<u64>) -> String {
     format!("{}{}", n / 2, if n.is_multiple_of(2) { "" } else { ".5" })
 }
 
-fn seat(n: usize, i: usize) -> &'static str {
+pub(super) fn seat(n: usize, i: usize) -> &'static str {
     match (n, n - i) {
         (2, 2) => "Button",
         (_, 1) => "Big blind",
