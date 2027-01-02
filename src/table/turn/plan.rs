@@ -14,9 +14,15 @@ pub struct Chips {
 #[derive(Clone, Debug)]
 pub(super) struct Choice {
     pub side: usize,
-    pub river: bool,
+    pub street: Street,
     pub children: Range<usize>,
     pub cells: Range<usize>,
+}
+
+impl Choice {
+    pub fn river(&self) -> bool {
+        self.street == Street::River
+    }
 }
 
 /// Numeric storage used by the joint trainer, in bytes. Excludes the
@@ -97,7 +103,7 @@ impl Layout {
                 *offset += count * hands[side].len();
                 Some(Choice {
                     side,
-                    river: later,
+                    street: node.street(),
                     children: first..first + count,
                     cells: begin..*offset,
                 })
@@ -243,7 +249,7 @@ impl Plan {
             .get(node)
             .and_then(Option::as_ref)
             .ok_or("Choose a decision node.")?;
-        let offset = match (row.river, card) {
+        let offset = match (row.river(), card) {
             (true, Some(c)) => {
                 let r = self
                     .cards

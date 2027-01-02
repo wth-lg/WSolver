@@ -107,7 +107,7 @@ impl Plan {
         for (i, row) in self.rows.iter().enumerate() {
             let Some(r) = row else { continue };
             let p = 1. / r.children.len() as f64;
-            if r.river {
+            if r.river() {
                 for c in self.cards.cards() {
                     v[self.actions(i, Some(c)).unwrap()].fill(p);
                 }
@@ -123,9 +123,13 @@ impl Plan {
         }
         for r in self.rows.iter().flatten() {
             let width = self.cards.chance.hands[r.side].len();
-            for k in 0..if r.river { self.cards.rivers.len() } else { 1 } {
+            for k in 0..if r.river() {
+                self.cards.rivers.len()
+            } else {
+                1
+            } {
                 let start = r.cells.start
-                    + if r.river {
+                    + if r.river() {
                         self.turn + k * self.river
                     } else {
                         0
@@ -150,7 +154,7 @@ impl Plan {
         }
         for (node, row) in self.rows.iter().enumerate() {
             let Some(r) = row else { continue };
-            let strategy = if r.river { on_card } else { policy };
+            let strategy = if r.river() { on_card } else { policy };
             let probs = &strategy[r.cells.clone()];
             for (side, (v, n)) in work.reach.iter_mut().zip(widths).enumerate() {
                 let (prefix, tail) = v.split_at_mut(r.children.start * n);
@@ -173,7 +177,7 @@ impl Plan {
         let width = self.cards.chance.hands[side].len();
         for (i, row) in self.rows.iter().enumerate().rev() {
             let Some(r) = row else { continue };
-            if r.river != river {
+            if r.river() != river {
                 continue;
             }
             let own = side == r.side;
@@ -296,7 +300,7 @@ impl Engine {
         }
         for w in &self.rivers {
             for (i, row) in p.rows.iter().enumerate() {
-                if row.as_ref().is_some_and(|r| !r.river) {
+                if row.as_ref().is_some_and(|r| !r.river()) {
                     continue;
                 }
                 let at = i * n..(i + 1) * n;

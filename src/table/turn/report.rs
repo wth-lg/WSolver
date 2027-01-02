@@ -88,7 +88,7 @@ impl Solution {
             .rows
             .get(node)
             .and_then(Option::as_ref)
-            .filter(|r| r.river)
+            .filter(|r| r.river())
         else {
             return Err("Choose a river decision.");
         };
@@ -96,7 +96,7 @@ impl Solution {
             .rows
             .iter()
             .flatten()
-            .any(|r| !r.river && r.children.contains(&node))
+            .any(|r| !r.river() && r.children.contains(&node))
         {
             return Err("Compare rivers before the first river move.");
         }
