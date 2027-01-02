@@ -194,7 +194,7 @@ impl Compare {
                     label(ui, point(0., 40.), &detail, 15., MUTED);
                     let mut speech = format!("{title}. {quality}. {detail}.");
                     label(ui, point(0., 78.), "Move", 14., MUTED);
-                    for (x, name) in [(0.5, "Hand"), (0.73, "Range"), (1., "From here")] {
+                    for (x, name) in [(0.5, "Hand"), (0.73, "Range"), (1., "From here bb")] {
                         right(ui, point(x, 78.), name, 14., MUTED);
                     }
                     let hand = reading.hand(id);
@@ -221,8 +221,8 @@ impl Compare {
                         speech +=
                             &format!(" {name}. Hand {freq}. Range {all}. From here {price} bb.");
                     }
-                    let note = "Prices show the selected hand in big blinds. The gap measures both players across the full game.";
-                    paragraph(ui, cell.with_min_y(cell.bottom() - 40.), note, MUTED);
+                    let note = explain(root, hand.as_deref());
+                    paragraph(ui, cell.with_min_y(cell.bottom() - 40.), &note, TEXT);
                     readout(ui, frame, ("compare root", side), || {
                         format!("{speech} {note}")
                     });
@@ -351,4 +351,40 @@ impl Compare {
             format!("{source}. {note} {value}. {message}")
         });
     }
+}
+
+fn explain(
+    node: wsolver::table::streets::Node<'_>,
+    prices: Option<&[wsolver::table::turn::Price]>,
+) -> String {
+    let Some(prices) = prices else {
+        return "The hand has no compatible opponents. Only range frequencies are available."
+            .into();
+    };
+    let mut moves = prices.iter().collect::<Vec<_>>();
+    moves.sort_by(|x, y| x.loss.total_cmp(&y.loss));
+    let [best, next, ..] = moves.as_slice() else {
+        return "There is only one legal move.".into();
+    };
+    let describe = |m: &wsolver::table::turn::Price| match m.action {
+        Move::Check => "Checking".to_owned(),
+        Move::RaiseTo(n) => format!("Betting {} bb", amount(n)),
+        _ => move_name(node, m),
+    };
+    let first = describe(best);
+    let second = describe(next).to_lowercase();
+    if next.loss < 0.00005 {
+        return format!(
+            "{first} and {second} are within 0.00005 bb. More rounds may change the order."
+        );
+    }
+    let note = if prices.iter().any(|m| m.frequency > best.frequency) {
+        "Another move is more common."
+    } else {
+        "Prices may shift with more rounds."
+    };
+    format!(
+        "{first} is worth {:.4} bb more than {second} here. {note}",
+        next.loss
+    )
 }
