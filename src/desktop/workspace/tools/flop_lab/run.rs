@@ -221,11 +221,7 @@ impl Solve {
         let s = &out.fit;
         let gap = 100. * s.evaluation().gap() / f64::from(s.game().chips().pot);
         if self.accuracy {
-            let roles = if d.source.preflop.game.stacks.len() == 2 {
-                ["Big blind", "Button"]
-            } else {
-                ["Big blind", "Opening raiser"]
-            };
+            let roles = felt::roles(d, s.game().seats());
             if accuracy::details(ui, a, s, roles) {
                 self.accuracy = false;
                 ui.ctx().request_discard("Return from replies");
@@ -310,7 +306,7 @@ impl Solve {
             self.grid = JointGrid::joint(
                 &out.reading,
                 d.source.board.to_vec(),
-                "Big blind",
+                felt::roles(d, s.game().seats())[0],
                 d.source.example,
                 |v| prices::name(v, false),
             );
