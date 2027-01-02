@@ -61,7 +61,7 @@ pub(super) fn moves(
         Key::Num6,
         Key::Num7,
     ];
-    let stride = ((a.height() - 219.) / values.len() as f32).min(74.);
+    let stride = ((a.height() - 281.) / values.len() as f32).min(74.);
     let mut answer = None;
     for (i, v) in values.iter().enumerate() {
         let b = row(129. + i as f32 * stride, stride - 6.);
@@ -95,7 +95,7 @@ pub(super) fn moves(
             answer = Some((i, name));
         }
     }
-    let help = "Play either side. Each player sees only their own cards. From now is the expected value of that move with the same later strategy.";
+    let help = "You can study either seat. Each example belongs to one range. From now is the expected value with the same later strategy.";
     paragraph(ui, a.with_min_y(a.bottom() - 81.), help, MUTED);
     spoken.push_str(help);
     readout(ui, a, "move options", || spoken.clone());

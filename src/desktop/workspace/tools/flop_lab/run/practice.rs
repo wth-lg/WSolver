@@ -135,7 +135,7 @@ impl Set {
                         break;
                     }
                 }
-                let help = "These hands come from the big blind’s range. Choose a move or press its number to reveal the strategy.";
+                let help = "Hands come from the player to act. Choose a move or press its number to reveal the strategy.";
                 paragraph(ui, row(274., 98.), help, MUTED);
                 speech.push_str(help);
             }
