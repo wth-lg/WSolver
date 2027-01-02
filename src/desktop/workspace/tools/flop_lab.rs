@@ -17,6 +17,7 @@ mod run;
 mod setup;
 mod stop;
 mod turns;
+mod wagers;
 
 #[derive(Default)]
 pub(super) struct Panel {

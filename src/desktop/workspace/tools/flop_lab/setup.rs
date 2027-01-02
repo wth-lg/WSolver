@@ -7,6 +7,7 @@ use wsolver::table::{
 
 #[derive(Default)]
 pub(super) struct View {
+    wagers: Option<wagers::Editor>,
     turns: Option<turns::Selection>,
     cards: Option<cards::Selection>,
     pub(super) revised: Option<felt::Snapshot>,
@@ -91,6 +92,22 @@ impl View {
             return false;
         }
         let d = &snap.setup;
+        if let Some(wagers) = &mut self.wagers {
+            if let Some(apply) = wagers.show(ui, head, area) {
+                let wagers = self.wagers.take().unwrap();
+                ui.ctx().request_discard("Review bets");
+                if apply {
+                    match wagers.apply(d.clone()) {
+                        Ok(s) => {
+                            self.revised = Some(s);
+                            return true;
+                        }
+                        Err(e) => self.receipt = Some(Err(e)),
+                    }
+                }
+            }
+            return false;
+        }
         if let Some(turns) = &mut self.turns {
             if let Some(apply) = turns.show(ui, head, area, d) {
                 let turns = self.turns.take().unwrap();
@@ -124,6 +141,16 @@ impl View {
             return false;
         }
         heading(ui, head.left_center(), "Flop setup", 22., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 597., head.top(), 140., head.height()),
+            "Bet sizes",
+            None,
+        ) || key(ui, Key::B)
+        {
+            self.wagers = Some(wagers::Editor::new(d));
+            ui.ctx().request_discard("Edit the three bet sizes");
+        }
         if button(
             ui,
             rect(head.right() - 449., head.top(), 140., head.height()),
