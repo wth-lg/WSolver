@@ -88,6 +88,24 @@ impl Tree {
 }
 
 impl Sizes {
+    /// Translate the remaining streets into betting order without
+    /// mistaking a folded seat's menu for a surviving player's menu.
+    pub(crate) fn last_two(mut self, count: usize, live: [usize; 2]) -> Result<Self, &'static str> {
+        self.template(count)?;
+        for level in self.turn.iter_mut().chain(&mut self.river) {
+            level.overrides.retain_mut(|(seat, _)| {
+                if let Some(i) = live.iter().position(|v| v == seat) {
+                    *seat = i;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        self.flop.clear();
+        Ok(self)
+    }
+
     fn template(&self, seats: usize) -> Result<Postflop, &'static str> {
         if !(2..=MAX_SEATS).contains(&seats) {
             return Err("expected 2–9 seats at the table");

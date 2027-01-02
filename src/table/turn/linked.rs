@@ -1,5 +1,8 @@
+use super::Plan;
 use super::{AtomicBool, Card, Chance, Chips, ThreadPool};
+use crate::table::streets::{Level, Sizes};
 use crate::table::{external::board::Board, streets::Street};
+use std::sync::Arc;
 
 /// A turn reached through preflop and flop play. The two players are
 /// always in betting order. The board still owns all private reaches.
@@ -81,5 +84,35 @@ impl Linked<'_> {
             .map(|s| line.weights(s).unwrap())
             .collect();
         Chance::with_ranges(self.cards, self.seats, &ranges, pool, stop)
+    }
+
+    /// Set river choices by original seat number, just as for the
+    /// flop and turn. Empty levels mean no further betting.
+    pub fn sizes(&self, river: Vec<Level>) -> Result<Sizes, &'static str> {
+        Sizes {
+            turn: self.source.sizes().turn.clone(),
+            river,
+            ..Sizes::default()
+        }
+        .last_two(self.source.line().game().stacks.len(), self.seats)
+    }
+
+    /// Build both streets without sampling the river or either live hand.
+    /// The limit covers the joint card matrices, separate from training.
+    pub fn plan(
+        &self,
+        river: Vec<Level>,
+        matrix_limit: usize,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Plan>, &'static str> {
+        let sizes = self.sizes(river)?;
+        let Some(chance) = self.chance(pool, stop)? else {
+            return Ok(None);
+        };
+        let Some(cards) = chance.runouts(matrix_limit, pool, stop)? else {
+            return Ok(None);
+        };
+        Plan::new(Arc::new(cards), self.chips, &sizes).map(Some)
     }
 }
