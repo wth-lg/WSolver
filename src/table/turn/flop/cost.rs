@@ -85,6 +85,8 @@ impl Deal {
             }
             b.matrices += cost.matrices;
             if q.players > 2 {
+                // The extra zero slot represents two hands sharing a card.
+                b.folds += size_of::<f64>();
                 // All selections of 0 to 5 off-board cards from 48.
                 let mut count = 1;
                 for k in 0..=5 {
