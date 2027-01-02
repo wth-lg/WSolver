@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) enum Outcome {
+    Stay,
+    Added,
+    Open(Box<Draft>),
+}
+
 #[derive(Default)]
 pub(super) struct Import {
     text: String,
@@ -42,7 +48,7 @@ impl Import {
         let at = |x, y| r.min + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
         heading(ui, at(0., 16.), "Paste one Omaha setup", 23., TEXT);
-        let note = "Use Copy setup on a saved game, then paste its text here with Command-V. Check the board and betting sizes before adding a new copy.";
+        let note = "Use Copy setup on a saved game, then paste it here with Command-V. Check the cards and sizes. You can open it once or add it to your library.";
         let info = area(0., 51., 660., 52.);
         paragraph(ui, info, note, TEXT);
         readout(ui, info, "paste help", || note.to_owned());
@@ -75,36 +81,42 @@ impl Import {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, book: &mut Book) -> bool {
+    pub fn show(&mut self, ui: &mut Ui, book: &mut Book) -> Outcome {
         if self.checked.is_none() {
             self.input(ui);
-            return false;
+            return Outcome::Stay;
         }
         let (_, r) = ui.allocate_space(vec2(660., 548.));
         let at = |x, y| r.min + vec2(x, y);
         let area = |x, y, w, h| Rect::from_min_size(at(x, y), vec2(w, h));
-        heading(ui, at(0., 16.), "Add this setup?", 23., TEXT);
+        heading(ui, at(0., 16.), "Review the pasted setup", 23., TEXT);
         let name = "Save as";
         let tag = "Imported tag";
         self.fresh(ui, name, &[name, tag]);
         let entry = self.checked.as_ref().expect("checked setup");
         preview::details(ui, at(0., 38.), entry);
+        let hint =
+            "Open replaces unsaved edits. Add setup saves a copy and keeps your current game.";
+        label(ui, at(0., 354.), hint, 14., TEXT);
+        readout(ui, area(0., 344., 660., 20.), "open the game", || {
+            hint.to_owned()
+        });
         label(
             ui,
-            at(0., 372.),
+            at(0., 380.),
             format!("Save as  ·  up to {NAME} characters"),
             14.,
             MUTED,
         );
         label(
             ui,
-            at(413., 372.),
+            at(413., 380.),
             format!("Tag  ·  optional, up to {TAG}"),
             14.,
             MUTED,
         );
-        let changed = fields::input(ui, area(0., 390., 392., 38.), name, &mut self.name, false)
-            | fields::input(ui, area(413., 390., 247., 38.), tag, &mut self.tag, false);
+        let changed = fields::input(ui, area(0., 396., 392., 38.), name, &mut self.name, false)
+            | fields::input(ui, area(413., 396., 247., 38.), tag, &mut self.tag, false);
         for field in [name, tag] {
             ui.ctx()
                 .accesskit_node_builder(ui.make_persistent_id(field), |n| n.set_label(field));
@@ -114,9 +126,22 @@ impl Import {
         }
         if button(ui, area(0., 508., 116., 40.), "Cancel", None) {
             ui.close();
-            return false;
+            return Outcome::Stay;
         }
-        if button(ui, area(494., 508., 166., 40.), "Add setup", Some(MINT))
+        if button(
+            ui,
+            area(130., 508., 228., 40.),
+            "Open without saving",
+            Some(MINT),
+        ) && !repeating(ui)
+            && !ui.input(|i| i.key_pressed(Key::Escape))
+        {
+            match entry.recipe.draft() {
+                Ok(draft) => return Outcome::Open(Box::new(draft)),
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if button(ui, area(494., 508., 166., 40.), "Add setup", Some(BLUE))
             && !repeating(ui)
             && !ui.input(|i| i.key_pressed(Key::Escape))
         {
@@ -125,7 +150,7 @@ impl Import {
                 .draft()
                 .and_then(|draft| book.save(self.name.trim(), self.tag.trim(), &draft));
             match save {
-                Ok(()) => return true,
+                Ok(()) => return Outcome::Added,
                 Err(e) => self.error = Some(e),
             }
         }
@@ -134,9 +159,9 @@ impl Import {
         } else if entry.recipe.version() == 3 {
             super::FORECAST_NOTICE
         } else {
-            "Stores the setup and both ranges unencrypted on this Mac. You can open it later. Your current game stays in the editor."
+            "Add setup saves both ranges unencrypted on this Mac. Opening without saving leaves your library unchanged."
         };
         self.feedback(ui, area(0., 449., 660., 51.), note);
-        false
+        Outcome::Stay
     }
 }
