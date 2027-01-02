@@ -290,17 +290,72 @@ impl Panel {
             }
         } else if self.custom {
             heading(ui, line(0., 28.).left_center(), "Your flop", 23., TEXT);
-            let description = setup::turns(&d);
-            let line_info = format!("Turn cards    ·    {description}");
-            label(ui, line(47., 26.).left_center(), &line_info, 16., MINT);
-            let msg = self.error.as_deref().unwrap_or("Check memory rebuilds the preflop ranges. Review the cost before training. Both players know which turns are possible.");
+            let n = d.turns.len();
+            let subset = n > 0 && n < 49;
+            let title = if subset {
+                format!("{n} possible turn{}", if n == 1 { "" } else { "s" })
+            } else {
+                "All 49 turns".to_owned()
+            };
+            heading(ui, line(46., 23.).left_center(), &title, 17., MINT);
+            if (1..=7).contains(&n) {
+                setup::turn_faces(ui, line(85., 58.), &d.turns);
+            } else {
+                let line = if subset {
+                    "Choose Turn cards to review the highlighted cards."
+                } else {
+                    "Every card off the flop is eligible. The two private hands affect which turns reach each player."
+                };
+                paragraph(
+                    ui,
+                    rect(a.left(), a.top() + 83., a.width(), 66.),
+                    line,
+                    MUTED,
+                );
+            }
+            let bets = [&d.source.rounds[0].levels, &d.turn, &d.river]
+                .map(|s| setup::bets(s))
+                .join("  /  ");
+            label(
+                ui,
+                line(166., 27.).left_center(),
+                "Flop / turn / river",
+                15.,
+                MUTED,
+            );
+            crate::desktop::paint::right(ui, line(166., 27.).right_center(), &bets, 15., TEXT);
+            let budget = format!("{}    ·    {} MiB", resources::precision(&d), d.memory_mib);
+            label(
+                ui,
+                line(197., 27.).left_center(),
+                "Training limit",
+                15.,
+                MUTED,
+            );
+            crate::desktop::paint::right(ui, line(197., 27.).right_center(), &budget, 15., TEXT);
+            let tip = if subset {
+                "Both players know which turns can appear. Check memory to rebuild the preflop ranges and review the cost of this exercise."
+            } else {
+                "Check memory to rebuild the preflop ranges and see how much space the full study needs before you start training."
+            };
+            let msg = self.error.as_deref().unwrap_or(tip);
             paragraph(
                 ui,
-                line(97., 138.),
+                line(242., 104.),
                 msg,
                 if self.error.is_some() { CORAL } else { TEXT },
             );
-            readout(ui, a, "custom flop", || format!("{line_info}. {msg}"));
+            readout(ui, a, "custom flop", || {
+                format!(
+                    "{title}. {}. {}. Flop, turn, river {bets}. {budget}. {msg}",
+                    setup::turns(&d),
+                    card_names(&d.turns)
+                )
+            });
+            if button(ui, foot.translate(vec2(0., -55.)), "Edit flop setup", None) {
+                self.details = Some(setup::View::default());
+                ui.ctx().request_discard("Adjust this flop");
+            }
             if button(ui, foot.with_max_x(a.left() + 144.), "Examples", None)
                 || key(ui, Key::Escape)
             {
