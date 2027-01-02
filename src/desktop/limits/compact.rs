@@ -124,7 +124,14 @@ impl Quote {
         })
     }
 
-    #[cfg(target_os = "macos")]
+    pub(super) fn increase(&self, threads: Option<usize>) -> Option<u32> {
+        let q = &self.current;
+        let mib = q.with_reports_bytes.div_ceil(1 << 20);
+        (!self.changed_threads(threads)
+            && !q.fits_with_reports()
+            && mib <= Limits::LOCAL_MIB as usize)
+            .then_some(mib as u32)
+    }
     pub(super) fn changed_threads(&self, threads: Option<usize>) -> bool {
         threads.is_some_and(|n| n != self.current.threads)
     }
