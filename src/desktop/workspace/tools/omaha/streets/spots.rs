@@ -268,7 +268,7 @@ impl Spot {
         })
     }
 
-    fn deal_bytes(&self) -> usize {
+    pub fn deal_bytes(&self) -> usize {
         if self.local_training_bytes.is_some() {
             LOCAL_BYTES
         } else {
