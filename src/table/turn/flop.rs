@@ -3,6 +3,7 @@
 
 use super::{AtomicBool, Card, Chance, Ordering, ThreadPool, combo_cards};
 
+mod evaluate;
 mod game;
 mod strategy;
 pub use game::Game;

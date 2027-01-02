@@ -55,6 +55,15 @@ impl Work {
         p.backward(s, true, on_card, self, best);
     }
 
+    pub(super) fn reshape(&mut self, n: usize, h: [usize; 2]) {
+        for (v, width) in self.reach.iter_mut().zip(h) {
+            v.resize(n * width, 0.);
+        }
+        let len = n * h[0].max(h[1]);
+        self.values.resize(len, 0.);
+        self.best.resize(len, 0.);
+    }
+
     pub fn new(n: usize, h: [usize; 2], river: bool) -> Self {
         let m = h[0].max(h[1]);
         Self {
@@ -177,7 +186,7 @@ impl Plan {
     }
 }
 
-fn reduce(
+pub(super) fn reduce(
     index: usize,
     n: usize,
     r: &Choice,
