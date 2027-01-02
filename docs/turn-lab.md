@@ -19,7 +19,7 @@ stack** is how much each player can still risk against the other.
    blind. There is **97.5 bb in play**.
 3. Leave the half-pot bet with one raise on both streets. Check
    **Training memory**. This setup needs 563.8 MiB for the numerical
-   arrays. With the default limit of 1024 MiB, choose **Solve both**.
+   arrays. With the default limit of 8192 MiB, choose **Solve both**.
 4. Open **Local gap** to see how much either player could gain against
    the other. At 64 rounds with DCFR+ the local gap is 0.06941% of
    this pot. Return with **Back to prices**.
@@ -127,7 +127,13 @@ If nobody can bet on the river, **Cache showdowns** trades some memory
 for repeated use of the same final hand comparisons. The app, system
 and other open studies also use memory. Leave room for them.
 
-In **Solve settings**, choose a round limit and optionally a local
+In **Solve settings**, **Use 564 MiB** sets the smallest whole MiB
+allowance for the large example. At 563 MiB, the estimate is over
+budget and **Solve both** is unavailable. The heads-up example needs
+270 MiB with its starting settings. The preset buttons go up to
+**8 GiB**. Check again after changing bets or the worker count.
+
+Choose a round limit and optionally a local
 gap goal. WSolver checks a goal every eight rounds and at the limit.
 In the large example, a 0.1% goal stops with a 0.08903% gap. Use
 **Local gap → Gap by round** to inspect the checkpoints. Some rounds

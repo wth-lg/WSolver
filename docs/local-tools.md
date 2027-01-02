@@ -1886,6 +1886,9 @@ hands without reusing cards.
 
 **Standard budget** starts with one worker, 128 MiB and 10 seconds.
 **Larger budget** allows up to eight workers, 2,048 MiB and 60 seconds.
+Choose **8 GiB local** for up to 8,192 MiB with the same eight-worker
+and 60-second limits. This sets a ceiling. A 40 MiB study still needs
+about 40 MiB of solver storage.
 The preview proposes the broadest betting menu that fits until you
 choose one yourself. Your menu then stays selected even if it exceeds
 the new budget. Estimates include reports. Leave room for the app and
@@ -1917,7 +1920,7 @@ The table shows the original budget choices.
 3. Check **Advanced sizes** and **Solve settings**. This Compact Stock
    setup uses half-pot bets, no raises and no rake. Bets reaching 95%
    of the stack go all-in. Choose **Solve spot** when ready.
-   Both budgets aim for a 0.1% gap in up to 500 rounds. More workers
+   All three budgets aim for a 0.1% gap in up to 500 rounds. More workers
    can use more memory and still miss the goal. Treat misses as provisional.
 
 For a smaller exercise, repeat **Preflop model → Price decision** with
@@ -1932,6 +1935,20 @@ The recorded line must fit the preflop menu and reach the flop without
 a fold or all-in. If a size is missing, try pricing a later decision.
 The model needs training support and a compatible pair with positive
 weight. Rare lines can be uncertain even when the draft fits.
+
+#### Supply ranges from a multi-seat hand
+
+In **Review**, open a hand where two players reached the flop after
+another player folded. Choose **Study flop ranges**. Enter your
+estimates for the two live players. **128 MiB** suits a first preview.
+Choose **8 GiB local → Preview Study** if you plan to add more bets
+in Study. Check the pot, remaining stack and compatible hands.
+**Replace Study** transfers the draft and its budget. Only **Solve
+spot** starts training.
+
+This exercise pairs your two ranges after removing the flop. It does
+not model which cards the other seats folded. The pot includes their
+contributions.
 
 ## Compare a river call after rake
 
@@ -2351,7 +2368,7 @@ fee. Enter 0–100% and a nonnegative cap in bb. A blank cap means
 uncapped. Zero in either field disables the fee.
 
 Each run allows 1–100,000 rounds and uses the displayed time limit
-(15 seconds in this example). **Limit** accepts 1–1,536 MiB.
+(15 seconds in this example). **Limit** accepts 1–8,192 MiB.
 **Estimated bytes** covers one solver and both reports. Process memory
 can be higher. **Learned bytes** counts the training arrays for one run.
 
@@ -2570,10 +2587,22 @@ The turn bet of 6 becomes 6.25 at 95% and stays 6 at 100%.
 
 Open **Library → Catch a bluff → Solve settings**. Both solvers use
 the current ranges and sizes. The default limits are 1,536 MiB, 2,000
-iterations and 15 seconds. **Memory** accepts 1–1,536 MiB for Native
-and 1–2,048 MiB for Compact Study. Eligible Stock flops can request
-[a larger one-time allowance](#review-a-wide-flop) from **Estimate**.
-Reduce a larger value to 1,536 MiB or less before applying Native settings.
+iterations and 15 seconds. For a local solve, **Memory** accepts
+**1–8,192 MiB** with either Native or Compact on this Mac. 8 GiB
+equals 8,192 MiB. The limit covers the solver. Leave extra room for
+the app, your other work and macOS.
+
+Choose **Estimate**. If the study exceeds your budget and fits within
+8 GiB, you may see **Use** followed by the smallest whole MiB limit.
+This changes the draft and checks it again. Verify the estimate, then
+choose **Apply → Solve spot**. Cancel keeps the previous limit.
+If you changed the worker count, refresh the estimate before accepting
+a figure. The memory allowance does not change the node limit. For a
+longer Stock run, [review a wide flop](#review-a-wide-flop).
+
+Sharing and reopening files have separate limits. For a large Compact
+result, use **Save spot** to keep the setup. A Compact result above
+2,048 MiB of estimated storage stays in this session.
 
 - **Native** is the default. It offers **Estimate** before training.
   **Reduced · i16** saves memory at the cost of precision.
@@ -2678,10 +2707,16 @@ set the cap to 0, leave **Add shove off** and conversion at 95%, then **Apply**.
 
 Choose **Solve settings → Compact solver → Stock → Keep separate →
 Estimate**. The example needs 7,452 MiB for training and **7,454 MiB**
-including reports. You can stop here. **Review wide solve** is for an
-unlocked physical `f32` cash flop with up to 16 threads when the estimate
-with reports exceeds 2,048 MiB and fits **8,192 MiB**. Above that, remove
-sizes or narrow the ranges. Smaller jobs use ordinary limits.
+including reports. To run an ordinary solve, choose **Use 7454 MiB**
+if offered, then **Apply → Solve spot**. You can also type `8192` in
+**Memory**. Check the time and round limits as well. A larger memory
+allowance alone does not bring the answer closer to equilibrium.
+
+For a longer one-time run, leave the draft below the estimate.
+**Review wide solve** is available for an unlocked physical `f32` cash
+flop with up to 16 threads when the estimate with reports exceeds both
+your selected limit and 2,048 MiB, and fits **8,192 MiB**. Above that,
+try one fewer bet size. Removing an action changes the game.
 
 1. Check your ranges in Study. Choose **Review wide solve** and verify
    the board, stacks, sizes, target and iteration limit.
@@ -2698,7 +2733,8 @@ sizes or narrow the ranges. Smaller jobs use ordinary limits.
    none if no check finished. Treat a missed target as provisional.
    **Cancel solve** discards the run.
 
-The Mac checks memory before starting and again before allocation.
+For this one-time run, the Mac checks memory before starting and again
+before allocation.
 Pressure must be normal. The allowance plus 2,048 MiB must fit both
 half the installed memory and the available estimate (free memory
 plus half the file-backed pages). Rising pressure can cancel the run.
@@ -5061,7 +5097,8 @@ for legal-deal probabilities and best-response limits.
   training. `seconds_per_iteration` is the engine's rough two-thread
   projection. `solve` rejects trees that fail the estimate. The budget
   covers nodes, strategy and regret storage, and showdown tables.
-  Set `max_memory_mb` to 1–4,096 MiB (default 1,024) for postflop jobs.
+  Set `max_memory_mb` to 1–8,192 MiB (default 1,024) for local postflop
+  jobs on a 64-bit machine.
   The three-player budget covers the expanded tree and training arrays.
   Peak process memory can be higher in either mode.
 - Heads-up trees allow 50,000,000 nodes on the flop and 500,000 on the
