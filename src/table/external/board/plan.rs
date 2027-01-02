@@ -51,9 +51,13 @@ impl Config {
         if !(1..=100000).contains(&self.batches)
             || !(1..=256).contains(&self.draws)
             || !(1..=16).contains(&self.threads)
-            || !(8..=2048).contains(&self.max_memory_mb)
+            || !(8..=crate::MAX_SOLVE_MIB).contains(&self.max_memory_mb)
         {
-            return Err("Use 1–100000 batches, 1–256 draws, 1–16 workers and 8–2048 MiB.");
+            return Err(if crate::MAX_SOLVE_MIB == 8192 {
+                "Use 1–100000 batches, 1–256 draws, 1–16 workers and 8–8192 MiB."
+            } else {
+                "Use 1–100000 batches, 1–256 draws, 1–16 workers and 8–2048 MiB."
+            });
         }
         Ok(())
     }

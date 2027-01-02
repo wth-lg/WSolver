@@ -48,8 +48,10 @@ impl Policy {
     /// is in bytes for the policy only, excluding the shared board.
     pub fn uniform(board: Arc<Board>, limit: usize) -> Result<Self, &'static str> {
         let bytes = board.policy_bytes();
-        if bytes > limit || bytes > 2048 << 20 {
-            return Err("Use fewer bet sizes or increase the policy budget up to 2048 MiB.");
+        if bytes > limit || bytes > crate::MAX_SOLVE_MIB << 20 {
+            return Err(
+                "Use fewer bet sizes or increase the policy budget within the local limit.",
+            );
         }
         let n = board.tree.node_count();
         let mut data = zeros((n - 1) * COMBOS)?;
