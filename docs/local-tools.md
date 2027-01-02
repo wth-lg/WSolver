@@ -6,6 +6,11 @@ On **Home**, pick a card lesson under **Guided lessons**, then choose
 In **Count outs**, choose **4 outs**. Any six wins on the river.
 **Draw two ways** asks how many turn cards make a straight or flush.
 
+- Choose **Turn lab** on Home or press **⌘K** and search for it.
+  **Open small pot** and **Open 4-bet pot** give you the same top pair.
+  [Try both](turn-lab.md) or use **More boards → Edit cards**. Open the
+  [method guide](turn-methods.md) to see how often each rule reached its
+  target. Use **Saved turns** for setups you kept on this Mac.
 - Open **Deep preflop** on Home. **Practice first** (**P**) gives you
   [five choices before the answer](preflop-focus.md#play-before-seeing-the-prices).
   **Solve here** (**S**) estimates a reply for the player to act. Compare
@@ -2753,10 +2758,10 @@ opens finished reports you can study or practice.
 
 **Before updating**, keep the app that made your save. To
 resume 0.74 progress or an earlier run, use the exact build that saved
-it. Keep that app in its own Finder folder and unpack 0.84 elsewhere.
-Those older builds share one slot. WSolver 0.84 leaves it alone.
-Versions 0.75 through 0.84 share eight newer slots. Stock works in all
-ten versions. The other eight methods require 0.76 through 0.84.
+it. Keep that app in its own Finder folder and unpack 0.85 elsewhere.
+Those older builds share one slot. WSolver 0.85 leaves it alone.
+Versions 0.75 through 0.85 share eight newer slots. Stock works in all
+eleven versions. The other eight methods require 0.76 through 0.85.
 
 #### Save your first round
 

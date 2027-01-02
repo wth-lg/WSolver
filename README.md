@@ -12,13 +12,19 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.84.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.85.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 through 0.84 share eight newer slots.
-For studies using any method besides Stock, open 0.76 through 0.84.
+can resume it. Versions 0.75 through 0.85 share eight newer slots.
+For studies using any method besides Stock, open 0.76 through 0.85.
 
 ## Mac quick start
+
+**What changes when the pot gets bigger?** Open **Turn lab → Open
+4-bet pot → Solve both**. With K♣ Q♦, try checking first. Then play the
+same hand for a 5 bb pot. [Compare the prices](docs/turn-lab.md),
+practice a hand group or pick a different board in **More boards**.
+Both streets are solved together. [See the nine methods](docs/turn-methods.md).
 
 **Would you bet top pair?** From Home, choose **Deep preflop → Call and
 choose flop**. After the call, the pot is 48.5 bb. Try **Practice flop**
@@ -565,7 +571,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.84.0, build 88).
+The script builds and verifies `target/WSolver.app` (0.85.0, build 89).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).
