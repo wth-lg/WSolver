@@ -12,13 +12,22 @@ Under **Assets**, choose the app ZIP. Unzip it in Finder and open
 signed ad hoc, without an Apple Developer ID or notarization. macOS may
 block the first launch. No account is required.
 
-This guide covers **0.83.0**. Each ZIP includes its own guide. To resume
+This guide covers **0.84.0**. Each ZIP includes its own guide. To resume
 [live progress](docs/local-tools.md#save-live-progress) from 0.74 or earlier,
 keep the original app in a separate Finder folder. Only the same build
-can resume it. Versions 0.75 through 0.83 share eight newer slots.
-For studies using any method besides Stock, open 0.76 through 0.83.
+can resume it. Versions 0.75 through 0.84 share eight newer slots.
+For studies using any method besides Stock, open 0.76 through 0.84.
 
 ## Mac quick start
+
+**Would you bet top pair?** From Home, choose **Deep preflop → Call and
+choose flop**. After the call, the pot is 48.5 bb. Try **Practice flop**
+to answer first, or **Solve flop → Compare moves** to see K♣ Q♦ on
+Q♠ 8♥ 3♣. Check the same decision on fresh deals, [follow the bet to the
+river](docs/after-preflop.md#play-to-the-river) or practice on **Five
+new flops**. The earlier decisions stay fixed. Each new study adds
+one round of betting and assumes no bets on later cards.
+[Why the method changes](docs/board-methods.md).
 
 **Would you call a 4-bet?** Open **Deep preflop** on Home. You have
 10 bb in the pot. The first player raised to 24 bb. Choose **Practice
@@ -556,7 +565,7 @@ scripts/bundle-mac.sh
 open target/WSolver.app
 ```
 
-The script builds and verifies `target/WSolver.app` (0.83.0, build 87).
+The script builds and verifies `target/WSolver.app` (0.84.0, build 88).
 See [Terminal commands and solver limits](docs/local-tools.md#solve-your-own-spot),
 [`solve-compact` strategy reports](docs/compare-cfr.md#solve-one-method-and-inspect-queens)
 and [Rust examples](docs/local-tools.md#rust-examples).

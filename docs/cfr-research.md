@@ -1,5 +1,12 @@
 # Which CFR research helps you study a hand?
 
+**After a preflop call**, [try the flop](after-preflop.md) with four
+folded players or with only two seats dealt. The [board comparisons](board-methods.md)
+cover twelve updates across 5,886 fits. They separate a complete
+two-player best response from an estimated change measured on fresh
+deals. Keep each earlier strategy fixed. In particular, a later study
+cannot certify that a preflop play was optimal.
+
 **If you face another raise before the flop,** [compare six sampled
 updates](preflop-focus.md). With the opening held fixed and 64 batches
 per reply, the smallest measured benefit of changing the current action

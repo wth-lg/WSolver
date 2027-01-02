@@ -15,6 +15,13 @@ In **Count outs**, choose **4 outs**. Any six wins on the river.
   budget, workers and methods. [Keep up to 24 tables](preflop-focus.md#change-the-game-or-save-a-setup)
   locally. This cash study uses two to nine players, no rake and a board
   dealt without further bets.
+- From that table, choose **Call and choose flop** (**F**) to start
+  [a separate board study](after-preflop.md). **Practice flop** hides
+  the answer. **Solve flop** shows both prices. Open **Compare moves**
+  (**C**), **Browse hands** (**G**), **Strategy check** (**I**) or
+  **Review line** (**H**). **Five new flops** (**J**) changes the board
+  between questions. See [which method Auto uses](board-methods.md)
+  and [how to reopen a board](after-preflop.md#make-it-your-own).
 - Open **Study turn** on Home to [train the turn and river
   together](two-streets.md). Use **Read guide → Compare hands**
   to find the hands behind a change in betting. Choose **Follow
@@ -2746,10 +2753,10 @@ opens finished reports you can study or practice.
 
 **Before updating**, keep the app that made your save. To
 resume 0.74 progress or an earlier run, use the exact build that saved
-it. Keep that app in its own Finder folder and unpack 0.83 elsewhere.
-Those older builds share one slot. WSolver 0.83 leaves it alone.
-Versions 0.75 through 0.83 share eight newer slots. Stock works in all
-nine versions. The other eight methods require 0.76 through 0.83.
+it. Keep that app in its own Finder folder and unpack 0.84 elsewhere.
+Those older builds share one slot. WSolver 0.84 leaves it alone.
+Versions 0.75 through 0.84 share eight newer slots. Stock works in all
+ten versions. The other eight methods require 0.76 through 0.84.
 
 #### Save your first round
 
