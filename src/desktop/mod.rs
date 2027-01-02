@@ -6,6 +6,7 @@ mod jobs;
 mod library;
 mod limits;
 mod live;
+mod memory;
 mod model;
 mod paint;
 mod personal;
@@ -504,70 +505,12 @@ impl Desk {
             }
         };
         panel(ui, main);
+        if self.memory_review(ui, main) {
+            return;
+        }
         let p = main.center() - vec2(210., 74.);
         heading(ui, p, title, 25., color);
         paragraph(ui, rect(p.x, p.y + 34., 430., 130.), &body, MUTED);
-        if matches!(self.state, State::Failed(_))
-            && (body.starts_with(model::COMPACT_MEMORY)
-                || (body.starts_with("tree exceeds the ")
-                    && body.contains("MiB budget or node limit")))
-        {
-            let retry = match &self.state {
-                State::Failed(problem) if self.live.is_none() && !self.draining(ui) => {
-                    problem.retry_mib
-                }
-                _ => None,
-            };
-            let tip = if retry.is_some() {
-                "You can run this spot as entered. This updates the memory limit in Solve settings. Leave room for the app and macOS."
-            } else {
-                "Check how much memory this game needs. If it fits within 8 GiB, you can raise the limit without changing the cards or bets."
-            };
-            paragraph(ui, rect(p.x, p.y + 94., 430., 70.), tip, TEXT);
-            readout(ui, rect(p.x, p.y, 430., 164.), "memory review", || {
-                format!("{title}. {body} {tip}")
-            });
-            let open = rect(p.x, p.y + 168., 204., 40.);
-            if button(ui, open, "Open solve settings", None) {
-                self.limits.open(self.setup.limits);
-            }
-            if button(
-                ui,
-                open.translate(vec2(216., 0.)),
-                "Check memory",
-                retry.is_none().then_some(MINT),
-            ) {
-                self.limits.check_memory(self.setup.limits);
-                ui.ctx()
-                    .request_discard("Check this spot's memory requirement");
-            }
-            if let Some(mib) = retry
-                && button(
-                    ui,
-                    rect(p.x, p.y + 220., 420., 44.),
-                    &format!("Use {mib} MiB & solve"),
-                    Some(MINT),
-                )
-                && !ui.input(|i| {
-                    i.events.iter().any(|event| {
-                        matches!(
-                            event,
-                            Event::Key {
-                                key: Key::Enter | Key::Space,
-                                repeat: true,
-                                ..
-                            }
-                        )
-                    })
-                })
-            {
-                self.setup.limits.max_memory_mb = mib;
-                self.solve(ui.ctx(), None);
-                ui.ctx()
-                    .request_discard("Solve within the approved memory limit");
-            }
-            return;
-        }
         let tip = if !self.parents.is_empty() && matches!(self.state, State::Failed(_)) {
             "Adjust bet sizes or solve settings here, or go back to the previous street to try a different card. Your earlier solution is still available."
         } else if matches!(self.state, State::Failed(_)) && self.setup.limits.compact.is_some() {

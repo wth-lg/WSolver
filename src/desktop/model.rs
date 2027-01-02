@@ -196,9 +196,16 @@ impl Default for Setup {
 
 pub(super) const COMPACT_MEMORY: &str = "The compact solver needs at least ";
 
+#[derive(Clone, Copy)]
+pub(super) enum Ceiling {
+    Nodes,
+    Memory,
+}
+
 pub(super) struct Failure {
     pub message: String,
     pub retry_mib: Option<u32>,
+    pub ceiling: Option<Ceiling>,
 }
 
 pub(super) fn native_price(mut spot: Spot) -> Result<(wsolver::Estimate, Option<u32>), String> {
@@ -217,6 +224,7 @@ impl From<String> for Failure {
         Self {
             message,
             retry_mib: None,
+            ceiling: None,
         }
     }
 }
@@ -465,9 +473,20 @@ impl Setup {
             if failure.message.starts_with("tree exceeds the ")
                 && failure.message.contains("MiB budget or node limit")
                 && let Ok(tree) = self.study_tree()
-                && let Ok((_, retry)) = native_price(tree.spot().clone())
+                && let Ok((quote, retry)) = native_price(tree.spot().clone())
             {
                 failure.retry_mib = retry;
+                if retry.is_none() {
+                    failure.ceiling = Some(if quote.total_mb > f64::from(Limits::LOCAL_MIB) {
+                        Ceiling::Memory
+                    } else {
+                        Ceiling::Nodes
+                    });
+                }
+                failure.message = format!(
+                    "Native counted {} nodes, {:.3} MiB. Your {} MiB budget is unchanged.",
+                    quote.tree_nodes, quote.total_mb, self.limits.max_memory_mb
+                );
             }
             failure
         })
@@ -486,6 +505,7 @@ impl Setup {
             .schedule();
         let sharing = self.limits.sharing();
         let mut retry_mib = None;
+        let mut ceiling = None;
         let mut study = self
             .study(false, |tree| {
                 if guarded {
@@ -499,14 +519,21 @@ impl Setup {
                     if !guarded
                         && let Some(("compact training with reports", mib)) = compact_price(&error)
                         && mib > budget as usize
-                        && mib <= Limits::LOCAL_MIB as usize
                     {
-                        retry_mib = Some(mib as u32);
+                        if mib <= Limits::LOCAL_MIB as usize {
+                            retry_mib = Some(mib as u32);
+                        } else {
+                            ceiling = Some(Ceiling::Memory);
+                        }
                     }
                     compact_error(error, budget)
                 })
             })
-            .map_err(|message| Failure { message, retry_mib })?;
+            .map_err(|message| Failure {
+                message,
+                retry_mib,
+                ceiling,
+            })?;
         study.guarded = guarded;
         Ok(study)
     }
