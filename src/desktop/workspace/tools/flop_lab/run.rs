@@ -401,14 +401,11 @@ impl Solve {
         let mut note = String::new();
         if let Some(values) = hand {
             for (i, v) in values.iter().enumerate() {
-                let card = row(88. + i as f32 * 68., 58.);
+                let dy = (132. / values.len() as f32).min(66.);
+                let card = row(83. + i as f32 * dy, dy - 5.);
                 ui.painter().rect_filled(card, 8, WELL);
                 let color = if i == 0 { MINT } else { GOLD };
-                let name = if i == 0 {
-                    "Check".into()
-                } else {
-                    format!("Bet {} bb", v.add)
-                };
+                let name = prices::name(v, false);
                 let rate = format!("{:.2}%", v.frequency * 100.);
                 heading(ui, card.left_center() + vec2(14., 0.), &name, 17., TEXT);
                 crate::desktop::paint::right(

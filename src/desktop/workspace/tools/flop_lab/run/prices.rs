@@ -87,7 +87,7 @@ impl View {
         label(ui, row(141., 22.).left_center(), &caption, 14., MUTED);
         if let Some(values) = read {
             let w = a.width();
-            let head = row(174., 24.);
+            let head = row(164., 22.);
             let x = |f: f32| a.left() + f * w;
             label(ui, head.left_center() + vec2(10., 0.), "Move", 14., MUTED);
             let result = if self.net { "Net" } else { "From now" };
@@ -96,7 +96,8 @@ impl View {
             }
             let faces = values.iter().any(|v| v.action == Action::Call);
             for (i, v) in values.iter().enumerate() {
-                let area = row(201. + 46. * i as f32, 42.);
+                let step = ((a.height() - 333.) / values.len() as f32).min(46.);
+                let area = row(189. + i as f32 * step, step - 4.);
                 let val = if self.net { v.net } else { v.from_here };
                 let name = name(v, faces);
                 let tones = match v.action {
@@ -133,7 +134,7 @@ impl View {
         };
         paragraph(
             ui,
-            a.with_min_y(a.bottom() - 147.).with_max_y(a.bottom() - 50.),
+            a.with_min_y(a.bottom() - 140.).with_max_y(a.bottom() - 50.),
             help,
             MUTED,
         );

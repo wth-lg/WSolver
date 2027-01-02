@@ -10,9 +10,9 @@ pub(super) struct Panel {
 pub(super) fn decode(s: &str) -> Result<felt::Snapshot, String> {
     let d = FlopStudy::from_json(s.as_bytes())?;
     for street in [&d.source.rounds[0].levels, &d.turn, &d.river] {
-        if !matches!(street.as_slice(),[l] if l.overrides.is_empty() && matches!(l.common.as_slice(),[Size::Pot(_) | Size::AllIn]))
+        if !matches!(street.as_slice(),[l] if l.overrides.is_empty() && (1..=3).contains(&l.common.len()) && l.common.iter().all(|s|matches!(s,Size::Pot(_)|Size::AllIn)))
         {
-            return Err("For now, use one pot percentage or one all-in per street in Flop lab. Open other sizes in the terminal.".into());
+            return Err("Use one to three shared bet sizes on each street. Choose pot percentages or all-in, with no raises.".into());
         }
     }
     felt::Snapshot::new(d)

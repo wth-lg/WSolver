@@ -101,7 +101,8 @@ impl Set {
                 heading(ui, row(52., 29.).left_center(), &note, 18., TEXT);
                 speech.push_str(&note);
                 for (i, m) in values.iter().enumerate() {
-                    let b = row(102. + i as f32 * 63., 54.);
+                    let step = (150. / values.len() as f32).min(63.);
+                    let b = row(89. + i as f32 * step, step - 5.);
                     feedback(ui, b, m, i == idx, &mut speech);
                 }
                 let help = "You chose the outlined move. Each row shows how often this strategy plays it and the expected value from now. With a high gap, both can change.";
@@ -128,8 +129,11 @@ impl Set {
                 speech.push(' ');
                 for (i, v) in values.iter().enumerate() {
                     let name = format!("{}   {}", i + 1, prices::name(v, false));
-                    if button(ui, row(110. + i as f32 * 71., 60.), &name, None)
-                        || key(ui, [Key::Num1, Key::Num2][i])
+                    let step = (169. / values.len() as f32).min(71.);
+                    if button(ui, row(99. + i as f32 * step, step - 7.), &name, None)
+                        || [Key::Num1, Key::Num2, Key::Num3, Key::Num4]
+                            .get(i)
+                            .is_some_and(|&k| key(ui, k))
                     {
                         self.picks.push(i);
                         ui.ctx().request_discard("Reveal prices");
