@@ -8,11 +8,13 @@ use std::sync::{
 };
 use wsolver::table::turn::flop::{FlopStudy, Prepared};
 mod felt;
+mod resources;
 mod run;
 
 #[derive(Default)]
 pub(super) struct Panel {
     large: bool,
+    resources: bool,
     snapshot: Option<felt::Snapshot>,
     solve: run::Solve,
     loading: Option<Loading>,
@@ -114,6 +116,23 @@ impl Panel {
             if self.solve.show(ui, a, &d, p) {
                 return;
             }
+            if self.resources {
+                if resources::show(ui, a, &mut snap.setup, p) {
+                    self.resources = false;
+                    ui.ctx().request_discard("Review the new budget");
+                }
+                return;
+            }
+            if button(
+                ui,
+                rect(a.right() - 136., a.top(), 136., 33.),
+                "Resources",
+                None,
+            ) || key(ui, Key::W)
+            {
+                self.resources = true;
+                ui.ctx().request_discard("Set worker count and memory");
+            }
             let b = p.budget();
             heading(
                 ui,
@@ -143,10 +162,20 @@ impl Panel {
                     row.right_center(),
                     v,
                     15.,
-                    if i == 2 { MINT } else { TEXT },
+                    if i == 4 && !resources::fits(&d, p) {
+                        CORAL
+                    } else if i == if d.compact { 2 } else { 3 } {
+                        MINT
+                    } else {
+                        TEXT
+                    },
                 );
             }
-            let help = "Compact history rounds the stored training numbers. Final prices use double precision. Allow extra memory for the app.";
+            let help = if !resources::fits(&d, p) {
+                "Over your limit. Choose Resources to change the precision or memory allowance."
+            } else {
+                "Compact history rounds the stored training numbers. Final prices use double precision. Allow extra memory for the app."
+            };
             paragraph(ui, line(206., 81.), help, MUTED);
             readout(ui, a, "flop budget", || {
                 format!(
@@ -157,7 +186,7 @@ impl Panel {
                         .join(". ")
                 )
             });
-            if self.solve.settings(ui, a, d, p) {
+            if self.solve.settings(ui, a, d, p, &mut self.resources) {
                 self.ready = None;
                 ui.ctx().request_discard("Return to pots");
             }
