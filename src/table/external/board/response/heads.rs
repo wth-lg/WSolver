@@ -3,12 +3,9 @@
 //! there is no later betting decision in the evaluated game.
 
 use super::{COMBOS, Item, Policy};
-use crate::table::{
-    MAX_SEATS,
-    external::{
-        Rule,
-        board::{Config, Draw, plan::STACK, policy::zeros},
-    },
+use crate::table::external::{
+    Rule,
+    board::{Config, Draw, plan::STACK, policy::zeros},
 };
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,36 +55,7 @@ impl Policy {
         if cancelled() {
             return Ok(None);
         }
-        let known = &self.board.cards;
-        let mut board = [0; 5];
-        board[..known.len()].copy_from_slice(known);
-        let mut runouts = Vec::new();
-        match known.len() {
-            3 => {
-                for a in 0..52 {
-                    if known.contains(&a) {
-                        continue;
-                    }
-                    for b in 0..a {
-                        if known.contains(&b) {
-                            continue;
-                        }
-                        board[3] = a;
-                        board[4] = b;
-                        runouts.push(board);
-                    }
-                }
-            }
-            4 => {
-                for r in 0..52 {
-                    if !known.contains(&r) {
-                        board[4] = r;
-                        runouts.push(board);
-                    }
-                }
-            }
-            _ => runouts.push(board),
-        }
+        let runouts = self.board.checkdowns();
         let workers = plan.workers.min(runouts.len());
         let len = self.board.scratch_len();
         let mut lanes = (0..workers)
@@ -108,17 +76,7 @@ impl Policy {
             let wave = &mut lanes[..chunk.len()];
             pool.install(|| {
                 wave.par_iter_mut().zip(chunk).for_each(|(lane, &cards)| {
-                    lane.evaluate(
-                        self,
-                        &Draw {
-                            pair: [0, 1],
-                            cards,
-                            hands: [[0; 2]; MAX_SEATS],
-                            seats: 2,
-                            weight: 1.,
-                        },
-                        true,
-                    );
+                    lane.evaluate(self, &Draw::duel([0, 1], cards), true);
                 })
             });
             for lane in wave {

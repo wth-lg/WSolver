@@ -3,7 +3,7 @@
 //! remaining choices follow the fixed profile, including the hero's.
 
 use super::{
-    COMBOS, Deck, Policy,
+    COMBOS, Deck, Draw, Policy,
     policy::{column, start, zeros},
     walk::Walk,
 };
@@ -93,11 +93,18 @@ impl<'a> Quote<'a> {
         prices: &mut Prices,
         work: &mut [f64],
     ) -> Result<(), &'static str> {
-        prices.mass.fill(0.);
         let Some(draw) = self.deck.draw(self.pair, seed, proposal)? else {
+            prices.mass.fill(0.);
             prices.net.fill(0.);
             return Ok(());
         };
+        self.evaluate(&draw, prices, work);
+        Ok(())
+    }
+
+    pub(super) fn evaluate(&self, draw: &Draw, prices: &mut Prices, work: &mut [f64]) {
+        debug_assert_eq!(self.pair, draw.pair());
+        prices.mass.fill(0.);
         let ranks = draw.ranks();
         let [seat, opp] = self.pair;
         let w = &self.prior[opp];
@@ -114,6 +121,5 @@ impl<'a> Quote<'a> {
             let i = start(j + 1);
             run.visit(next, draw.weight(), w, &mut prices.net[i..i + COMBOS], work);
         }
-        Ok(())
     }
 }
