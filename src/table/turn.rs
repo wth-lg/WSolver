@@ -2,6 +2,7 @@
 //! earlier profile fixed, including the reach of each player who folded.
 
 mod checkdown;
+pub mod flop;
 mod linked;
 pub use linked::{Linked, Prepared};
 mod quote;
