@@ -11,6 +11,7 @@ mod felt;
 mod method;
 mod resources;
 mod run;
+mod stop;
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -60,6 +61,7 @@ impl Panel {
         let foot = a.with_min_y(a.bottom() - 44.);
         let snap = self.snapshot.get_or_insert_with(|| {
             FlopStudy::lesson(self.large)
+                .map(|d| FlopStudy { rounds: 32, ..d })
                 .and_then(felt::Snapshot::new)
                 .expect("valid starting flop")
         });
@@ -115,6 +117,9 @@ impl Panel {
             }
         } else if let Some(p) = &self.ready {
             if self.solve.show(ui, a, &d, p) {
+                return;
+            }
+            if self.solve.stop_rule(ui, a, &mut snap.setup) {
                 return;
             }
             if self.solve.method(ui, a, &mut snap.setup) {
@@ -190,7 +195,10 @@ impl Panel {
                         .join(". ")
                 )
             });
-            if self.solve.settings(ui, a, d, p, &mut self.resources) {
+            if self
+                .solve
+                .settings(ui, a, &mut snap.setup, p, &mut self.resources)
+            {
                 self.ready = None;
                 ui.ctx().request_discard("Return to pots");
             }

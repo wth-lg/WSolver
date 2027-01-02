@@ -14,7 +14,12 @@ pub(super) fn workers(d: &FlopStudy) -> String {
         if d.workers == 1 { "" } else { "s" }
     )
 }
-fn buttons<T: Copy + PartialEq>(ui: &mut Ui, r: Rect, choices: &[(T, &str)], selected: &mut T) {
+pub(super) fn buttons<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    r: Rect,
+    choices: &[(T, &str)],
+    selected: &mut T,
+) {
     let width = (r.width() + 6.) / choices.len() as f32;
     for (i, &(value, name)) in choices.iter().enumerate() {
         let b = rect(r.left() + width * i as f32, r.top(), width - 6., r.height());
