@@ -4,6 +4,8 @@
 use super::{AtomicBool, Card, Chance, Ordering, ThreadPool, combo_cards};
 
 mod evaluate;
+mod train;
+pub use train::Solution;
 mod game;
 mod strategy;
 pub use game::Game;
