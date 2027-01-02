@@ -95,7 +95,11 @@ impl Study {
             "practice group",
             || title.clone(),
         );
-        let msg = "Drawing five hands from this player’s range and checking each move on two sets of deals…";
+        let msg = if self.fit.policy().board().exact_river() {
+            "Drawing five hands and pricing all opposing hands…"
+        } else {
+            "Drawing five hands from this player’s range and checking each move on two sets of deals…"
+        };
         if round.attempt.leave_review(ui) {
             return;
         }
@@ -152,8 +156,8 @@ impl Attempt {
             index,
             actions,
             questions,
-            draws,
             flops,
+            ..
         } = view;
         let node = board.tree().node(index).unwrap();
         let player = node.actor().unwrap();
@@ -239,7 +243,7 @@ impl Attempt {
         });
         let b = right_box.shrink(22.);
         if let Some(m) = chosen {
-            answer::show(ui, b, question, m, node, actions, draws);
+            answer::show(ui, b, question, m, node, &view);
             let next = if self.reviewing.is_some() {
                 "Back to results"
             } else if i == 4 {
