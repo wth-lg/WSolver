@@ -5,40 +5,53 @@ fn mib(bytes: usize) -> String {
 }
 
 impl Info {
-    pub(super) fn top(&self, ui: &Ui, area: Rect) {
+    pub(super) fn top(&self, ui: &Ui, area: Rect, reading: Option<&wsolver::table::turn::Reading>) {
+        let river = reading.and_then(|r| r.decision().card);
+        let street = if river.is_some() { "River" } else { "Turn" };
         ui.painter().rect_filled(area, 14, rgb(16, 51, 52));
         let b = area.shrink(18.);
         let h = (b.height() - 28.).min(124.);
         let w = h * 0.72;
         let first = b.left();
         let last = b.right() - 2. * w - 8.;
-        heading(ui, pos2(first, b.top() + 7.), "TURN", 13., MINT);
-        heading(ui, pos2(last, b.top() + 7.), "YOUR HAND", 13., MINT);
+        heading(
+            ui,
+            pos2(first, b.top() + 7.),
+            street.to_uppercase(),
+            13.,
+            MINT,
+        );
+        heading(ui, pos2(last, b.top() + 7.), "EXAMPLE HAND", 13., MINT);
         let face = |x: f32| rect(x, b.top() + 26., w, h);
         for (i, &c) in self.board.iter().enumerate() {
             card(ui, face(first + i as f32 * (w + 8.)), c)
         }
         let hidden = face(first + 4. * (w + 8.));
-        outline(ui, hidden, 8, MINT);
-        ui.painter()
-            .text(hidden.center(), Align2::CENTER_CENTER, "?", bold(26.), MINT);
+        if let Some(c) = river {
+            card(ui, hidden, c);
+        } else {
+            outline(ui, hidden, 8, MINT);
+            ui.painter()
+                .text(hidden.center(), Align2::CENTER_CENTER, "?", bold(26.), MINT);
+        }
         for (i, &c) in self.hand.iter().enumerate() {
             card(ui, face(last + i as f32 * (w + 8.)), c)
         }
         let x = hidden.right() + 26.;
-        let pot = format!("{} bb in play", amount(self.chips.pot));
-        heading(ui, pos2(x, b.center().y - 7.), &pot, 23., TEXT);
-        label(
-            ui,
-            pos2(x, b.center().y + 25.),
-            "The river is still hidden",
-            16.,
-            MINT,
+        let value = reading.map_or_else(|| amount(self.chips.pot), |r| r.pot().to_string());
+        let pot = format!("{value} bb in play");
+        let note = reading.map_or_else(
+            || "The river is still hidden".to_string(),
+            |r| format!("{} bb left to play", r.left()),
         );
+        heading(ui, pos2(x, b.center().y - 7.), &pot, 23., TEXT);
+        label(ui, pos2(x, b.center().y + 25.), &note, 16., MINT);
         readout(ui, area, "both cards", || {
+            let mut cards = self.board.to_vec();
+            cards.extend(river);
             format!(
-                "Turn {}. The river is still hidden. Your hand {}. {pot}.",
-                card_names(&self.board),
+                "{street} {}. {note}. Your hand {}. {pot}.",
+                card_names(&cards),
                 card_names(&self.hand)
             )
         });
@@ -89,7 +102,7 @@ impl Info {
 impl Game {
     pub(super) fn preview(&self, ui: &Ui, area: Rect) {
         let top = area.with_max_y(area.top() + (area.height() * 0.32).clamp(142., 192.));
-        self.info.top(ui, top);
+        self.info.top(ui, top, None);
         let body = area.with_min_y(top.bottom() + 14.);
         self.info
             .payments(ui, body.with_max_x(body.center().x - 7.));

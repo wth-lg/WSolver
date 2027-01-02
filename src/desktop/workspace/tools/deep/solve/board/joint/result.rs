@@ -1,27 +1,27 @@
 mod gap;
+mod path;
 use super::*;
 use chop_solver::equity::combo_index;
+use path::Walk;
 use wsolver::{
     postflop::update::METHODS,
-    table::turn::{Options, Price, Reading, Solution},
+    table::turn::{Options, Reading, Solution},
 };
 
 pub(super) struct Answer {
-    pub(super) explaining: bool,
+    explaining: bool,
+    walk: Walk,
     info: Info,
     solution: Arc<Solution>,
     reading: Reading,
 }
 
-fn name(m: &Price) -> String {
+fn move_name(node: wsolver::table::streets::Node<'_>, m: &wsolver::table::turn::Price) -> String {
     match m.action {
-        Move::RaiseTo(t) => format!("Bet {} bb", amount(t)),
-        Move::Call => format!("Call {} bb", m.add),
-        Move::Fold => "Fold".into(),
-        Move::Check => "Check".into(),
+        Move::RaiseTo(t) if node.bets().iter().all(|&v| v == 0) => format!("Bet {} bb", amount(t)),
+        _ => title(m.action, (m.add * 2.) as u32),
     }
 }
-
 fn rate(x: f64) -> String {
     if x > 0. && x < 0.00005 {
         "<0.01%".into()
@@ -37,7 +37,7 @@ impl Answer {
         game: Game,
         tuning: Tuning,
         progress: &AtomicU32,
-        stop: &AtomicBool,
+        stop: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let pool = ThreadPoolBuilder::new()
             .num_threads(tuning.workers)
@@ -45,7 +45,7 @@ impl Answer {
             .map_err(|e| e.to_string())?;
         let p = Arc::new(
             game.prepared
-                .build(tuning.bytes(), &pool, stop)?
+                .build(tuning.bytes(), &pool, &stop)?
                 .ok_or("Stopped.")?,
         );
         let opts = Options {
@@ -56,13 +56,14 @@ impl Answer {
             bytes: tuning.bytes(),
         };
         let fit = p
-            .train(opts, &pool, stop, |s| {
+            .train(opts, &pool, &stop, |s| {
                 progress.store(s.round + 1, Ordering::Relaxed)
             })?
             .ok_or("Stopped.")?;
-        let reading = fit.read(0, None, &pool, stop)?.ok_or("Stopped.")?;
+        let reading = fit.read(0, None, &pool, &stop)?.ok_or("Stopped.")?;
         Ok(Self {
             explaining: false,
+            walk: Walk::new(stop, pool),
             info: game.info,
             solution: Arc::new(fit),
             reading,
@@ -71,16 +72,20 @@ impl Answer {
 
     pub(super) fn show(&mut self, ui: &Ui, area: Rect) {
         let top = area.with_max_y(area.top() + (area.height() * 0.32).clamp(142., 192.));
-        self.info.top(ui, top);
+        self.info.top(ui, top, Some(&self.reading));
         let field = area.with_min_y(top.bottom() + 14.);
         panel(ui, field);
         let b = field.shrink(20.);
         let r = &self.reading;
         let [a, z] = self.info.hand;
-        let hand = r.hand(combo_index(a, z) as u16);
+        let id = combo_index(a, z) as u16;
+        let hand = r.hand(id);
+        let d = r.decision();
+        let node = self.solution.plan().tree().node(d.node).unwrap();
+        let hypothetical = d.hand(id).is_some_and(|h| h.reach == 0.);
         let range = r.range().unwrap_or_default();
         let prices = hand.as_deref().unwrap_or(&range);
-        let actor = self.info.seats[0];
+        let actor = self.info.seats[node.actor().unwrap()];
         let title = format!("{actor} to act    ·    {} bb already paid", r.paid());
         let gap = 100. * self.solution.evaluation().gap() / f64::from(self.info.chips.pot);
         let quality = format!("Local gap {gap:.5}% of pot");
@@ -95,7 +100,9 @@ impl Answer {
             self.explaining = true;
             ui.ctx().request_discard("Read both best responses");
         }
-        let kind = if hand.is_some() {
+        let kind = if hypothetical {
+            "What if"
+        } else if hand.is_some() {
             "Your hand"
         } else {
             "No hand"
@@ -103,7 +110,7 @@ impl Answer {
         let mut read = format!("{title}. {quality}. ");
         let x = |frac| b.left() + frac * b.width();
         let start = b.top() + 53.;
-        heading(ui, pos2(x(0.014), start), "Move", 14., MUTED);
+        heading(ui, pos2(x(0.014), start), "Play a move", 14., MUTED);
         for (frac, name) in [
             (0.32, kind),
             (0.47, "Range"),
@@ -114,6 +121,16 @@ impl Answer {
             right(ui, pos2(x(frac), start), name, 14., MUTED);
         }
         let height = ((b.height() - 127.) / prices.len().max(1) as f32).min(65.);
+        let mut play = None;
+        if prices.is_empty() {
+            label(
+                ui,
+                pos2(x(0.014), start + 50.),
+                "No hands reach this choice. Undo a move to try another line.",
+                16.,
+                GOLD,
+            );
+        }
         for (i, m) in prices.iter().enumerate() {
             let slot = rect(
                 b.left(),
@@ -132,18 +149,43 @@ impl Answer {
                     rgb(15, 23, 34)
                 },
             );
-            let move_name = name(m);
+            let move_name = move_name(node, m);
+            let response = hit(ui, slot, ("play joint", d.node, i));
+            response.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, true, format!("Play {move_name}"))
+            });
+            if response.hovered() || response.has_focus() {
+                outline(ui, slot, 8, MINT);
+            }
+            if response.clicked()
+                || key(
+                    ui,
+                    [
+                        Key::Num1,
+                        Key::Num2,
+                        Key::Num3,
+                        Key::Num4,
+                        Key::Num5,
+                        Key::Num6,
+                        Key::Num7,
+                    ][i],
+                )
+            {
+                play = Some(node.choices().nth(i).unwrap().1.index());
+            }
             let exact = if hand.is_some() {
                 rate(m.frequency)
             } else {
                 "—".into()
             };
-            let overall = rate(range[i].frequency);
+            let overall = range
+                .get(i)
+                .map_or_else(|| "—".into(), |v| rate(v.frequency));
             heading(
                 ui,
                 pos2(x(0.014), y),
-                &move_name,
-                16.,
+                format!("{}   {move_name}", i + 1),
+                if height < 31. { 14. } else { 16. },
                 if best { MINT } else { TEXT },
             );
             let net = format!("{:+.4}", m.net);
@@ -156,18 +198,33 @@ impl Answer {
                 (0.82, &now),
                 (0.985, &loss),
             ] {
-                right(ui, pos2(x(frac), y), value, 16., TEXT);
+                right(
+                    ui,
+                    pos2(x(frac), y),
+                    value,
+                    if height < 31. { 14. } else { 16. },
+                    TEXT,
+                );
             }
             read += &format!(
                 "{move_name}. {kind} {exact}. Range {overall}. Net {net} bb. From here {now} bb. Loss {loss} bb. "
             );
         }
-        let note = if hand.is_some() {
+        let note = if prices.is_empty() {
+            ""
+        } else if hypothetical {
+            "The player never takes this line with these cards. These are hypothetical prices."
+        } else if d.node != 0 && hand.is_some() {
+            "The example hand belongs to the player to act here. Pick a move or use the number keys to continue."
+        } else if hand.is_some() {
             "Net includes earlier payments. From here counts only future chips. Loss compares moves with the same later strategy."
         } else {
             "This hand has no matching opponents. Prices apply to the reached range."
         };
         paragraph(ui, b.with_min_y(b.bottom() - 42.), note, MUTED);
         readout(ui, field, "joint answer", || format!("{read}{note}"));
+        if let Some(i) = play {
+            self.advance(ui.ctx(), i, d.card);
+        }
     }
 }
