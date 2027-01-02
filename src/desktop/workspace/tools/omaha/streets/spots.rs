@@ -288,7 +288,12 @@ impl Spot {
 
     pub fn check_budget(&self, plan: deals::Estimate, worlds: usize) -> Result<usize, String> {
         if plan.world_bound > deals::MAX_WORLDS {
-            return Err("Too many possible deals. Use fewer hands or a later street.".into());
+            let per_pair = plan.runouts_per_pair;
+            let limit = deals::MAX_WORLDS / per_pair;
+            let pairs = worlds / per_pair;
+            return Err(format!(
+                "Too many possible deals. {pairs} legal pairs × {per_pair} runouts. Keep up to {limit} pairs or use a later street."
+            ));
         }
         if plan.build_bytes > self.deal_bytes() {
             return Err(if self.local_training_bytes.is_none() {
