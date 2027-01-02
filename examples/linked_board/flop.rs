@@ -15,7 +15,7 @@ use wsolver::table::{
     turn::flop::{FlopStudy, Prepared, Solution},
 };
 
-const HELP: &str = "Use flop path FILE [1|2|4s|...], flop compare CASE [rounds] [workers] [all|method] [compact|double], flop demo|duel, flop copy demo|duel|BOARD, flop check FILE or flop open FILE. Use - for standard input.";
+const HELP: &str = "Use flop path FILE [1|2|4s|...], flop compare CASE [rounds] [workers] [all|method] [compact|double], flop demo|duel, flop copy demo|duel|BOARD, flop example CASE, flop check FILE or flop open FILE. Use - for standard input.";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn lesson(name: &str) -> Result<FlopStudy, String> {
@@ -144,6 +144,11 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let (check, d) = match args {
         [cmd, file, ..] if cmd == "path" => (false, read(file)?),
         [a] if matches!(a.as_str(), "duel" | "demo") => (false, lesson(a)?),
+        [a, b] if a == "example" => {
+            let id = b.parse::<usize>().map_err(|_| HELP)?;
+            print!("{}", FlopStudy::numbered(id)?.to_json()?);
+            return Ok(());
+        }
         [a, b] if a == "copy" => {
             print!("{}", lesson(b)?.to_json()?);
             return Ok(());
