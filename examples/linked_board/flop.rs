@@ -77,6 +77,18 @@ fn describe(d: &FlopStudy, p: &Prepared) {
         mib(b.bytes()),
         d.memory_mib
     );
+    if b.folds > 0 {
+        let layout = if b.indexed {
+            "Shared index"
+        } else {
+            "Direct rows"
+        };
+        println!(
+            "Folded cards. {layout}. Direct {:.1} MiB. Shared {:.1} MiB.",
+            mib(b.storage_bytes(false, d.compact)),
+            mib(b.storage_bytes(true, d.compact))
+        );
+    }
     println!(
         "Preflop policy fixed. Round limit {}. Method {}. Workers {}. {} history.",
         d.rounds,
