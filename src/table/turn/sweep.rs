@@ -291,18 +291,27 @@ impl Engine {
         // cross this boundary. Sum before taking any turn maximum.
         let t = &mut self.turn;
         let n = p.cards.chance.hands[s].len();
-        t.values.fill(0.);
-        if best {
-            t.best.fill(0.);
+        let first = &self.rivers[0];
+        for (i, row) in p.rows.iter().enumerate() {
+            if let Some(r) = row
+                && !r.river()
+            {
+                for h in 0..2 {
+                    let size = p.cards.chance.hands[h].len();
+                    let ids = i * size..(i + 1) * size;
+                    t.reach[h][ids.clone()].copy_from_slice(&first.reach[h][ids]);
+                }
+            }
         }
-        for h in 0..2 {
-            t.reach[h].copy_from_slice(&self.rivers[0].reach[h]);
+        for &i in &p.exits {
+            let at = i * n..(i + 1) * n;
+            t.values[at.clone()].fill(0.);
+            if best {
+                t.best[at].fill(0.);
+            }
         }
         for w in &self.rivers {
-            for (i, row) in p.rows.iter().enumerate() {
-                if row.as_ref().is_some_and(|r| !r.river()) {
-                    continue;
-                }
+            for &i in &p.exits {
                 let at = i * n..(i + 1) * n;
                 for (a, &b) in t.values[at.clone()].iter_mut().zip(&w.values[at.clone()]) {
                     *a += b;
