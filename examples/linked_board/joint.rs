@@ -1,5 +1,7 @@
 //! For example, `joint demo 64 8 dcfr-plus saved`. The river card in a
 //! complete study is hidden. Only its betting menu can be reused.
+#[path = "joint/compare.rs"]
+mod compare;
 use super::{BoardStudy, Level, Size, card_name, combo_index};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -12,8 +14,7 @@ use wsolver::{
     },
 };
 
-const HELP: &str =
-    "Use joint demo|duel|FILE [rounds] [workers] [method] [saved|half|checkdown] [MiB]";
+const HELP: &str = "Use joint compare CASE [rounds] [workers] [method] or joint demo|duel|FILE [rounds] [workers] [method] [saved|half|checkdown] [MiB]";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn number(value: Option<&String>, default: usize, limit: usize) -> Result<usize, String> {
@@ -99,6 +100,11 @@ fn show(s: &Solution, study: &BoardStudy, pool: &ThreadPool) -> Result<(), Strin
 }
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
+    if let [key, rest @ ..] = args
+        && key == "compare"
+    {
+        return compare::run(rest);
+    }
     if args.is_empty() || args.len() > 6 {
         return Err(HELP.into());
     }
