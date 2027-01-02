@@ -13,6 +13,7 @@ pub(super) struct Answer {
     explaining: bool,
     walk: Walk,
     drill: Option<practice::Drill>,
+    chart: Option<hands::Chart>,
     info: Info,
     solution: Arc<Solution>,
     reading: Reading,
@@ -67,10 +68,37 @@ impl Answer {
             explaining: false,
             walk: Walk::new(stop, pool),
             drill: None,
+            chart: None,
             info: game.info,
             solution: Arc::new(fit),
             reading,
         })
+    }
+
+    fn browse(&self) -> hands::Chart {
+        let r = &self.reading;
+        let d = r.decision();
+        let node = self.solution.plan().tree().node(d.node).unwrap();
+        let who = self.info.seats[node.actor().unwrap()];
+        let mut cards = self.info.board.to_vec();
+        cards.extend(d.card);
+        let actions = node.choices().map(|(a, _)| a).collect();
+        let names = r
+            .range()
+            .unwrap()
+            .iter()
+            .map(|m| move_name(node, m))
+            .collect();
+        let mut grid = hands::Range::new(cards, who, actions, names);
+        for pair in d.hands.iter().filter(|h| h.reach > 0.) {
+            let moves = r.hand(pair.combo).unwrap();
+            grid.set(
+                pair.combo as usize,
+                pair.reach / d.reach,
+                moves.iter().map(|m| [m.frequency, m.net]),
+            );
+        }
+        hands::Chart::new(grid, self.info.hand)
     }
 
     pub(super) fn show(&mut self, ui: &Ui, area: Rect) {

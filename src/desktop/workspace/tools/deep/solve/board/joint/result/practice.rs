@@ -3,6 +3,7 @@ use chop_solver::equity::combo_cards;
 
 pub(super) struct Drill {
     info: Info,
+    group: Option<drill::Group>,
     ids: Vec<u16>,
     picks: Vec<usize>,
     index: usize,
@@ -10,10 +11,19 @@ pub(super) struct Drill {
 }
 
 impl Drill {
-    pub(super) fn new(info: &Info, r: &Reading, set: u32) -> Option<Self> {
+    pub(super) fn new(
+        info: &Info,
+        r: &Reading,
+        set: u32,
+        group: Option<drill::Group>,
+    ) -> Option<Self> {
         Some(Self {
             info: info.clone(),
-            ids: r.decision().practice_hands(set).ok()?,
+            ids: r
+                .decision()
+                .practice_matching(set, |id| group.as_ref().is_none_or(|g| g.includes(id)))
+                .ok()?,
+            group,
             picks: Vec::new(),
             index: 0,
             set,
@@ -48,7 +58,12 @@ impl Drill {
         let node = s.plan().tree().node(r.decision().node).unwrap();
         let actor = self.info.seats[node.actor().unwrap()];
         let quality = 100. * s.evaluation().gap() / f64::from(self.info.chips.pot);
-        let state = format!("{actor}   ·   Local gap {quality:.4}%");
+        let group = self
+            .group
+            .as_ref()
+            .map(|g| format!("{}   ·   ", g.name()))
+            .unwrap_or_default();
+        let state = format!("{group}{actor}   ·   Local gap {quality:.4}%");
         right(ui, head.right_center() - vec2(180., 0.), &state, 15., MUTED);
         readout(ui, head, "practice actor", || format!("{title}. {state}."));
         if total {
@@ -94,7 +109,9 @@ impl Drill {
                 Some(MINT),
             ) || key(ui, Key::N)
             {
-                if let Some(d) = Self::new(&self.info, r, self.set.wrapping_add(1)) {
+                if let Some(d) =
+                    Self::new(&self.info, r, self.set.wrapping_add(1), self.group.clone())
+                {
                     *self = d;
                 }
                 ui.ctx().request_discard("Choose the next hands");
@@ -184,7 +201,7 @@ impl Drill {
                 format!("Another move gains {:.4} bb here", m.loss)
             }
         } else {
-            format!("What would you do as the {actor}?")
+            format!("{actor} to act")
         };
         heading(ui, b.left_top() + vec2(0., 14.), &prompt, 18., TEXT);
         let help = if self.picks.len() > self.index {

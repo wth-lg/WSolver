@@ -18,6 +18,12 @@ pub(super) struct Group {
 }
 
 impl Group {
+    pub(super) fn name(&self) -> &'static str {
+        self.name
+    }
+    pub(super) fn includes(&self, id: u16) -> bool {
+        self.allowed[id as usize]
+    }
     pub(super) fn new(name: &'static str, ids: &[usize]) -> Self {
         let mut allowed = [false; 1326];
         for &id in ids {
