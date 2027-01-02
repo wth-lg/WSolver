@@ -346,12 +346,12 @@ impl Draft {
             let top = y + 68. + i as f32 * (height + 33.);
             label(ui, pos2(x, top), name, 14., TEXT);
             let text = &self.hands[i];
-            if text.len() <= 4096 && !text.trim().is_empty() {
+            if text.len() <= super::draft::TEXT_LIMIT && !text.trim().is_empty() {
                 let count = text.split(',').count();
                 right(
                     ui,
                     pos2(r.right(), top),
-                    format!("{count} / 64 hands"),
+                    format!("{count} / {} hands", super::draft::MAX_HANDS),
                     13.,
                     MUTED,
                 );
@@ -375,7 +375,7 @@ impl Draft {
             if linked {
                 "Use weights for hands that reached this flop. Only postflop play is solved. Separate hands with commas. Add :0.5 for half weight or leave it off for full weight."
             } else {
-                "Paste 1–64 hands per seat, like QhQdJh3s:0.5, AsAh8c7c. Use commas and scroll for longer lists. Weights must be above 0 and at most 1. The default is 1."
+                "Separate hands with commas, like QhQdJh3s:0.5, AsAh8c7c. Weights are above 0 through 1. A flop allows 639 pairs before private cards block each other."
             },
             MUTED,
         );

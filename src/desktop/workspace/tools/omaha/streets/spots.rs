@@ -29,7 +29,7 @@ impl Work {
         match self {
             Self::Regular => "200M work cap",
             Self::Turn => "500M work cap · 15 s soft training limit",
-            Self::Full => "2B work cap · 256 nodes",
+            Self::Full => "2B work cap · up to 256 nodes",
         }
     }
     fn limit(self) -> u64 {

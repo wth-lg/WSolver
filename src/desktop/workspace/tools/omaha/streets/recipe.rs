@@ -85,7 +85,7 @@ impl Recipe {
 
     /// Minimum format that preserves every bet and the selected update rule.
     pub fn version(&self) -> u32 {
-        if self.local || self.full_work {
+        if self.local || self.full_work || super::draft::large_ranges(&self.hands) {
             4
         } else if matches!(self.method.schedule(), Method::Predictive(_)) {
             3
