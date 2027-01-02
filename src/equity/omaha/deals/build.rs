@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Per seat, after canonicalization and public blockers.
 pub const MAX_HANDS: usize = 1024;
-/// Checked before crossing private ranges, including colliding pairs.
+/// Maximum ordered deals after public and private blockers.
 pub const MAX_WORLDS: usize = 1 << 20;
 const STACK: usize = 2 << 20;
 
@@ -60,6 +60,19 @@ struct Input {
     estimate: Estimate,
 }
 
+// When the cheap rectangular bound is already too large, check which
+// private pairs can occur before turning a warning into a refusal.
+fn compatible(hands: &[Box<[Combo]>; 2]) -> usize {
+    let ip: Vec<_> = hands[1].iter().map(|h| mask(&h.cards)).collect();
+    hands[0]
+        .iter()
+        .map(|h| {
+            let dead = mask(&h.cards);
+            ip.iter().filter(|&&other| dead & other == 0).count()
+        })
+        .sum()
+}
+
 fn parse(board: &str, ranges: [&str; 2], threads: usize) -> Result<Input, String> {
     if !(1..=16).contains(&threads) {
         return Err("Use 1 to 16 workers.".into());
@@ -101,11 +114,21 @@ fn parse(board: &str, ranges: [&str; 2], threads: usize) -> Result<Input, String
     // Counts are capped at 1024 hands per seat. Even an over-budget
     // projection must fit before we allocate anything per pair.
     let pairs = counts[0] * counts[1];
-    let world_bound = pairs * runouts_per_pair;
+    let refine = pairs * runouts_per_pair > MAX_WORLDS;
+    let live = if refine { compatible(&hands) } else { pairs };
+    let world_bound = live * runouts_per_pair;
+    // Wide inputs keep the list of compatible hands only while dealing.
+    // There are at most 639 such pairs on a flop or 26,214 on a turn.
+    let pair_bytes = if refine {
+        live * size_of::<[u16; 2]>()
+    } else {
+        0
+    };
     let scratch = n * (size_of::<[Card; 4]>() + size_of::<Slot>() + size_of::<u32>())
         + finals * (size_of::<Board>() + distinct.len() * size_of::<u32>())
         + paths * size_of::<Path>()
-        + threads * STACK;
+        + threads * STACK
+        + pair_bytes;
     let build_bytes = world_bound
         .checked_mul(size_of::<World>() + 2 * size_of::<u32>())
         .and_then(|bytes| bytes.checked_add(scratch + size_of::<Plan>() + n * size_of::<Combo>()))
@@ -116,7 +139,11 @@ fn parse(board: &str, ranges: [&str; 2], threads: usize) -> Result<Input, String
         runouts_per_pair,
         world_bound,
         evaluations: distinct.len() * per_hand,
-        pair_visits: pairs * (paths + 1),
+        pair_visits: if refine {
+            2 * pairs + live * paths
+        } else {
+            pairs * (paths + 1)
+        },
         retained_bytes: build_bytes - scratch,
         build_bytes,
     };
@@ -131,7 +158,8 @@ fn parse(board: &str, ranges: [&str; 2], threads: usize) -> Result<Input, String
     })
 }
 
-/// Project even an oversized job without visiting the pair cross product.
+/// Project before ranking boards. If the public-only bound exceeds
+/// [MAX_WORLDS], count legal private pairs without materializing them.
 /// Duplicate holdings use the last weight, as in [crate::equity::omaha::parse_range].
 pub fn estimate(board: &str, ranges: [&str; 2], threads: usize) -> Result<Estimate, String> {
     Ok(parse(board, ranges, threads)?.estimate)
@@ -213,6 +241,7 @@ fn support(
     oop: &[Slot],
     ip: &[Slot],
     runouts: usize,
+    mut legal: Option<&mut Vec<[u16; 2]>>,
     cancel: &AtomicBool,
 ) -> Result<Option<Support>, String> {
     let mut offsets = [vec![0; oop.len()], vec![0; ip.len()]];
@@ -227,6 +256,9 @@ fn support(
         for (j, b) in ip.iter().enumerate() {
             if a.mask & b.mask != 0 {
                 continue;
+            }
+            if let Some(rows) = legal.as_mut() {
+                rows.push([i as u16, j as u16]);
             }
             offsets[0][i] += runouts as u32;
             offsets[1][j] += runouts as u32;
@@ -361,7 +393,7 @@ pub fn shape(
     e.check_worlds()?;
     let oop = input.slots(Seat::Oop);
     let ip = input.slots(Seat::Ip);
-    let Some(info) = support(&oop, &ip, e.runouts_per_pair, cancel)? else {
+    let Some(info) = support(&oop, &ip, e.runouts_per_pair, None, cancel)? else {
         return Ok(None);
     };
     let dead = mask(&input.board[..input.start as usize]);
@@ -408,7 +440,9 @@ pub fn exact(
     }
     let oop = input.slots(Seat::Oop);
     let ip = input.slots(Seat::Ip);
-    let Some(mut support) = support(&oop, &ip, e.runouts_per_pair, cancel)? else {
+    let mut legal = (e.pairs * e.runouts_per_pair > MAX_WORLDS)
+        .then(|| Vec::with_capacity(e.world_bound / e.runouts_per_pair));
+    let Some(mut support) = support(&oop, &ip, e.runouts_per_pair, legal.as_mut(), cancel)? else {
         return Ok(None);
     };
     let mut boards = Vec::with_capacity(input.finals);
@@ -424,30 +458,48 @@ pub fn exact(
     let mut members = [vec![0; support.worlds], vec![0; support.worlds]];
     for (board, row) in input.paths(boards) {
         let scores = &ranks[row * width..][..width];
-        for (i, a) in oop.iter().enumerate() {
-            if cancelled() {
-                return Ok(None);
-            }
+        let mut add = |i: usize, j: usize| {
+            let a = &oop[i];
+            let b = &ip[j];
             let left = scores[a.rank];
-            if left == 0 {
-                continue;
+            let right = scores[b.rank];
+            if left != 0 && right != 0 {
+                // Stable by holding within each seat. Every visible prefix
+                // is contiguous because paths arrive in public card order.
+                for (seat, hand) in [i, j].into_iter().enumerate() {
+                    let next = &mut support.offsets[seat][hand];
+                    members[seat][*next as usize] = worlds.len() as u32;
+                    *next += 1;
+                }
+                worlds.push(World {
+                    hands: [i as u16, j as u16],
+                    board,
+                    probability: a.weight * b.weight / support.denominator,
+                    order: left.cmp(&right),
+                });
             }
-            for (j, b) in ip.iter().enumerate() {
-                let right = scores[b.rank];
-                if right != 0 && a.mask & b.mask == 0 {
-                    // Stable by holding within each seat. Every visible prefix
-                    // is contiguous because paths arrive in public card order.
-                    for (seat, hand) in [i, j].into_iter().enumerate() {
-                        let next = &mut support.offsets[seat][hand];
-                        members[seat][*next as usize] = worlds.len() as u32;
-                        *next += 1;
+        };
+        if let Some(ref pairs) = legal {
+            for chunk in pairs.chunks(1024) {
+                if cancelled() {
+                    return Ok(None);
+                }
+                for &[i, j] in chunk {
+                    add(i as usize, j as usize);
+                }
+            }
+        } else {
+            for (i, a) in oop.iter().enumerate() {
+                if cancelled() {
+                    return Ok(None);
+                }
+                if scores[a.rank] == 0 {
+                    continue;
+                }
+                for (j, b) in ip.iter().enumerate() {
+                    if a.mask & b.mask == 0 {
+                        add(i, j);
                     }
-                    worlds.push(World {
-                        hands: [i as u16, j as u16],
-                        board,
-                        probability: a.weight * b.weight / support.denominator,
-                        order: left.cmp(&right),
-                    });
                 }
             }
         }
