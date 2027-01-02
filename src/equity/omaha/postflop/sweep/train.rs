@@ -1,4 +1,4 @@
-use super::super::{MAX_BYTES, Method, Schedule};
+use super::super::{Method, Schedule, available_bytes};
 use super::{Chips, Prepared, Report, Rows, Sweep, Utility, Value, gap, pool};
 use crate::postflop::update::{Prediction, Regret};
 use std::{
@@ -24,6 +24,8 @@ pub struct TrainOptions<M = Schedule> {
     /// Soft deadline checked after complete rounds. Always finish the
     /// first round and evaluate the last average. Use cancellation to abort.
     pub time_limit: Option<Duration>,
+    /// Payload budget excluding the borrowed deal plan. Local plans must
+    /// also fit together with training inside [crate::MAX_SOLVE_MIB].
     pub max_bytes: usize,
     /// Charge for all planned rounds and checks, even if play stops early.
     /// Above two billion units, also set a soft [Self::time_limit] to opt in.
@@ -369,7 +371,7 @@ impl Prepared<'_> {
                 cost.work
             ));
         }
-        if cost.total_bytes > options.max_bytes.min(MAX_BYTES) {
+        if cost.total_bytes > options.max_bytes.min(available_bytes(self.deals)) {
             return Err(format!(
                 "Training requires {} bytes. Reduce ranges or choices.",
                 cost.total_bytes

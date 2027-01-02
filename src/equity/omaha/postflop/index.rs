@@ -1,5 +1,5 @@
 use super::{
-    Betting, Branch, Group, Index, MAX_BYTES, Node, Offset, Prepared, Seat, Street, deals,
+    Betting, Branch, Group, Index, Node, Offset, Prepared, Seat, Street, available_bytes, deals,
 };
 use crate::pot_limit::Kind;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -301,9 +301,10 @@ fn project(
 }
 
 impl<'a> Prepared<'a> {
-    /// Check the requested budgets before allocating. Hard ceilings are
-    /// [crate::MAX_SOLVE_MIB] MiB and 500 million work units. Cancellation
-    /// returns Ok(None).
+    /// Check budgets before allocating. Standard deals cap preparation at
+    /// 500 million work units. [deals::Scope::Local] uses the supplied work
+    /// limit and counts the retained deal plan toward [crate::MAX_SOLVE_MIB].
+    /// Cancellation returns Ok(None).
     pub fn new(
         betting: &'a Betting,
         plan: &'a deals::Plan,
@@ -318,13 +319,17 @@ impl<'a> Prepared<'a> {
         else {
             return Ok(None);
         };
-        if stats.work > limits.max_work.min(MAX_WORK) {
+        let work_limit = match plan.scope() {
+            deals::Scope::Standard => limits.max_work.min(MAX_WORK),
+            deals::Scope::Local => limits.max_work,
+        };
+        if stats.work > work_limit {
             return Err(format!(
                 "{} work units exceed the Omaha profile budget.",
                 stats.work
             ));
         }
-        if stats.total_bytes > limits.max_bytes.min(MAX_BYTES) {
+        if stats.total_bytes > limits.max_bytes.min(available_bytes(plan)) {
             return Err(format!(
                 "Omaha profile needs {} bytes. Reduce ranges or betting choices.",
                 stats.total_bytes
