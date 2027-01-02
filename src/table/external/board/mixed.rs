@@ -12,7 +12,7 @@ pub struct FlopDrill {
     pub set: u32,
     pub index: usize,
     pub config: Config,
-    /// Draws per pricing block on each flop.
+    /// Draws per pricing block when more than two seats were dealt in.
     pub draws: u32,
 }
 
@@ -22,6 +22,7 @@ pub struct Mixed {
     pub questions: [Question; 5],
     pub actions: Vec<Action>,
     /// Absolute starts for training, selection and both scoring blocks.
+    /// With exhaustive pricing only training has a proposal start.
     pub starts: [[u64; 4]; 5],
 }
 
@@ -38,7 +39,7 @@ impl FlopDrill {
         self.stream(template, stop, report, |_, _, _| {})
     }
 
-    /// Deliver questions in order after both checks, before training
+    /// Deliver questions in order after pricing, before training
     /// the next flop. If canceled, completed questions remain usable,
     /// but there is no full set to summarize.
     pub fn stream(
@@ -93,8 +94,19 @@ impl FlopDrill {
             else {
                 return Ok(None);
             };
-            let Some(item) = fit.practice_one(self.index, 0, self.draws, stop)? else {
-                return Ok(None);
+            let item = if template.line().game().stacks.len() == 2 {
+                let Some(prices) = fit.price_all(self.index, stop)? else {
+                    return Ok(None);
+                };
+                let seed = template.line().stream().0
+                    ^ (fit.plan().end() + 524_288)
+                    ^ (self.index as u64).rotate_left(32);
+                prices.full_exercise::<1>(seed, |_| true)?
+            } else {
+                let Some(selected) = fit.practice_one(self.index, 0, self.draws, stop)? else {
+                    return Ok(None);
+                };
+                selected
             };
             let [a, b, c] = item.starts;
             starts[i] = [fit.plan().start(), a, b, c];
