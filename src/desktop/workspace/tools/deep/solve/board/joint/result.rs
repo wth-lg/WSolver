@@ -21,6 +21,7 @@ pub(super) struct Answer {
     drill: Option<practice::Drill>,
     chart: Option<hands::Chart>,
     info: Info,
+    turn_sizes: sizes::Menu,
     solution: Arc<Solution>,
     reading: Reading,
 }
@@ -79,6 +80,7 @@ impl Answer {
             drill: None,
             chart: None,
             info: game.info,
+            turn_sizes: game.turn_sizes,
             solution: Arc::new(fit),
             reading,
         })
