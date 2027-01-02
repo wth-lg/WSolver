@@ -89,15 +89,19 @@ impl RiverIndex {
         let r = removal.deck.indices::<1>(&[river])?[0];
         let shrink = |i: usize| i - usize::from(i > r);
         let prepare = |row: I| {
-            row.into_iter()
-                .map(|hand| {
-                    let [i, j] = removal.deck.indices(&hand)?;
-                    if i == r || j == r {
-                        return Err("A live hand contains the river.");
-                    }
-                    Ok(pair(shrink(i.min(j)), shrink(i.max(j))) as u16)
-                })
-                .collect::<Result<Vec<_>, _>>()
+            let row = row.into_iter();
+            let mut hands = Vec::with_capacity(row.size_hint().0.min(WIDTH));
+            for hand in row {
+                let [i, j] = removal.deck.indices(&hand)?;
+                if i == r || j == r {
+                    return Err("A live hand contains the river.");
+                }
+                if hands.len() == WIDTH {
+                    return Err("Too many pairs for one river.");
+                }
+                hands.push(pair(shrink(i.min(j)), shrink(i.max(j))) as u16);
+            }
+            Ok(hands)
         };
         let [left, right] = ranges;
         Ok(IndexedPairs {
@@ -117,6 +121,22 @@ pub struct IndexedPairs {
 }
 
 impl IndexedPairs {
+    // Materialize a small contiguous block of rows for the current
+    // river. Multiply in f64, exactly as in the direct construction.
+    pub(in crate::table) fn fill(&self, side: usize, start: usize, scale: f64, out: &mut [f64]) {
+        let other = &self.hands[1 - side];
+        let data = &self.weights.available[5];
+        for (&i, row) in self.hands[side][start..]
+            .iter()
+            .zip(out.chunks_exact_mut(other.len()))
+        {
+            let src = &self.map[i as usize * WIDTH..][..WIDTH];
+            for (v, &j) in row.iter_mut().zip(other) {
+                *v = data[src[j as usize] as usize] * scale;
+            }
+        }
+    }
+
     /// Probability that the folded players avoid all five specified
     /// cards. A collision between the two live hands has weight zero.
     pub fn weight(&self, side: usize, own: usize, other: usize) -> Option<f64> {

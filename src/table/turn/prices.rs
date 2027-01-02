@@ -36,6 +36,15 @@ pub(super) fn outcomes(tree: &Tree) -> Result<[Vec<Pay>; 2], &'static str> {
 }
 
 const LANES: usize = 8;
+// Keep 64 adjacent rows in each worker's scratch space. This block
+// is shared by every payoff batch before the next block is read.
+const BLOCK: usize = 64;
+pub(super) fn index_scratch(terminals: usize, width: usize) -> usize {
+    // buffers() already reserves three columns per hand for one batch.
+    let n = width.min(1081);
+    let extra = 3 * n * terminals.div_ceil(LANES).saturating_sub(1);
+    super::RIVERS * (extra + (BLOCK.min(n) * n).div_ceil(LANES)) * size_of::<Batch>()
+}
 type Batch = [f64; LANES];
 
 #[inline(always)]
@@ -141,6 +150,27 @@ impl Plan {
         let y = &hands[1 - side];
         let matrix = match &r.weights {
             Weights::Joint(data) => &data[side],
+            Weights::Indexed(pairs, scale) => {
+                let groups = self.pay[side].chunks(LANES);
+                let base = 3 * n * groups.len();
+                let len = base + (BLOCK.min(own.len()) * n).div_ceil(LANES);
+                if scratch.capacity() < len {
+                    scratch.reserve_exact(len - scratch.len());
+                }
+                scratch.resize(len, [0.; LANES]);
+                let (prices, rows) = scratch.split_at_mut(base);
+                for (group, part) in groups.clone().zip(prices.chunks_exact_mut(3 * n)) {
+                    fill_prices(group, other, y, reach, part);
+                }
+                for (i, hands) in own.chunks(BLOCK).enumerate() {
+                    let values = &mut rows.as_flattened_mut()[..hands.len() * n];
+                    pairs.fill(side, i * BLOCK, *scale, values);
+                    for (group, part) in groups.clone().zip(prices.chunks_exact(3 * n)) {
+                        price_rows(group, hands, x, values, part, out);
+                    }
+                }
+                return;
+            }
             Weights::Disjoint(scale) => {
                 scratch.resize(y.len(), [0.; LANES]);
                 for group in self.pay[side].chunks(LANES) {

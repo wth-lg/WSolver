@@ -1,4 +1,5 @@
 use super::{AtomicBool, Card, Chance, Ordering, ThreadPool};
+use crate::table::deals::bunching::{IndexedPairs, RiverIndex};
 use crate::table::deals::rank_on_board;
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ pub(super) struct Entry {
 pub(super) enum Weights {
     Disjoint(f64),
     Joint([Arc<Vec<f64>>; 2]),
+    Indexed(IndexedPairs, f64),
 }
 
 /// Row-major removal weights for each perspective. When the two sets
@@ -48,6 +50,9 @@ impl River {
                     }
                 }
                 Weights::Joint(data) => data[side][i * other.len() + j],
+                Weights::Indexed(data, scale) => {
+                    data.weight(side, i, j).expect("aligned range") * scale
+                }
             })
     }
 }
@@ -86,10 +91,16 @@ impl Chance {
         count * size_of::<f64>() * if self.symmetric() { 1 } else { 2 }
     }
 
+    // Each of these private pairs is legal for exactly 46 river cards.
+    pub(super) fn index_bytes(&self) -> usize {
+        46 * self.hands().iter().map(|h| h.len()).sum::<usize>() * size_of::<u16>()
+    }
+
     fn river(
         &self,
         card: Card,
         same: bool,
+        indexed: Option<&RiverIndex>,
         stop: &AtomicBool,
     ) -> Result<Option<River>, &'static str> {
         if stop.load(Ordering::Relaxed) {
@@ -123,6 +134,23 @@ impl Chance {
                 card,
                 order,
                 weights: Weights::Disjoint(1. / (self.folded.count_left() * self.total)),
+            }));
+        }
+        if let Some(shared) = indexed {
+            let super::Folded::Four(removal) = &self.folded else {
+                unreachable!()
+            };
+            let hands = std::array::from_fn(|s: usize| {
+                order[s].iter().map(move |e| self.hands[s][e.index].cards)
+            });
+            let weights = Weights::Indexed(
+                shared.order(removal, card, hands)?,
+                1. / (self.folded.count_left() * self.total),
+            );
+            return Ok(Some(River {
+                card,
+                order,
+                weights,
             }));
         }
         let [x, y] = &order;
@@ -176,12 +204,20 @@ impl Chance {
         if bytes > limit {
             return Err("Reduce the ranges or increase the river matrix budget.");
         }
+        self.run(pool, stop, None)
+    }
+    pub(super) fn run(
+        self,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+        index: Option<&RiverIndex>,
+    ) -> Result<Option<Runouts>, &'static str> {
         let same = self.symmetric();
         let cards: Vec<_> = self.cards().collect();
         let blocks = pool.install(|| {
             cards
                 .into_par_iter()
-                .map(|card| self.river(card, same, stop))
+                .map(|card| self.river(card, same, index, stop))
                 .collect::<Result<Vec<_>, _>>()
         })?;
         let Some(rivers) = blocks.into_iter().collect::<Option<Vec<_>>>() else {
@@ -236,35 +272,30 @@ impl Runouts {
                     }
                     let mut price = zero();
                     let [x, y] = &r.order;
-                    let mut weights = match &r.weights {
-                        Weights::Joint(data) => data[0].iter(),
-                        Weights::Disjoint(scale) => {
-                            for side in 0..2 {
-                                let own = hands[side];
-                                let other = hands[1 - side];
-                                let weights: Vec<_> = other.iter().map(|h| [h.weight]).collect();
-                                super::ranked::sweep(
-                                    &r.order[side],
-                                    &r.order[1 - side],
-                                    [own, other],
-                                    &weights,
-                                    self.chance.total,
-                                    |i, [[win], [tie], [loss]]| {
-                                        let factor = own[i].weight * *scale;
-                                        price[side][i] = [
-                                            (win + tie + loss) * factor,
-                                            (win + tie * 0.5) * factor,
-                                        ];
-                                    },
-                                );
-                            }
-                            return Some(price);
+                    if let Weights::Disjoint(scale) = &r.weights {
+                        for side in 0..2 {
+                            let own = hands[side];
+                            let other = hands[1 - side];
+                            let weights: Vec<_> = other.iter().map(|h| [h.weight]).collect();
+                            super::ranked::sweep(
+                                &r.order[side],
+                                &r.order[1 - side],
+                                [own, other],
+                                &weights,
+                                self.chance.total,
+                                |i, [[win], [tie], [loss]]| {
+                                    let factor = own[i].weight * *scale;
+                                    price[side][i] =
+                                        [(win + tie + loss) * factor, (win + tie * 0.5) * factor];
+                                },
+                            );
                         }
-                    };
-                    for a in x {
+                        return Some(price);
+                    }
+                    for (i, a) in x.iter().enumerate() {
                         let h = hands[0][a.index].weight;
-                        for (j, b) in y.iter().enumerate() {
-                            let w = h * hands[1][b.index].weight * weights.next().unwrap();
+                        for (j, (b, p)) in y.iter().zip(r.row(0, i, hands)).enumerate() {
+                            let w = h * hands[1][b.index].weight * p;
                             let v = if j < a.win {
                                 w
                             } else if j < a.tie {

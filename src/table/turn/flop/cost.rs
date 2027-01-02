@@ -15,6 +15,11 @@ pub struct Budget {
     pub opening: usize,
     pub cells: usize,
     pub matrices: usize,
+    /// Shared five-card indices replace all dense matchup matrices.
+    pub indexed: bool,
+    direct: usize,
+    shared: usize,
+    scratch: usize,
     pub folds: usize,
     pub ranks: usize,
     pub traversal: usize,
@@ -22,6 +27,27 @@ pub struct Budget {
 }
 
 impl Budget {
+    pub(super) fn select_index(&mut self, indexed: bool) {
+        if indexed == self.indexed || self.shared == 0 {
+            return;
+        }
+        self.indexed = indexed;
+        if indexed {
+            self.matrices = self.shared;
+            self.traversal += self.scratch;
+        } else {
+            self.matrices = self.direct;
+            self.traversal -= self.scratch;
+        }
+    }
+
+    /// Number of bytes for the same game using an index when available,
+    /// or direct matchup matrices. Precision is unchanged.
+    pub fn storage_bytes(mut self, indexed: bool, compact: bool) -> usize {
+        self.select_index(indexed);
+        self.required(compact)
+    }
+
     /// Store just regret and cumulative reach-weighted strategy in
     /// 32-bit cells. Use build_compact and train_compact with this limit.
     pub fn compact_bytes(&self) -> usize {
@@ -85,6 +111,7 @@ impl Deal {
             }
             b.matrices += cost.matrices;
             if q.players > 2 {
+                b.shared += q.index_bytes();
                 // The extra zero slot represents two hands sharing a card.
                 b.folds += size_of::<f64>();
                 // All selections of 0 to 5 off-board cards from 48.
@@ -121,6 +148,18 @@ impl Deal {
         // turn at a time. The final average replaces current play.
         b.strategies = (3 * b.cells + b.opening + largest) * size_of::<f64>();
         b.traversal = buffers(nodes, width, false) + buffers(nodes, b.hands, true);
+        if b.shared > 0 {
+            b.direct = b.matrices;
+            b.shared += crate::table::deals::bunching::RiverIndex::BYTES;
+            let terminals = (0..nodes)
+                .filter(|&i| tree.node(i).unwrap().actor().is_none())
+                .count();
+            b.scratch =
+                crate::table::turn::prices::index_scratch(terminals, width[0].max(width[1]));
+            // A two-turn lesson is faster with direct rows. On longer
+            // games use the index only when the complete workspace shrinks.
+            b.select_index(b.turns > 2 && b.shared + b.scratch < b.direct);
+        }
         Ok(Some(b))
     }
 }
