@@ -6,6 +6,7 @@ pub(super) struct Panel {
     pub visible: bool,
     selected: usize,
     original: usize,
+    copied: Option<usize>,
     allowance: Option<usize>,
     remaining: bool,
     scores: [Option<MethodScore>; METHODS.len()],
@@ -30,6 +31,7 @@ impl Panel {
         Self {
             visible: false,
             original: score.index,
+            copied: None,
             allowance: None,
             remaining: false,
             selected: usize::from(score.index == 0),
@@ -91,6 +93,48 @@ impl Panel {
             }
             self.remaining = false;
         }
+    }
+    fn csv(&self, d: &FlopStudy, s: &Solution) -> String {
+        use chop_solver::cards::card_name;
+        use std::fmt::Write;
+        let mut csv = String::from(
+            "flop,turn_set,seats_dealt,pot_bb,workers,history,max_rounds,goal_pct,method,original,rounds,gap_pct,check_pct,training_ms\n",
+        );
+        let g = s.game();
+        let chips = g.chips();
+        let board = g.board().map(card_name).concat();
+        let turns = if d.turns.is_empty() {
+            "all".to_owned()
+        } else {
+            d.turns
+                .iter()
+                .copied()
+                .map(card_name)
+                .collect::<Vec<_>>()
+                .join("+")
+        };
+        let pot = f64::from(chips.pot) / f64::from(chips.blind);
+        let goal = d
+            .goal_bp
+            .map_or(String::new(), |bp| format!("{:.2}", f64::from(bp) / 100.));
+        for row in self.scores.iter().flatten() {
+            writeln!(
+                csv,
+                "{board},{turns},{},{pot},{},{},{},{goal},{},{},{},{:.9},{:.8},{:.4}",
+                d.source.preflop.game.stacks.len(),
+                d.workers,
+                resources::precision(d),
+                d.rounds,
+                METHODS[row.index].2,
+                row.index == self.original,
+                row.rounds,
+                row.gap_pct,
+                row.checks * 100.,
+                row.elapsed.as_secs_f64() * 1000.
+            )
+            .unwrap();
+        }
+        csv
     }
     fn table(&mut self, ui: &Ui, r: Rect) {
         let at = |x, y| pos2(r.left() + r.width() * x, r.top() + y);
@@ -191,6 +235,21 @@ impl Panel {
             15.,
             MUTED,
         );
+        let copy = if self.copied == Some(count) {
+            format!("Copied {count} of {}", METHODS.len())
+        } else {
+            "Copy CSV".into()
+        };
+        if button(
+            ui,
+            rect(head.right() - 335., head.top(), 151., head.height()),
+            &copy,
+            None,
+        ) {
+            ui.ctx().copy_text(self.csv(d, s));
+            self.copied = Some(count);
+            ui.ctx().request_repaint();
+        }
         if self.active.is_none()
             && (button(
                 ui,
@@ -201,6 +260,7 @@ impl Panel {
         {
             self.visible = false;
             self.allowance = None;
+            self.copied = None;
             ui.ctx().request_discard("Return to your solution");
             return;
         }
