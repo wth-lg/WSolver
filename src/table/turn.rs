@@ -3,7 +3,7 @@
 
 mod checkdown;
 mod linked;
-pub use linked::Linked;
+pub use linked::{Linked, Prepared};
 mod report;
 pub use report::{Breakdown, RiverReport, RiverRow};
 mod inspect;

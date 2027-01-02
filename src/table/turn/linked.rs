@@ -1,5 +1,6 @@
 use super::Plan;
 use super::{AtomicBool, Card, Chance, Chips, ThreadPool};
+use super::{Cost, plan::Layout};
 use crate::table::streets::{Level, Sizes};
 use crate::table::{external::board::Board, streets::Street};
 use std::sync::Arc;
@@ -97,22 +98,74 @@ impl Linked<'_> {
         .last_two(self.source.line().game().stacks.len(), self.seats)
     }
 
-    /// Build both streets without sampling the river or either live hand.
-    /// The limit covers the joint card matrices, separate from training.
-    pub fn plan(
+    /// Resolve prior card removal and betting rules before allocating
+    /// strategy tables, traversal buffers or per-river matrices.
+    pub fn prepare(
         &self,
         river: Vec<Level>,
-        matrix_limit: usize,
         pool: &ThreadPool,
         stop: &AtomicBool,
-    ) -> Result<Option<Plan>, &'static str> {
+    ) -> Result<Option<Prepared>, &'static str> {
         let sizes = self.sizes(river)?;
         let Some(chance) = self.chance(pool, stop)? else {
             return Ok(None);
         };
-        let Some(cards) = chance.runouts(matrix_limit, pool, stop)? else {
+        let layout = Layout::new(&chance, self.chips, &sizes)?;
+        let cost = layout.cost(&chance);
+        Ok(Some(Prepared {
+            chance,
+            layout,
+            cost,
+        }))
+    }
+
+    /// Build both streets in one call. The limit covers all numeric
+    /// training payloads listed by [Cost].
+    pub fn plan(
+        &self,
+        river: Vec<Level>,
+        limit: usize,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Plan>, &'static str> {
+        let Some(game) = self.prepare(river, pool, stop)? else {
             return Ok(None);
         };
-        Plan::new(Arc::new(cards), self.chips, &sizes).map(Some)
+        game.build(limit, pool, stop)
+    }
+}
+
+/// A fully specified joint game. Reuse the exact initial distribution
+/// and betting tree on which the budget was calculated.
+pub struct Prepared {
+    chance: Chance,
+    layout: Layout,
+    cost: Cost,
+}
+
+impl Prepared {
+    pub fn cost(&self) -> Cost {
+        self.cost
+    }
+    pub fn chance(&self) -> &Chance {
+        &self.chance
+    }
+
+    pub fn build(
+        self,
+        limit: usize,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Plan>, &'static str> {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(None);
+        }
+        if self.cost.bytes() > limit {
+            return Err("This turn and river need more memory. Try fewer bet sizes or raises.");
+        }
+        let Some(cards) = self.chance.runouts(self.cost.matrices, pool, stop)? else {
+            return Ok(None);
+        };
+        self.layout.finish(Arc::new(cards)).map(Some)
     }
 }
