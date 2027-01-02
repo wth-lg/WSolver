@@ -1,6 +1,7 @@
 use super::*;
 use crate::desktop::paint::right;
 use wsolver::table::turn::flop::{Line, Stage};
+mod cards;
 mod choices;
 mod payouts;
 
@@ -27,6 +28,7 @@ pub(super) struct Walk {
     job: Option<Pending>,
     error: Option<String>,
     outcome: usize,
+    chart: Option<cards::Cards>,
 }
 impl Walk {
     pub(super) fn new(out: &Output, d: &FlopStudy) -> Self {
@@ -43,6 +45,7 @@ impl Walk {
             job: None,
             error: None,
             outcome: 1,
+            chart: None,
         }
     }
     fn advance(&mut self, ctx: &Context, line: Line, label: String) {
@@ -93,6 +96,24 @@ impl Walk {
         self.poll(ui.ctx());
         let step = self.past.last().unwrap();
         let line = &step.line;
+        if let Some(view) = &mut self.chart {
+            match view.show(ui, head, area, line) {
+                cards::Pick::Back => {
+                    self.chart = None;
+                    ui.ctx().request_discard("Leave the card comparison");
+                }
+                cards::Pick::Stay => {}
+                cards::Pick::Deal(c) => {
+                    self.chart = None;
+                    self.advance(
+                        ui.ctx(),
+                        line.deal(c).unwrap(),
+                        format!("Dealt {}", card_names(&[c])),
+                    );
+                }
+            }
+            return false;
+        }
         let at = line.node();
         let stage = line.stage();
         let title = match line.board().len() {
@@ -191,7 +212,18 @@ impl Walk {
         }
         match stage {
             Stage::Turn | Stage::River => {
-                if let Some(c) = choices::deal(ui, a, line, hand) {
+                let name = if stage == Stage::Turn {
+                    "Compare turns"
+                } else {
+                    "Compare rivers"
+                };
+                if at.board_len() == line.board().len() + 1
+                    && (button(ui, rect(a.right() - 164., a.top(), 164., 39.), name, None)
+                        || key(ui, Key::C))
+                {
+                    self.chart = Some(cards::Cards::start(ui.ctx(), self, line, hand));
+                    ui.ctx().request_discard("Compare the next cards");
+                } else if let Some(c) = choices::deal(ui, a, line, hand) {
                     let name = card_names(&[c]);
                     self.advance(ui.ctx(), line.deal(c).unwrap(), format!("Dealt {name}"));
                 }
