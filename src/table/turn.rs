@@ -13,7 +13,7 @@ pub use inspect::{Decision, Offer, Pair};
 mod saved;
 pub use saved::{RiverBets, TurnStudy};
 mod trial;
-pub use trial::Trial;
+pub use trial::{MethodScore, Trial};
 mod train;
 pub use train::{Options, Progress, Solution};
 mod sweep;

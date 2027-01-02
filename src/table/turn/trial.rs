@@ -70,3 +70,68 @@ impl Trial {
         self.plan.train(opts, pool, stop, progress)
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct MethodScore {
+    /// Index into the solver's METHODS registry.
+    pub index: usize,
+    pub rounds: u32,
+    /// Best-response gap as a percentage of this turn's starting pot.
+    pub gap_pct: f64,
+    /// Probability over all compatible deals at the root.
+    pub checks: f64,
+    /// Elapsed learning and final evaluation time, excluding the shared setup.
+    pub elapsed: std::time::Duration,
+}
+
+impl Trial {
+    /// Fit each registered method from scratch at a common horizon. Each
+    /// candidate drops before the next starts. A canceled batch returns
+    /// false and leaves any previously delivered rows with the caller.
+    pub fn compare_methods(
+        &self,
+        rounds: u32,
+        bytes: usize,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+        mut deliver: impl FnMut(MethodScore),
+    ) -> Result<bool, &'static str> {
+        use crate::{postflop::update::METHODS, table::Action};
+        let root = self.plan.tree().root();
+        let actor = root.actor().ok_or("Choose a turn with a decision.")?;
+        let check = root
+            .choices()
+            .position(|(a, _)| a == Action::Check)
+            .ok_or("Choose a turn with an opening check.")?;
+        let hands = self.plan.runouts().chance().hands()[actor];
+        let check_start = self.plan.actions(0, None)?.start + check * hands.len();
+        let pot = f64::from(self.plan.chips().pot);
+        for (index, &(method, _, _)) in METHODS.iter().enumerate() {
+            let opts = Options {
+                method,
+                rounds,
+                check_every: 0,
+                target: None,
+                bytes,
+            };
+            let started = std::time::Instant::now();
+            let Some(fit) = self.train(opts, pool, stop, |_| {})? else {
+                return Ok(false);
+            };
+            let elapsed = started.elapsed();
+            let checks = hands
+                .iter()
+                .zip(&fit.strategy()[check_start..])
+                .map(|(hand, &p)| hand.probability * p)
+                .sum();
+            deliver(MethodScore {
+                index,
+                rounds: fit.rounds(),
+                gap_pct: 100. * fit.evaluation().gap() / pot,
+                checks,
+                elapsed,
+            });
+        }
+        Ok(true)
+    }
+}
