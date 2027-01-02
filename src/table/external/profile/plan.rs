@@ -26,11 +26,12 @@ impl Plan {
         if !(1..=16).contains(&o.threads)
             || !(1..=100000).contains(&o.batches)
             || !(1..=8192).contains(&o.batch_size)
-            || !(8..=2048).contains(&o.max_memory_mb)
+            || !(8..=crate::MAX_SOLVE_MIB).contains(&o.max_memory_mb)
         {
-            return Err(
-                "Use 1–16 workers, 1–100000 batches, 1–8192 deals per batch and 8–2048 MiB.".into(),
-            );
+            return Err(format!(
+                "Use 1–16 workers, 1–100000 batches, 1–8192 deals per batch and 8–{} MiB.",
+                crate::MAX_SOLVE_MIB
+            ));
         }
         let count = u64::from(o.batches) * o.batch_size as u64;
         if count > 20_000_000 || o.start > (1 << 31) - count {
