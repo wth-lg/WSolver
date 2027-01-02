@@ -3,7 +3,7 @@
 mod history;
 use super::{
     Algorithm::{self, Base, Hs15, Hs30, Stock},
-    Call, Check, Config, Predictive, Rule, example, parse_board,
+    Call, Check, Config, Fold, Predictive, RaiseTo, Rule, example, parse_board,
 };
 use std::{
     sync::{Arc, atomic::AtomicBool},
@@ -65,7 +65,11 @@ struct Series {
 
 impl Series {
     fn new(name: &str, seats: usize) -> Result<Self, String> {
-        if name.starts_with("quick-") || name.starts_with("confirm-") {
+        if matches!(name, "cost-bet" | "cost-check") {
+            if !matches!(seats, 4 | 6) {
+                return Err("Choose 4 or 6 dealt seats.".into());
+            }
+        } else if name.starts_with("quick-") || name.starts_with("confirm-") {
             if !matches!(seats, 3 | 4) {
                 return Err("Choose 3 or 4 dealt seats.".into());
             }
@@ -106,7 +110,9 @@ impl Series {
         let mut preset = example()?;
         let s = &mut preset.preflop;
         let n = self.seats;
-        if n != 6 {
+        if n == 6 && self.cost() {
+            s.line = vec![RaiseTo(5), Fold, Fold, Call, Call];
+        } else if n != 6 {
             s.game.stacks = vec![200; n];
             s.game.button = n.saturating_sub(3);
             s.line.truncate(1);
@@ -130,8 +136,10 @@ impl Series {
             .sum::<f64>();
         let offset = self.start + (rep + self.stride * i as u64) * 1_000_000;
         for j in 0..self.rules.len() {
-            let rule = self.rules[(j + i + rep as usize) % self.rules.len()];
+            let k = (j + i + rep as usize) % self.rules.len();
+            let rule = self.rules[k];
             for &batches in self.budgets {
+                let batches = if self.cost() && k == 2 { 192 } else { batches };
                 let config = Config {
                     batches,
                     draws: 16,
@@ -215,7 +223,7 @@ impl Series {
                     let old = train(board.clone(), cfg, &STOP, |_| {})?.ok_or("Stopped.")?;
                     let mut at = board.tree().root();
                     if stage == 4 && self.bet {
-                        if matches!(self.seats, 2 | 6) {
+                        if !self.cost() && matches!(self.seats, 2 | 6) {
                             at = at.play(at.actor().unwrap(), Check)?;
                         }
                         at = at.choices().nth(1).ok_or("Bet missing.")?.1;
