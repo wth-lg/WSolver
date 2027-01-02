@@ -15,9 +15,9 @@ impl QueryCost {
         if !(1..=32).contains(&workers) {
             return Err("use 1–32 card workers".into());
         }
-        if !(1..=4096).contains(&memory_mib) || fixed + worker > memory_mib << 20 {
+        if !(1..=crate::MAX_SOLVE_MIB).contains(&memory_mib) || fixed + worker > memory_mib << 20 {
             return Err(format!(
-                "the {name} needs {} MiB. Use 1–4096 MiB or a smaller tree.",
+                "the {name} needs {} MiB. Use 1–8192 MiB or a smaller tree.",
                 (fixed + worker).div_ceil(1 << 20)
             ));
         }

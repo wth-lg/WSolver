@@ -100,9 +100,10 @@ impl<T: Storage> Profile<T> {
                     .into(),
             );
         };
-        if !(1..=4096).contains(&memory_mib) || self.read_bytes() > memory_mib << 20 {
+        if !(1..=crate::MAX_SOLVE_MIB).contains(&memory_mib) || self.read_bytes() > memory_mib << 20
+        {
             return Err(format!(
-                "reading this hand needs {} MiB. Use 1–4096 MiB or a smaller tree.",
+                "reading this hand needs {} MiB. Use 1–8192 MiB or a smaller tree.",
                 self.read_bytes().div_ceil(1 << 20)
             ));
         }

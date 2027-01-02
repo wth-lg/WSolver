@@ -64,9 +64,11 @@ impl<T: Storage> Game<T> {
         mut fill: impl FnMut(Info<'_>, &mut [f64]),
     ) -> Result<Profile<T>, String> {
         check(cancel)?;
-        if !(1..=4096).contains(&memory_mib) || self.profile_bytes() > memory_mib << 20 {
+        if !(1..=crate::MAX_SOLVE_MIB).contains(&memory_mib)
+            || self.profile_bytes() > memory_mib << 20
+        {
             return Err(format!(
-                "game and strategy need {} MiB. Use 1–4096 MiB or a smaller tree.",
+                "game and strategy need {} MiB. Use 1–8192 MiB or a smaller tree.",
                 self.profile_bytes().div_ceil(1 << 20)
             ));
         }

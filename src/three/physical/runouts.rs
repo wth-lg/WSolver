@@ -39,9 +39,10 @@ impl Cards {
     ) -> Result<Runouts, String> {
         check(cancel)?;
         let cost = self.runout_cost(workers)?;
-        if !(1..=4096).contains(&memory_mib) || cost.build_bytes > memory_mib << 20 {
+        if !(1..=crate::MAX_SOLVE_MIB).contains(&memory_mib) || cost.build_bytes > memory_mib << 20
+        {
             return Err(format!(
-                "ranking these hands needs {} MiB. Use 1–4096 MiB or narrow the ranges.",
+                "ranking these hands needs {} MiB. Use 1–8192 MiB or narrow the ranges.",
                 cost.build_bytes.div_ceil(1 << 20)
             ));
         }
