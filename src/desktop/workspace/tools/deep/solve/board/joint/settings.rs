@@ -1,0 +1,177 @@
+use super::*;
+use wsolver::postflop::update::METHODS;
+
+#[derive(Clone, Copy)]
+pub(super) struct Tuning {
+    pub index: usize,
+    pub rounds: u32,
+    pub workers: usize,
+    pub mb: usize,
+}
+
+impl Tuning {
+    pub fn new(workers: usize) -> Self {
+        Self {
+            index: METHODS.iter().position(|m| m.2 == "dcfr-plus").unwrap(),
+            rounds: 64,
+            workers,
+            mb: 1024,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        METHODS[self.index].1
+    }
+    pub fn bytes(self) -> usize {
+        self.mb << 20
+    }
+
+    fn description(self) -> &'static str {
+        match METHODS[self.index].2 {
+            "stock" => {
+                "The original discount schedule used by WSolver. Earlier results count less as the solver learns."
+            }
+            "hs-15" | "hs-30" => {
+                "Changes the weight of earlier rounds as the solve progresses. Try the same round count when comparing these two methods."
+            }
+            "cfr-plus" => {
+                "Keeps only positive accumulated regrets. A useful baseline for comparing methods on this board."
+            }
+            "dcfr-plus" => {
+                "Discounts earlier results and keeps positive regrets. A good starting point for both streets."
+            }
+            "dcfr" => {
+                "Keeps positive and negative regrets, with different discounts for each. Useful when testing the effect of clipping."
+            }
+            "pcfr-plus" => {
+                "Uses the latest move values to predict the next round. This can also overreact when prices change."
+            }
+            "pdcfr-plus" => {
+                "Combines a prediction for the next round with discounts on older results."
+            }
+            _ => {
+                "Uses half the prediction when choosing the next strategy. Compare its gap with the full prediction."
+            }
+        }
+    }
+
+    pub fn show(&mut self, ui: &Ui, head: Rect, area: Rect, need: usize) -> Option<bool> {
+        heading(ui, head.left_center(), "Solve settings", 20., TEXT);
+        let cancel = button(
+            ui,
+            rect(head.right() - 315., head.top(), 132., head.height()),
+            "Cancel",
+            None,
+        ) || key(ui, Key::Escape);
+        let apply = button(
+            ui,
+            head.with_min_x(head.right() - 173.),
+            "Keep settings",
+            Some(MINT),
+        );
+        let x = area.center().x;
+        let (left, right) = (area.with_max_x(x - 7.), area.with_min_x(x + 7.));
+        panel(ui, left);
+        panel(ui, right);
+        let b = left.shrink(22.);
+        let pos = |y| b.left_top() + vec2(0., y);
+        heading(ui, pos(10.), "Learning method", 18., TEXT);
+        label(
+            ui,
+            pos(40.),
+            "Start with DCFR+. Compare the gap after solving.",
+            15.,
+            MUTED,
+        );
+        let w = (b.width() + 9.) / 3.;
+        let h = (b.height() * 0.138).min(76.);
+        for (j, &(_, name, _)) in METHODS.iter().enumerate() {
+            let tile = rect(
+                b.left() + (j % 3) as f32 * w,
+                b.top() + 73. + (j / 3) as f32 * h,
+                w - 9.,
+                h - 9.,
+            );
+            if button(ui, tile, name, (self.index == j).then_some(MINT)) {
+                self.index = j;
+                ui.ctx().request_discard("Select the learning method");
+            }
+        }
+        let detail = pos(3. * h + 111.).y;
+        heading(ui, pos2(b.left(), detail), self.label(), 17., MINT);
+        paragraph(ui, b.with_min_y(detail + 20.), self.description(), TEXT);
+        readout(ui, left, "method help", || {
+            format!("{}. {}", self.label(), self.description())
+        });
+        let b = right.shrink(22.);
+        let mut rounds = self.rounds as usize;
+        let row = |idx: f32, title: &str, values: &[usize], chosen: &mut usize, suffix: &str| {
+            let y = b.top() + 10. + idx * (b.height() * 0.236).min(129.);
+            heading(ui, pos2(b.left(), y), title, 16., TEXT);
+            let w = (b.width() + 8.) / values.len() as f32;
+            for (i, &v) in values.iter().enumerate() {
+                let r = rect(b.left() + w * i as f32, y + 22., w - 8., 43.);
+                let value = format!("{v}{suffix}");
+                let response = keyed_button(
+                    ui,
+                    r,
+                    &value,
+                    (*chosen == v).then_some(MINT),
+                    ("joint setting", title, v),
+                );
+                response.widget_info(|| {
+                    WidgetInfo::labeled(Role::Button, true, format!("{title} {value}"))
+                });
+                if response.clicked() {
+                    *chosen = v;
+                    ui.ctx().request_discard("Update the solver settings");
+                }
+            }
+        };
+        row(0., "Rounds", &[16, 32, 64, 128, 256, 512], &mut rounds, "");
+        self.rounds = rounds as u32;
+        row(
+            1.,
+            "CPU workers",
+            &[1, 2, 4, 8, 12, 16],
+            &mut self.workers,
+            "",
+        );
+        row(
+            2.,
+            "Training memory",
+            &[256, 512, 1024, 2048],
+            &mut self.mb,
+            " MiB",
+        );
+        let fit = need <= self.bytes();
+        let value = format!(
+            "Needs {:.1} MiB    ·    {}",
+            need as f64 / 1048576.,
+            if fit { "Fits" } else { "Over limit" }
+        );
+        let at = b.bottom() - 91.;
+        heading(
+            ui,
+            pos2(b.left(), at),
+            &value,
+            16.,
+            if fit { MINT } else { GOLD },
+        );
+        let note = "More rounds take longer. Check the final gap to see how much either player could gain by changing strategy.";
+        paragraph(ui, b.with_min_y(at + 20.), note, MUTED);
+        readout(ui, right, "joint limits", || {
+            format!(
+                "{} rounds. {} workers. Limit {} MiB. {value}. {note}",
+                self.rounds, self.workers, self.mb
+            )
+        });
+        if cancel {
+            Some(false)
+        } else if apply {
+            Some(true)
+        } else {
+            None
+        }
+    }
+}
