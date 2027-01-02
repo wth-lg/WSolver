@@ -120,17 +120,21 @@ impl Browser {
                 Page::Open(i) => self.confirm(ui, i),
                 Page::Manage(i) | Page::Remove(i) => self.manage(ui, i),
                 Page::Paste => {
-                    if self
+                    match self
                         .import
                         .show(ui, self.book.as_mut().expect("open library"))
                     {
-                        self.message = Some((
-                            "Added to My setups. Choose Open to review the game in the editor."
-                                .into(),
-                            MINT,
-                        ));
-                        self.filter = find::Filter::default();
-                        self.page = Page::List;
+                        paste::Outcome::Stay => {}
+                        paste::Outcome::Open(draft) => return Ok(Action::Edit(draft)),
+                        paste::Outcome::Added => {
+                            self.message = Some((
+                                "Added to My setups. Choose Open to review the game in the editor."
+                                    .into(),
+                                MINT,
+                            ));
+                            self.filter = find::Filter::default();
+                            self.page = Page::List;
+                        }
                     }
                     Ok(Action::Stay)
                 }
