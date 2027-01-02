@@ -149,7 +149,7 @@ impl Study {
             })
             .unwrap_or_default();
         let cost = format!("{} bb invested", amount(spent));
-        let exact = board.exact_river();
+        let exact = p.range.complete();
         let stats = if exact {
             "All legal hand pairs".to_string()
         } else {
@@ -300,10 +300,10 @@ impl Study {
             if workers == 1 { "" } else { "s" }
         );
         label(ui, r.left_bottom() - vec2(0., 18.), &work, 14., MUTED);
-        let coverage = if exact {
-            "Full river".into()
-        } else {
-            format!("{} pricing draws", p.draws)
+        let coverage = match (exact, p.draws) {
+            (true, 1) => "Full river".into(),
+            (true, n) => format!("All {n} board finishes"),
+            (false, n) => format!("{n} pricing draws"),
         };
         let method = format!(
             "{}    ·    {count} batches    ·    {coverage}",
@@ -311,6 +311,12 @@ impl Study {
         );
         heading(ui, r.left_bottom() - vec2(0., 108.), &method, 15., MINT);
         let note = match board.cards().len() {
+            3 if exact => {
+                "Flop bets only, then check to showdown. Prices cover all legal deals for these strategies. Earlier play stays fixed. No rake."
+            }
+            4 if exact => {
+                "Turn bets only, then check to showdown. Prices cover all legal deals for these strategies. Earlier play stays fixed. No rake."
+            }
             3 => {
                 "Earlier play stays fixed. Flop bets only, then check to showdown. No rake. Close prices can switch order on new deals."
             }

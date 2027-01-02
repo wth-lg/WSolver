@@ -61,8 +61,8 @@ impl Page {
             })?
             .ok_or("Study stopped.")?;
             report(
-                if fit.policy().board().exact_river() {
-                    "Pricing every legal hand pair"
+                if fit.policy().board().line().game().stacks.len() == 2 {
+                    "Pricing all hands and board finishes"
                 } else {
                     "Pricing choices with new deals"
                 }
@@ -107,9 +107,12 @@ impl Study {
         draws: u32,
         stop: &AtomicBool,
     ) -> Result<Self, String> {
-        let prices = fit
-            .analyze(index, 0, draws, stop)?
-            .ok_or("Pricing stopped.")?;
+        let prices = if fit.policy().board().line().game().stacks.len() == 2 {
+            fit.price_all(index, stop)?
+        } else {
+            fit.analyze(index, 0, draws, stop)?
+        }
+        .ok_or("Pricing stopped.")?;
         Ok(Self {
             fit,
             prices,
