@@ -4,7 +4,18 @@ use crate::{
     pot_limit::{Kind, Node},
 };
 use chop_solver::cards::Card;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
+
+// Each immutable solution keeps just the last public distribution. A betting
+// node has a unique action path. The board prefix selects a contiguous
+// interval of worlds and its length distinguishes skipped betting streets.
+pub(super) struct Distribution {
+    node: usize,
+    visible: usize,
+    worlds: Range<usize>,
+    rows: Vec<(Option<usize>, Sum)>,
+    total: f64,
+}
 
 pub(super) struct View<'a, F> {
     pub layout: &'a Layout,
@@ -141,6 +152,50 @@ impl<'a, F: Fn(usize) -> f64> View<'a, F> {
         Ok(total.total())
     }
 
+    fn distribution(
+        &self,
+        line: &Line<'_>,
+        seat: Option<Seat>,
+    ) -> Result<Arc<Distribution>, &'static str> {
+        let node = line.node.index();
+        let visible = line.board.len();
+        let cache = &self.layout.latest;
+        if let Ok(guard) = cache.lock()
+            && let Some(d) = guard.as_ref()
+            && d.node == node
+            && d.visible == visible
+            && d.worlds == line.worlds
+        {
+            return Ok(Arc::clone(d));
+        }
+
+        // A reader may be following a different line on another thread.
+        // Only lock during lookup and publication, never over a scan.
+        let deals = &self.layout.deals;
+        let count = seat.map_or(52, |who| deals.hands(who).len());
+        let mut rows = vec![(None, Sum::default()); count];
+        let total = self.visit(line, |i, mass| {
+            let w = &deals.worlds()[i];
+            let index = match seat {
+                Some(who) => w.hand(who).index as usize,
+                None => w.board(Street::River)[visible] as usize,
+            };
+            rows[index].0 = Some(i);
+            rows[index].1.add(mass);
+        })?;
+        let d = Arc::new(Distribution {
+            node,
+            visible,
+            worlds: line.worlds.clone(),
+            rows,
+            total,
+        });
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some(Arc::clone(&d));
+        }
+        Ok(d)
+    }
+
     pub fn decision<M, N>(
         &self,
         line: &Line<'_>,
@@ -150,17 +205,12 @@ impl<'a, F: Fn(usize) -> f64> View<'a, F> {
     ) -> Result<(N, f64), &'static str> {
         let actor = [Seat::Oop, Seat::Ip][seat];
         let combos = self.layout.deals.hands(actor);
-        let mut weights = vec![(None, Sum::default()); combos.len()];
-        let total = self.visit(line, |i, mass| {
-            let hand = self.layout.deals.worlds()[i].hand(actor);
-            let (representative, weight) = &mut weights[hand.index as usize];
-            *representative = Some(i);
-            weight.add(mass);
-        })?;
+        let d = self.distribution(line, Some(actor))?;
+        let total = d.total;
         let b = self.layout.nodes[line.node.index()].unwrap();
         let mut mix = vec![Sum::default(); b.width];
         let mut hands = Vec::with_capacity(combos.len());
-        for (&combo, (world, weight)) in combos.iter().zip(weights) {
+        for (&combo, (world, weight)) in combos.iter().zip(d.rows.iter().copied()) {
             let Some(i) = world else { continue };
             let (row, policy) = self.row(b, i);
             for (sum, p) in mix.iter_mut().zip(policy) {
@@ -185,13 +235,10 @@ impl<'a, F: Fn(usize) -> f64> View<'a, F> {
         line: &Line<'_>,
         deal: impl FnOnce(Vec<(Card, f64)>) -> N,
     ) -> Result<(N, f64), &'static str> {
-        let mut by_card = [Sum::default(); 52];
-        let total = self.visit(line, |i, mass| {
-            let card = self.layout.deals.worlds()[i].board(Street::River)[line.board.len()];
-            by_card[card as usize].add(mass);
-        })?;
+        let d = self.distribution(line, None)?;
+        let total = d.total;
         let mut cards = Vec::with_capacity(52);
-        for (card, sum) in by_card.into_iter().enumerate() {
+        for (card, (_, sum)) in d.rows.iter().enumerate() {
             if sum.total() > 0. {
                 cards.push((card as Card, share(sum.total(), total)?));
             }
@@ -227,9 +274,10 @@ impl Explorer {
 
     /// Replay from the original board. Reject out-of-order steps, impossible
     /// cards, unsupported lines and positive reaches below f64 representation.
-    /// One scan of the matching worlds with at most two previous decisions
+    /// At most one scan of matching worlds with at most two previous decisions
     /// per world and one current strategy lookup per compatible holding.
-    /// Scratch and output scale with holdings (at most 1024), actions (7)
+    /// Repeated reads of a decision or deal reuse one distribution of up to
+    /// 1024 hand weights or 52 card weights per explorer. Scratch and output scale with holdings (at most 1024), actions (7)
     /// and cards (52). No per-world or history-sized allocations.
     pub fn replay(&self, steps: &[Step]) -> Result<Position<'_>, &'static str> {
         let metrics = |r| self.solution.report.row(r).unwrap();

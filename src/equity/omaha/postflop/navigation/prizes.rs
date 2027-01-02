@@ -106,6 +106,7 @@ impl<M: Copy + Into<Method>> PrizeExplorer<M> {
                 deals,
                 nodes,
                 local,
+                latest: Default::default(),
             },
             solution,
             options,

@@ -101,12 +101,13 @@ struct Layout {
     deals: deals::Plan,
     nodes: Vec<Option<Branch>>,
     local: [Vec<u32>; 6],
+    latest: std::sync::Mutex<Option<std::sync::Arc<replay::Distribution>>>,
 }
 
 impl Explorer {
     /// Move the inputs into a worker and return this value across the join.
     /// Uses [Prepared::new] and [Prepared::train] budgets and cancellation.
-    /// Those budgets exclude the supplied tree and plan. All retained heap
+    /// Those budgets exclude the supplied tree and plan. At construction, retained heap
     /// arrays beyond those inputs move from the bounded layout and solution.
     pub fn solve(
         betting: Betting,
@@ -156,6 +157,7 @@ impl Explorer {
                 deals,
                 nodes,
                 local,
+                latest: Default::default(),
             },
             solution,
         }))
