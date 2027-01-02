@@ -34,6 +34,9 @@ pub mod three;
 
 pub const DEMO: &str = include_str!("../examples/river.json");
 pub const MAX_INPUT_BYTES: usize = 1 << 20;
+/// Maximum selectable budget for standard local solves on this platform.
+/// This is a ceiling on the planned arrays. No memory is reserved up front.
+pub const MAX_SOLVE_MIB: usize = if usize::BITS >= 64 { 8192 } else { 2048 };
 
 /// Decode one native spot. Reject typos even in optional fields like resource limits.
 pub fn from_json<T: DeserializeOwned>(input: &[u8]) -> Result<T, String> {
@@ -68,8 +71,10 @@ fn pool(threads: usize, seconds: &mut Option<f64>) -> Result<ThreadPool, String>
 }
 
 fn check_memory(mb: usize) -> Result<(), String> {
-    if !(1..=4096).contains(&mb) {
-        return Err("max_memory_mb must be between 1 and 4096".into());
+    if !(1..=MAX_SOLVE_MIB).contains(&mb) {
+        return Err(format!(
+            "max_memory_mb must be between 1 and {MAX_SOLVE_MIB}"
+        ));
     }
     Ok(())
 }

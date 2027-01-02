@@ -47,7 +47,7 @@ impl FlopStudy {
             method: "dcfr-plus".to_owned(),
             rounds: 64,
             workers: 8,
-            memory_mib: 8192,
+            memory_mib: crate::MAX_SOLVE_MIB,
             compact: true,
             goal_bp: None,
         };
