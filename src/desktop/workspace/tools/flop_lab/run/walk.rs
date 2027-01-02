@@ -2,6 +2,7 @@ use super::*;
 use crate::desktop::paint::right;
 use wsolver::table::turn::flop::{Line, Stage};
 mod choices;
+mod payouts;
 
 struct Step {
     line: Line,
@@ -25,6 +26,7 @@ pub(super) struct Walk {
     past: Vec<Step>,
     job: Option<Pending>,
     error: Option<String>,
+    outcome: usize,
 }
 impl Walk {
     pub(super) fn new(out: &Output, d: &FlopStudy) -> Self {
@@ -40,10 +42,12 @@ impl Walk {
             }],
             job: None,
             error: None,
+            outcome: 1,
         }
     }
     fn advance(&mut self, ctx: &Context, line: Line, label: String) {
         self.error = None;
+        self.outcome = 1;
         if line.stage() == Stage::Choice {
             let workers = self.workers;
             let stop = Arc::new(AtomicBool::new(false));
@@ -205,27 +209,7 @@ impl Walk {
                 }
             }
             Stage::Finished => {
-                let pots = at.pots().unwrap();
-                let title = if at.live_mask().count_ones() == 1 {
-                    format!(
-                        "{} wins",
-                        self.names[at.live_mask().trailing_zeros() as usize]
-                    )
-                } else {
-                    "Betting complete".to_owned()
-                };
-                heading(ui, row(0., 28.).left_center(), &title, 22., TEXT);
-                let returned = pots.uncalled.map_or(0, |(_, v)| v);
-                let note = format!(
-                    "{:.2} bb in the pot. {:.2} bb returned uncalled.",
-                    pots.total() as f64 / bb,
-                    f64::from(returned) / bb
-                );
-                paragraph(ui, row(64., 94.), &note, MUTED);
-                readout(ui, a, "betting ended", || format!("{title}. {note}"));
-                if button(ui, a.with_min_y(a.bottom() - 44.), "Start over", Some(MINT))
-                    || key(ui, Key::R)
-                {
+                if payouts::show(ui, a, line, chips, self.names, &mut self.outcome) {
                     self.past.truncate(1);
                     ui.ctx().request_discard("Start from the flop");
                 }
