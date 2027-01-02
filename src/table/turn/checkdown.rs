@@ -95,8 +95,8 @@ impl Plan {
                     let Some(k) = key[i] else { continue };
                     let hand = r.order[0][k];
                     let other = &r.order[1];
-                    let w = &r.weights[0][k * other.len()..(k + 1) * other.len()];
-                    for (j, (h, &p)) in other.iter().zip(w).enumerate() {
+                    let w = r.row(0, k, [a, b]);
+                    for (j, (h, p)) in other.iter().zip(w).enumerate() {
                         let outcome = usize::from(j >= hand.win) + usize::from(j >= hand.tie);
                         row[h.index][outcome] += p;
                     }

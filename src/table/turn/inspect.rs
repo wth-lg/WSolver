@@ -116,11 +116,12 @@ impl Plan {
                 .iter()
                 .map(|h| y[h.index].weight * opp[h.index])
                 .collect();
-            for (h, w) in r.order[side]
-                .iter()
-                .zip(r.weights[side].chunks_exact(other.len()))
-            {
-                let p = w.iter().zip(&weights).map(|(a, b)| a * b).sum::<f64>();
+            for (i, h) in r.order[side].iter().enumerate() {
+                let p = r
+                    .row(side, i, [x, y])
+                    .zip(&weights)
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>();
                 support[h.index] = x[h.index].weight * p / x[h.index].probability;
             }
         } else {

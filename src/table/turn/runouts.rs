@@ -12,13 +12,44 @@ pub(super) struct Entry {
     pub tie: usize,
 }
 
+pub(super) enum Weights {
+    Disjoint(f64),
+    Joint([Arc<Vec<f64>>; 2]),
+}
+
 /// Row-major removal weights for each perspective. When the two sets
 /// of possible hands coincide, both views share one symmetric matrix.
 /// Multiply by both players' range weights to get joint probability.
 pub(super) struct River {
     pub card: Card,
     pub order: [Vec<Entry>; 2],
-    pub weights: [Arc<Vec<f64>>; 2],
+    pub weights: Weights,
+}
+
+impl River {
+    /// Materialize a single row as it is read, for queries and checkdowns.
+    pub(super) fn row<'a>(
+        &'a self,
+        side: usize,
+        i: usize,
+        hands: [&'a [super::Hand]; 2],
+    ) -> impl Iterator<Item = f64> + 'a {
+        let h = &hands[0][self.order[side][i].index];
+        let other = &self.order[1 - side];
+        other
+            .iter()
+            .enumerate()
+            .map(move |(j, k)| match &self.weights {
+                Weights::Disjoint(scale) => {
+                    if h.together(&hands[1][k.index]).is_some() {
+                        *scale
+                    } else {
+                        0.
+                    }
+                }
+                Weights::Joint(data) => data[side][i * other.len() + j],
+            })
+    }
 }
 
 fn reserve(n: usize) -> Result<Vec<f64>, &'static str> {
@@ -40,6 +71,9 @@ impl Chance {
 
     /// Actual f64 matrix payload across all 48 river possibilities.
     pub fn matrix_bytes(&self) -> usize {
+        if matches!(self.folded, super::Folded::None(_)) {
+            return 0;
+        }
         let count = self
             .cards()
             .map(|c| {
@@ -84,6 +118,13 @@ impl Chance {
                 })
                 .collect()
         });
+        if matches!(self.folded, super::Folded::None(_)) {
+            return Ok(Some(River {
+                card,
+                order,
+                weights: Weights::Disjoint(1. / (self.folded.count_left() * self.total)),
+            }));
+        }
         let [x, y] = &order;
         let (m, n) = (x.len(), y.len());
         let mut left = reserve(m * n)?;
@@ -116,7 +157,7 @@ impl Chance {
         Ok(Some(River {
             card,
             order,
-            weights: [left, right],
+            weights: Weights::Joint([left, right]),
         }))
     }
 
@@ -195,7 +236,31 @@ impl Runouts {
                     }
                     let mut price = zero();
                     let [x, y] = &r.order;
-                    let mut weights = r.weights[0].iter();
+                    let mut weights = match &r.weights {
+                        Weights::Joint(data) => data[0].iter(),
+                        Weights::Disjoint(scale) => {
+                            for side in 0..2 {
+                                let own = hands[side];
+                                let other = hands[1 - side];
+                                let weights: Vec<_> = other.iter().map(|h| [h.weight]).collect();
+                                super::ranked::sweep(
+                                    &r.order[side],
+                                    &r.order[1 - side],
+                                    [own, other],
+                                    &weights,
+                                    self.chance.total,
+                                    |i, [[win], [tie], [loss]]| {
+                                        let factor = own[i].weight * *scale;
+                                        price[side][i] = [
+                                            (win + tie + loss) * factor,
+                                            (win + tie * 0.5) * factor,
+                                        ];
+                                    },
+                                );
+                            }
+                            return Some(price);
+                        }
+                    };
                     for a in x {
                         let h = hands[0][a.index].weight;
                         for (j, b) in y.iter().enumerate() {
