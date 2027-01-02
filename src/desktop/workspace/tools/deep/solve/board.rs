@@ -148,6 +148,24 @@ impl Preview {
         } else {
             false
         };
+        self.budget.checked_four = if let Page::Deal(d) = &self.page
+            && stage == 5
+            && live == 4
+            && matches!(line.game().stacks.len(), 4 | 6)
+        {
+            let policy = self.past.last().unwrap().fit.policy();
+            let checked = |actions: &[(usize, Move)]| {
+                actions.len() == 4 && actions.iter().all(|&(_, a)| a == Move::Check)
+            };
+            policy
+                .board()
+                .line()
+                .earlier(wsolver::table::streets::Street::Flop)
+                .is_some_and(checked)
+                && policy.actions(d.index).as_deref().is_ok_and(checked)
+        } else {
+            false
+        };
         if self.edit.as_ref().is_some_and(|opt| opt.resources) {
             let request = self.edit.unwrap();
             if self.plan.is_none() {
