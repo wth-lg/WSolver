@@ -46,7 +46,7 @@ impl Editor {
         heading(
             ui,
             top.left_center(),
-            "One bet size on each street",
+            "Choose a size for each street",
             19.,
             TEXT,
         );
@@ -84,7 +84,7 @@ impl Editor {
                     step - 9.,
                     (stride - 45.).min(55.),
                 );
-                let on = matches!(menu.as_slice(),[s] if s.common==[size]);
+                let on = matches!(menu.as_slice(),[s] if s.common.contains(&size));
                 let response = keyed_button(ui, r, &name, on.then_some(MINT), ("Flop bets", i, j));
                 response.widget_info(|| {
                     WidgetInfo::selected(Role::RadioButton, true, on, format!("{street} {name}"))
@@ -98,7 +98,7 @@ impl Editor {
                 }
             }
         }
-        let note = "Either player may check or bet. Facing a bet, the other player may fold or call. A percentage uses the pot at that point. Bets round to chips and stop at the stack.";
+        let note = "Choosing a size replaces that street’s menu. Either player may check or bet. Facing a bet, the other player may fold or call. A percentage uses the pot at that point. Bets round to chips and stop at the stack.";
         paragraph(ui, a.with_min_y(a.bottom() - 74.), note, MUTED);
         readout(ui, a, "Flop wager summary", || format!("{report}{note}"));
         None

@@ -60,7 +60,7 @@ pub(super) fn bets(levels: &[Level]) -> String {
     match level.common.as_slice() {
         [Size::Pot(v)] => format!("{}%", f64::from(*v) / 100.),
         [Size::AllIn] => "All-in".into(),
-        _ => "Custom".into(),
+        bets => format!("{} sizes", bets.len()),
     }
 }
 pub(super) fn turns(d: &FlopStudy) -> String {
