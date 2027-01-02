@@ -1,5 +1,5 @@
-//! Heads-up turn and river after a six-handed start. Keep the earlier
-//! profile fixed, including the reach of all four players who folded.
+//! Heads-up turn and river after a two- to six-handed start. Keep the
+//! earlier profile fixed, including the reach of each player who folded.
 
 mod checkdown;
 mod report;
@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hand {
     pub combo: u16,
-    /// Initial mass including the other five players' card removal.
+    /// Initial mass including the other players' card removal.
     pub probability: f64,
     weight: f64,
     cards: [Card; 2],
@@ -80,13 +80,47 @@ fn range(board: [Card; 4], row: &[f64]) -> Result<Vec<Hand>, &'static str> {
     Ok(result)
 }
 
-/// Both live hands are coupled by their own blockers and all eight hidden
+// The only callers supply distinct cards outside the board.
+enum Folded {
+    None([Card; 4]),
+    Four(Box<Removal>),
+}
+impl Folded {
+    fn free(&self, cards: &[Card]) -> Result<f64, &'static str> {
+        match self {
+            Self::None(_) => Ok(1.),
+            Self::Four(r) => r.free(cards),
+        }
+    }
+
+    fn count_left(&self) -> f64 {
+        match self {
+            Self::None(_) => 44.,
+            Self::Four(_) => 36.,
+        }
+    }
+
+    fn rivers(&self, hands: [Card; 4]) -> Result<[f64; 52], &'static str> {
+        match self {
+            Self::Four(r) => r.rivers(hands),
+            Self::None(board) => Ok(std::array::from_fn(|i| {
+                if board.contains(&(i as Card)) || hands.contains(&(i as Card)) {
+                    0.
+                } else {
+                    1. / 44.
+                }
+            })),
+        }
+    }
+}
+
+/// Both live hands are coupled by their own blockers and any folded
 /// cards. Multiplying two marginal probabilities would lose this dependence.
 pub struct Chance {
     board: [Card; 4],
     seats: [usize; 2],
     hands: [Vec<Hand>; 2],
-    folded: Removal,
+    folded: Folded,
     total: f64,
     fallback: [u16; 6],
 }
@@ -101,22 +135,54 @@ impl Chance {
         pool: &ThreadPool,
         stop: &AtomicBool,
     ) -> Result<Option<Self>, &'static str> {
+        Self::with_ranges(board, seats, &ranges, pool, stop)
+    }
+
+    /// Two to six table-order ranges, including every earlier fold.
+    /// The live seats are in betting order. Use each player's own reach
+    /// before removing cards held by other players.
+    pub fn with_ranges(
+        board: [Card; 4],
+        seats: [usize; 2],
+        ranges: &[&[f64]],
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Self>, &'static str> {
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
         let [a, b] = seats;
-        if a >= 6 || b >= 6 || a == b {
-            return Err("Choose two different seats at the six-handed table.");
+        if !(2..=6).contains(&ranges.len()) || a >= ranges.len() || b >= ranges.len() || a == b {
+            return Err("Choose two different live seats at a table with two to six players.");
+        }
+        if board
+            .iter()
+            .enumerate()
+            .any(|(i, c)| *c >= 52 || board[..i].contains(c))
+        {
+            return Err("Use four different turn board cards.");
         }
         let mut left = range(board, ranges[a])?;
         let mut right = range(board, ranges[b])?;
-        let mut others = (0..6).filter(|i| !seats.contains(i)).map(|i| ranges[i]);
-        let mut two = || TwoFolds::new(board, [others.next().unwrap(), others.next().unwrap()]);
-        let Some(four) = two()?.combine(&two()?, pool, stop)? else {
-            return Ok(None);
-        };
-        let Some(folded) = four.removal(stop)? else {
-            return Ok(None);
+        let folded = if ranges.len() == 2 {
+            Folded::None(board)
+        } else {
+            // With fewer than four folds each legal deal (including
+            // its river) has the same number of uniform completions.
+            // Summing them out cancels this factor on normalization.
+            static UNIFORM: [f64; 1326] = [1.; 1326];
+            let mut others = (0..ranges.len())
+                .filter(|i| !seats.contains(i))
+                .map(|i| ranges[i]);
+            let mut next = || others.next().unwrap_or(&UNIFORM);
+            let mut two = || TwoFolds::new(board, [next(), next()]);
+            let Some(four) = two()?.combine(&two()?, pool, stop)? else {
+                return Ok(None);
+            };
+            let Some(r) = four.removal(stop)? else {
+                return Ok(None);
+            };
+            Folded::Four(Box::new(r))
         };
         let mut total = 0.;
         for x in &mut left {
@@ -133,7 +199,7 @@ impl Chance {
             total += x.probability;
         }
         if !(1e-10..=1. + 1e-9).contains(&total) {
-            return Err("Too few compatible deals after applying all six ranges.");
+            return Err("Too few compatible deals after applying the ranges.");
         }
         let mut hands = [left, right];
         for row in &mut hands {

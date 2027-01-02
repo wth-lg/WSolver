@@ -88,7 +88,7 @@ impl Chance {
         let (m, n) = (x.len(), y.len());
         let mut left = reserve(m * n)?;
         let mut right = reserve(if same { 0 } else { m * n })?;
-        let scale = 1. / (36. * self.total);
+        let scale = 1. / (self.folded.count_left() * self.total);
         for (i, h) in x.iter().enumerate() {
             if stop.load(Ordering::Relaxed) {
                 return Ok(None);

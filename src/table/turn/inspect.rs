@@ -28,7 +28,7 @@ pub struct Pair {
 pub struct Decision {
     pub node: usize,
     pub card: Option<Card>,
-    /// Seat at the original six-handed table.
+    /// Seat at the original table.
     pub seat: usize,
     pub reach: f64,
     /// Excludes blocked pairs and those with no opposing support.
