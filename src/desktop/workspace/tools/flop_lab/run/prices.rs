@@ -4,7 +4,7 @@ use wsolver::table::{Action, turn::Price};
 
 #[derive(Default)]
 pub(super) struct View {
-    range: bool,
+    pub(super) range: bool,
     net: bool,
 }
 pub(super) fn name(v: &Price, call: bool) -> String {

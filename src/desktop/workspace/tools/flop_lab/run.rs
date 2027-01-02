@@ -70,6 +70,9 @@ fn calculate(
     }))
 }
 impl Solve {
+    pub(super) fn range_only(&self) -> bool {
+        self.prices.as_ref().is_some_and(|p| p.range)
+    }
     pub(super) fn browsing(&mut self, ui: &Ui, head: Rect, area: Rect, d: &mut FlopStudy) -> bool {
         if let Some(hand) = self.selected {
             d.source.example = hand;
