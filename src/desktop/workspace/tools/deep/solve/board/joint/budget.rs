@@ -5,7 +5,7 @@ fn mib(bytes: usize) -> String {
 }
 
 impl Info {
-    fn top(&self, ui: &Ui, area: Rect) {
+    pub(super) fn top(&self, ui: &Ui, area: Rect) {
         ui.painter().rect_filled(area, 14, rgb(16, 51, 52));
         let b = area.shrink(18.);
         let h = (b.height() - 28.).min(124.);
