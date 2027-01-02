@@ -66,19 +66,26 @@ impl Work {
     }
 }
 
+pub(super) fn buffers(nodes: usize, [x, y]: [usize; 2], cached: bool) -> usize {
+    let m = x.max(y);
+    let all = nodes * (x + y + 2 * m);
+    let cells = if cached {
+        all
+    } else {
+        all + (all + 24 * m) * super::RIVERS
+    };
+    cells * size_of::<f64>()
+}
+
 impl Plan {
     /// Numeric payload of all traversal buffers, separate from the
     /// precomputed deal matrix, supplied policies and returned reports.
     pub fn sweep_bytes(&self) -> usize {
-        let [x, y] = self.cards.chance.hands().map(<[_]>::len);
-        let m = x.max(y);
-        let all = self.tree.node_count() * (x + y + 2 * m);
-        let bytes = if self.cache.is_some() {
-            all
-        } else {
-            all + (all + 24 * m) * self.cards.rivers.len()
-        };
-        bytes * size_of::<f64>()
+        buffers(
+            self.tree.node_count(),
+            self.cards.chance.hands().map(<[_]>::len),
+            self.cache.is_some(),
+        )
     }
 
     /// Initial public behavior, equally likely actions at every decision.

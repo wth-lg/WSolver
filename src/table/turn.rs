@@ -15,7 +15,8 @@ pub use sweep::{Engine, Evaluation, Values};
 mod plan;
 mod prices;
 mod ranked;
-pub use plan::{Chips, Plan};
+pub use plan::{Chips, Cost, Plan};
+const RIVERS: usize = 52 - 4;
 mod runouts;
 pub use runouts::Runouts;
 
