@@ -87,7 +87,7 @@ impl Desk {
                 });
                 self.advance_live();
             }
-            Err(e) => self.state = State::Failed(e),
+            Err(e) => self.state = State::Failed(e.into()),
         }
         ctx.request_discard("Started live analysis");
     }
@@ -104,7 +104,7 @@ impl Desk {
         live.phase = Phase::Running;
         if let Err(error) = live.worker.advance(&self.setup, previous) {
             self.release_live();
-            self.state = State::Failed(error);
+            self.state = State::Failed(error.into());
         }
     }
 
@@ -130,7 +130,7 @@ impl Desk {
                         return true;
                     }
                     self.release_live();
-                    self.state = State::Failed(error);
+                    self.state = State::Failed(error.into());
                     return false;
                 }
                 Some(Ok(done)) => {

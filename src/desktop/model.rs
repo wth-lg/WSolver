@@ -196,15 +196,29 @@ impl Default for Setup {
 
 pub(super) const COMPACT_MEMORY: &str = "The compact solver needs at least ";
 
-// The compact trainer reports preflight refusals in bytes, before and after
-// adding the report buffers. Either figure is a lower bound on the required cap.
+pub(super) struct Failure {
+    pub message: String,
+    pub retry_mib: Option<u32>,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            retry_mib: None,
+        }
+    }
+}
+
+fn compact_price(error: &str) -> Option<(&str, usize)> {
+    let (kind, bytes) = error
+        .strip_suffix(" bytes, above max_memory_mb")?
+        .rsplit_once(" needs ")?;
+    Some((kind, bytes.parse::<usize>().ok()?.div_ceil(1 << 20)))
+}
+
 fn compact_error(error: String, budget: u32) -> String {
-    if let Some((_, bytes)) = error
-        .strip_suffix(" bytes, above max_memory_mb")
-        .and_then(|s| s.rsplit_once(" needs "))
-        && let Ok(bytes) = bytes.parse::<usize>()
-    {
-        let required = bytes.div_ceil(1 << 20);
+    if let Some((_, required)) = compact_price(&error) {
         return format!(
             "{COMPACT_MEMORY}{required} MiB for this spot. Your memory limit is {budget} MiB."
         );
@@ -426,6 +440,7 @@ impl Setup {
     pub fn solve(&self) -> Result<Study, String> {
         if self.limits.compact.is_some() {
             self.run_compact(false, &AtomicBool::new(false), |_| {})
+                .map_err(|e| e.message)
         } else {
             self.study(false, Tree::solve)
         }
@@ -436,21 +451,35 @@ impl Setup {
         guarded: bool,
         cancel: &AtomicBool,
         notify: impl FnMut(Progress),
-    ) -> Result<Study, String> {
+    ) -> Result<Study, Failure> {
         let method = self
             .limits
             .compact
-            .ok_or("Choose Compact solver first.")?
+            .ok_or_else(|| "Choose Compact solver first.".to_string())?
             .schedule();
         let sharing = self.limits.sharing();
-        let mut study = self.study(false, |tree| {
-            if guarded {
-                tree.solve_compact_guarded(method, sharing, cancel, notify)
-            } else {
-                tree.solve_compact(method, sharing, cancel, notify)
-            }
-            .map_err(|error| compact_error(error, self.limits.max_memory_mb))
-        })?;
+        let mut retry_mib = None;
+        let mut study = self
+            .study(false, |tree| {
+                if guarded {
+                    tree.solve_compact_guarded(method, sharing, cancel, notify)
+                } else {
+                    tree.solve_compact(method, sharing, cancel, notify)
+                }
+                .map_err(|error| {
+                    // A regular solve can retry only at a complete price from this worker.
+                    let budget = self.limits.max_memory_mb;
+                    if !guarded
+                        && let Some(("compact training with reports", mib)) = compact_price(&error)
+                        && mib > budget as usize
+                        && mib <= Limits::LOCAL_MIB as usize
+                    {
+                        retry_mib = Some(mib as u32);
+                    }
+                    compact_error(error, budget)
+                })
+            })
+            .map_err(|message| Failure { message, retry_mib })?;
         study.guarded = guarded;
         Ok(study)
     }
