@@ -14,6 +14,7 @@ use crate::desktop::{fields, paint::*};
 use eframe::egui::*;
 use wsolver::equity::omaha::postflop::Method;
 
+const RESOURCE_NOTICE: &str = "Ranges saved unencrypted on this Mac   ·   After saving, the library needs WSolver 0.87 or later.";
 const FORECAST_NOTICE: &str = "Ranges saved unencrypted on this Mac   ·   After saving, the library needs WSolver 0.54 or later.";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -174,7 +175,9 @@ impl Browser {
             self.message = None;
             self.page = Page::Paste;
         }
-        let notice = if matches!(draft.training.method.schedule(), Method::Predictive(_)) {
+        let notice = if draft.local {
+            RESOURCE_NOTICE
+        } else if matches!(draft.training.method.schedule(), Method::Predictive(_)) {
             FORECAST_NOTICE
         } else {
             "Unencrypted on this Mac   ·   Includes ranges and training choices   ·   No results"
