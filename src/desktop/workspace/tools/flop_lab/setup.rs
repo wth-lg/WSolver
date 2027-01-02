@@ -7,6 +7,8 @@ use wsolver::table::{
 
 #[derive(Default)]
 pub(super) struct View {
+    cards: Option<cards::Selection>,
+    pub(super) revised: Option<felt::Snapshot>,
     saving: Option<local::Save>,
     receipt: Option<Result<usize, String>>,
 }
@@ -88,7 +90,33 @@ impl View {
             return false;
         }
         let d = &snap.setup;
+        if let Some(cards) = &mut self.cards {
+            if let Some(apply) = cards.show(ui, head, area, &d.turns) {
+                let cards = self.cards.take().unwrap();
+                ui.ctx().request_discard("Review flop cards");
+                if apply {
+                    match cards.apply(d.clone()) {
+                        Ok(s) => {
+                            self.revised = Some(s);
+                            return true;
+                        }
+                        Err(e) => self.receipt = Some(Err(e)),
+                    }
+                }
+            }
+            return false;
+        }
         heading(ui, head.left_center(), "Flop setup", 22., TEXT);
+        if button(
+            ui,
+            rect(head.right() - 301., head.top(), 140., head.height()),
+            "Edit cards",
+            None,
+        ) || key(ui, Key::E)
+        {
+            self.cards = Some(cards::Selection::from_study(d));
+            ui.ctx().request_discard("Change board and example");
+        }
         if button(
             ui,
             head.with_min_x(head.right() - 153.),

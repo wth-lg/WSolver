@@ -7,6 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use wsolver::table::turn::flop::{FlopStudy, Prepared};
+mod cards;
 mod felt;
 mod local;
 mod method;
@@ -95,7 +96,15 @@ impl Panel {
         });
         if let Some(details) = &mut self.details {
             if details.show(ui, head, main, snap) {
-                self.details = None;
+                if let Some(item) = details.revised.take() {
+                    *self = Self {
+                        custom: true,
+                        snapshot: Some(item),
+                        ..Default::default()
+                    };
+                } else {
+                    self.details = None;
+                }
                 ui.ctx().request_discard("Close flop setup");
             }
             return;
