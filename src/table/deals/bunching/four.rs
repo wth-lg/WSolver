@@ -1,7 +1,7 @@
 mod river;
 use super::{Card, Deck, N, TwoFolds, choose, duo, tri};
 use rayon::ThreadPool;
-pub use river::Removal;
+pub use river::{IndexedPairs, Removal, RiverIndex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Conditional card removal on the turn for four folded seats.
@@ -184,7 +184,9 @@ impl TwoFolds {
 }
 fn included(x: &TwoFolds, y: &TwoFolds, stop: &AtomicBool) -> Option<Vec<f64>> {
     use rayon::prelude::*;
-    let mut out = vec![0.; choose(N, 5)];
+    // Reserve the zero-weight slot used after exclusion.
+    let mut out = Vec::with_capacity(choose(N, 5) + 1);
+    out.resize(choose(N, 5), 0.);
     let mut runs = Vec::with_capacity(choose(N, 2));
     let mut left = out.as_mut_slice();
     for e in 4..N {

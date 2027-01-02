@@ -1,4 +1,6 @@
+mod index;
 use super::{Card, Deck, FourFolds, choose, each, without};
+pub use index::{IndexedPairs, RiverIndex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Probability of avoiding the folded cards. Each live player's own
@@ -46,6 +48,8 @@ impl FourFolds {
             }
             *p = p.clamp(0., 1.);
         }
+        // One extra slot for overlapping live hands, which have zero mass.
+        rows[5].push(0.);
         Ok(Some(Removal {
             deck: self.deck,
             available: rows,
