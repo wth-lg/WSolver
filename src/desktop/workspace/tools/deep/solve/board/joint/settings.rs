@@ -143,7 +143,7 @@ impl Tuning {
         row(
             1.,
             "CPU workers",
-            &[1, 2, 4, 8, 12, 16],
+            &[1, 2, 4, 6, 8, 12, 16],
             &mut self.workers,
             "",
         );

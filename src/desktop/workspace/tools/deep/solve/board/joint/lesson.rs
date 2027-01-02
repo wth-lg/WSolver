@@ -4,6 +4,7 @@ use wsolver::table::external::board::{BoardStudy, presets};
 #[derive(Default)]
 pub(in crate::desktop::workspace::tools) struct Lesson {
     session: Option<Session>,
+    open: Option<reopen::Open>,
 }
 
 impl Lesson {
@@ -16,6 +17,24 @@ impl Lesson {
                 self.session = None;
                 ui.ctx().request_discard("Return to examples");
             }
+            return;
+        }
+        if let Some(dialog) = &mut self.open {
+            if dialog.show(ui, head, area, &mut self.session) {
+                self.open = None;
+                ui.ctx().request_discard("Back to the examples");
+            }
+            return;
+        }
+        if button(
+            ui,
+            rect(head.left() + 122., head.top(), 157., head.height()),
+            "Open setup",
+            None,
+        ) || key(ui, Key::O)
+        {
+            self.open = Some(reopen::Open::default());
+            ui.ctx().request_discard("Open turn setup");
             return;
         }
         heading(ui, head.left_center(), "Turn lab", 21., TEXT);
@@ -41,6 +60,7 @@ impl Lesson {
             budget,
             study.example,
             "Examples",
+            None,
             move |stop| {
                 let s = &study.preflop;
                 let pre = s
