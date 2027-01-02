@@ -71,6 +71,19 @@ fn ask(
         println!("Ungraded. This hand did not have support in both checks.");
         return Ok(Some(Signal::Limited));
     };
+    if q.complete() {
+        let gap = a.gaps[0].ticks / bb;
+        let grade = if gap.abs() <= 0.01 {
+            Signal::Close
+        } else {
+            a.signal
+        };
+        println!(
+            "{grade:?}   {} minus {}  {gap:+.4} bb   Full price",
+            actions[m], actions[a.other]
+        );
+        return Ok(Some(grade));
+    }
     println!("{:?}   {} minus {}", a.signal, actions[m], actions[a.other]);
     for gap in a.gaps {
         let error = gap
@@ -139,9 +152,15 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         seat + 1
     );
     println!("Boards follow preflop play. Repeat the same flop moves. No later bets or rake.");
-    println!(
-        "Two checks of {draws} deals. Close and Limited are ungraded. SE covers sampling error."
-    );
+    if s.game.stacks.len() == 2 {
+        println!(
+            "Prices cover all legal hands and finishes at the trained strategies. Gaps within 0.01 bb are ungraded."
+        );
+    } else {
+        println!(
+            "Two checks of {draws} deals. Close and Limited are ungraded. SE covers sampling error."
+        );
+    }
     let mut counts = [0; 3];
     let mut error = None;
     let result = job.stream(
