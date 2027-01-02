@@ -90,7 +90,7 @@ impl Choices {
             || o.start != 0
             || o.batch_size != 1024
             || !matches!(o.threads, 1 | 2 | 4 | 8 | 16)
-            || !matches!(o.max_memory_mb, 256 | 640 | 1024 | 2048)
+            || !matches!(o.max_memory_mb, 256 | 640 | 1024 | 2048 | 4096 | 8192)
             || !matches!(o.batches, 16 | 64 | 256 | 1024)
             || !matches!(s.reply_batches, 64 | 256 | 1024 | 4096)
         {
@@ -284,13 +284,19 @@ impl Choices {
         select(
             ui,
             line(38.),
-            &[256, 640, 1024, 2048],
+            &[256, 640, 1024, 2048, 4096, 8192],
             &mut self.memory,
-            4,
-            |n| format!("{n} MiB"),
+            3,
+            |n| {
+                if n >= 4096 {
+                    format!("{} GiB", n / 1024)
+                } else {
+                    format!("{n} MiB")
+                }
+            },
         );
-        let cap = "The limit covers training buffers and thread stacks. The app uses extra memory. Wide raise menus can fill the limit before training finishes.";
-        paragraph(ui, line(95.).with_max_y(r.top() + 199.), cap, MUTED);
+        let cap = "This covers training buffers and worker stacks. Leave room for the app. More raise sizes can fill the limit sooner.";
+        paragraph(ui, line(131.).with_max_y(r.top() + 204.), cap, MUTED);
         let schedule = self.schedule(spot);
         let opts = Options {
             rule: schedule.reply_rule,

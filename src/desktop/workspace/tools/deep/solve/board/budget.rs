@@ -43,7 +43,10 @@ impl Budget {
         };
         if c.draws == 16
             && matches!(c.threads, 1 | 2 | 4 | 6 | 8 | 12 | 16)
-            && matches!(c.max_memory_mb, 8 | 32 | 64 | 128 | 256 | 512 | 1024 | 2048)
+            && matches!(
+                c.max_memory_mb,
+                8 | 32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 8192
+            )
         {
             for depth in [Depth::Preview, Depth::Standard, Depth::Extended] {
                 b.depth = depth;
