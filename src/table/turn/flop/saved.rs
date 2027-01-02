@@ -24,6 +24,10 @@ pub struct FlopStudy {
     pub workers: usize,
     pub memory_mib: usize,
     pub compact: bool,
+    /// None chooses the layout from the number of turns and allowance.
+    /// This affects storage only, never the folded players' ranges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_weights: Option<bool>,
     /// Target as basis points of the flop pot.
     pub goal_bp: Option<u16>,
 }

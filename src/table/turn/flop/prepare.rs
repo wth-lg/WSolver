@@ -71,6 +71,7 @@ impl FlopStudy {
             workers: 8,
             memory_mib: crate::MAX_SOLVE_MIB,
             compact: true,
+            shared_weights: None,
             goal_bp: None,
         };
         setup.validate()?;
@@ -88,12 +89,21 @@ impl FlopStudy {
             return Ok(None);
         };
         let sizes = start.sizes(self.turn.clone(), self.river.clone())?;
-        let Some(budget) = start
-            .deal()
-            .budget(start.chips(), &sizes, &self.turns, pool, stop)?
+        let Some(mut budget) =
+            start
+                .deal()
+                .budget(start.chips(), &sizes, &self.turns, pool, stop)?
         else {
             return Ok(None);
         };
+        if let Some(mode) = self.shared_weights {
+            budget.select_index(mode);
+        } else if budget.required(self.compact) > self.memory_mib << 20
+            && budget.storage_bytes(true, self.compact) < budget.required(self.compact)
+        {
+            // Even one or two turns can benefit when direct rows do not fit.
+            budget.select_index(true);
+        }
         Ok(Some(Prepared {
             start,
             sizes,
