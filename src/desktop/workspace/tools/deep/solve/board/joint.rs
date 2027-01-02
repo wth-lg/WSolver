@@ -9,7 +9,9 @@ use wsolver::table::turn::{Chips, Prepared};
 
 mod budget;
 mod lesson;
+mod portable;
 pub(in crate::desktop::workspace::tools) use lesson::Lesson;
+use wsolver::table::external::board::BoardStudy;
 mod river;
 use river::{Editor, River};
 mod result;
@@ -35,6 +37,8 @@ struct Info {
 }
 
 struct Game {
+    source: Result<BoardStudy, String>,
+    receipt: Option<Result<usize, String>>,
     info: Info,
     prepared: Prepared,
     turn_sizes: sizes::Menu,
@@ -62,7 +66,7 @@ impl Drop for Session {
 impl Session {
     pub(super) fn new(
         ctx: &Context,
-        board: Result<Board, &'static str>,
+        board: Result<(Board, Result<BoardStudy, String>), &'static str>,
         budget: Budget,
         hand: [Card; 2],
     ) -> Self {
@@ -75,12 +79,14 @@ impl Session {
         budget: Budget,
         hand: [Card; 2],
         back: &'static str,
-        source: impl FnOnce(&AtomicBool) -> Result<Board, String> + Send + 'static,
+        source: impl FnOnce(&AtomicBool) -> Result<(Board, Result<BoardStudy, String>), String>
+        + Send
+        + 'static,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
         let job = Job::start(ctx, move || {
-            let board = source(&cancel)?;
+            let (board, origin) = source(&cancel)?;
             let turn = board.joint_turn()?;
             let table = board.line().game();
             let n = table.stacks.len();
@@ -106,6 +112,8 @@ impl Session {
             Ok(Phase::Setup(Box::new(Game {
                 info,
                 prepared,
+                source: origin,
+                receipt: None,
                 turn_sizes: budget.sizes,
                 editor: None,
                 turn_edit: None,
@@ -164,7 +172,7 @@ impl Session {
 
         match &mut self.result {
             Some(Ok(Phase::Setup(game))) => {
-                if game.preview(ui, area) || key(ui, Key::R) {
+                if game.preview(ui, area, tuning) {
                     game.editor = Some(Editor::default());
                     ui.ctx().request_discard("Review river bets");
                     return false;
@@ -197,6 +205,7 @@ impl Session {
                 );
                 readout(ui, head, "joint limit", || note.clone());
                 if button(ui, settings, "Solve settings", None) || key(ui, Key::M) {
+                    game.receipt = None;
                     self.edit = Some(tuning);
                     ui.ctx().request_discard("Review solver settings");
                     return false;

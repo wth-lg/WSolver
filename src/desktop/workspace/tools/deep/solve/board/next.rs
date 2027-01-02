@@ -96,6 +96,23 @@ impl Preview {
             let next = previous
                 .fit
                 .advance(deal.index, c, self.budget.sizes.levels(2), 20000);
+            let next = next.map(|board| {
+                use wsolver::table::external::board::{BoardStudy, RoundSetup};
+                let turn = RoundSetup {
+                    levels: self.budget.sizes.levels(2),
+                    config: self.budget.settings(&board).0,
+                    moves: vec![],
+                };
+                let source = BoardStudy::capture_turn(
+                    self.source.clone(),
+                    &previous.fit,
+                    deal.index,
+                    self.hand,
+                    c,
+                    turn,
+                );
+                (board, source)
+            });
             self.joint = Some(Box::new(joint::Session::new(
                 ui.ctx(),
                 next,

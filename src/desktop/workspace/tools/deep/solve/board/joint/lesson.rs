@@ -47,9 +47,10 @@ impl Lesson {
                     .schedule
                     .solve(&s.game, &s.line, stop, |_, _| {})?
                     .ok_or("Preflop stopped.")?;
-                study
+                let board = study
                     .rebuild_turn(&pre.reply, stop, |_| {})?
-                    .ok_or_else(|| "Flop stopped.".into())
+                    .ok_or("Flop stopped.")?;
+                Ok((board, study.turn_start()))
             },
         ));
         ui.ctx().request_discard("Prepare the turn");

@@ -119,7 +119,7 @@ impl Info {
 }
 
 impl Game {
-    pub(super) fn preview(&mut self, ui: &Ui, area: Rect) -> bool {
+    pub(super) fn preview(&mut self, ui: &Ui, area: Rect, tuning: Tuning) -> bool {
         let top = area.with_max_y(area.top() + (area.height() * 0.32).clamp(142., 192.));
         self.info.top(ui, top, None);
         let body = area.with_min_y(top.bottom() + 14.);
@@ -134,6 +134,7 @@ impl Game {
         let point = |h| pos2(b.left(), b.top() + h);
         heading(ui, point(9.), "Training memory", 18., TEXT);
         right(ui, pos2(b.right(), point(9.).y), &total, 17., MINT);
+        self.copy(ui, rect(b.left() + 171., b.top() - 7., 124., 33.), tuning);
         let mut x = b.left();
         let mut speech = format!("Training memory {total}.");
         for (i, (name, bytes, tint)) in [
@@ -164,14 +165,20 @@ impl Game {
             cost.hands[0], cost.hands[1]
         );
         label(ui, point(176.), &detail, 15., TEXT);
-        let note = self.turn_error.unwrap_or(
-            "Earlier moves stay fixed. No rake. Allow extra memory for the app and hand rankings.",
-        );
+        let note = match &self.receipt {
+            Some(Ok(n)) => &format!(
+                "Copied {n} bytes including the bets and your example hand. Open the setup to calculate the prices again."
+            ),
+            Some(Err(e)) => e.as_str(),
+            None => self.turn_error.unwrap_or(
+                "Earlier moves stay fixed. No rake. Allow extra memory for the app and hand rankings.",
+            ),
+        };
         paragraph(
             ui,
             b.with_min_y(point(203.).y),
             note,
-            if self.turn_error.is_some() {
+            if self.turn_error.is_some() || matches!(self.receipt, Some(Err(_))) {
                 CORAL
             } else {
                 MUTED
@@ -180,11 +187,14 @@ impl Game {
         readout(ui, panel_rect, "joint memory", || {
             format!("{speech} {detail}. {note}")
         });
+        let edit = edit || key(ui, Key::R);
         if turn || key(ui, Key::T) {
+            self.receipt = None;
             self.turn_edit = Some(self.turn_sizes);
             self.turn_error = None;
             ui.ctx().request_discard("Choose turn bets");
         } else if edit {
+            self.receipt = None;
             self.turn_error = None;
         }
         edit

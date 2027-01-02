@@ -5,7 +5,7 @@ use wsolver::postflop::update::METHODS;
 pub(super) struct Tuning {
     pub index: usize,
     pub rounds: u32,
-    goal: Option<u16>,
+    pub goal: Option<u16>,
     pub workers: usize,
     pub mb: usize,
 }
