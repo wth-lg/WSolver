@@ -2,10 +2,10 @@ use super::*;
 use crate::desktop::paint::right;
 
 pub(super) fn fits(d: &FlopStudy, plan: &Prepared) -> bool {
-    plan.bytes(d.compact) <= d.memory_mib << 20
+    plan.budget().training_bytes(d.precision()) <= d.memory_mib << 20
 }
 pub(super) fn precision(d: &FlopStudy) -> &'static str {
-    if d.compact { "Compact" } else { "Double" }
+    d.precision().label()
 }
 pub(super) fn workers(d: &FlopStudy) -> String {
     format!(
@@ -36,7 +36,7 @@ pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &mut Arc<Prepared
     let good = fits(d, p);
     let usage = format!(
         "{:.1} / {} MiB",
-        p.bytes(d.compact) as f64 / 1048576.,
+        p.budget().training_bytes(d.precision()) as f64 / 1048576.,
         d.memory_mib
     );
     right(
@@ -47,14 +47,20 @@ pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &mut Arc<Prepared
         if good { MINT } else { CORAL },
     );
     label_at(ui, 43., "Training history");
+    let mut mode = d.precision();
     buttons(
         ui,
         row(72., 40.),
-        &[(true, "Compact"), (false, "Double")],
-        &mut d.compact,
+        &[
+            (Precision::Compact, "Compact"),
+            (Precision::Double, "Double"),
+            (Precision::Small, "Small"),
+        ],
+        &mut mode,
     );
+    d.set_precision(mode);
     label_at(ui, 126., "Training memory limit");
-    let minimum = p.bytes(d.compact).div_ceil(1 << 20);
+    let minimum = p.budget().training_bytes(d.precision()).div_ceil(1 << 20);
     if (1..=16384).contains(&minimum) {
         let action = row(118., 30.).with_min_x(a.right() - 161.);
         if button(
@@ -99,7 +105,7 @@ pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &mut Arc<Prepared
     let plan = p.budget();
     let mut storage = String::new();
     if plan.folds != 0 {
-        let cost = |shared| plan.storage_bytes(shared, d.compact).div_ceil(1 << 20);
+        let cost = |shared| plan.storage_in(shared, d.precision()).div_ceil(1 << 20);
         let direct = format!("Direct rows   ·   {} MiB", cost(false));
         let shared = format!("Shared weights   ·   {} MiB", cost(true));
         let mut selected = plan.indexed;
@@ -126,13 +132,17 @@ pub(super) fn show(ui: &mut Ui, a: Rect, d: &mut FlopStudy, p: &mut Arc<Prepared
     }
     let note = if !good
         && !plan.indexed
-        && plan.storage_bytes(true, d.compact) <= d.memory_mib << 20
+        && plan.storage_in(true, d.precision()) <= d.memory_mib << 20
     {
         "Over your limit. Shared weights fit with exactly the same cards and ranges."
+    } else if !good && plan.training_bytes(Precision::Small) <= d.memory_mib << 20 {
+        "Small fits your limit. It also rounds current turn and river play. Prices still use double precision."
     } else if !good && minimum > 16384 {
         "This estimate exceeds the largest preset. Try compact history, fewer turns or a smaller bet menu."
     } else if !good {
         "Over your limit. Use the rounded estimate or choose a preset. Compact history needs less space. Allow extra room for the app and macOS."
+    } else if mode == Precision::Small {
+        "Small also rounds current turn and river play. Prices use double precision. It can be slower. Leave room for the app."
     } else if plan.folds != 0 {
         "Both use the same exact fold weights. Direct rows can be faster. The limit covers training arrays. Allow extra room for the app."
     } else {

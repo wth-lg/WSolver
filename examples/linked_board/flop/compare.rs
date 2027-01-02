@@ -33,7 +33,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         "small" => Precision::Small,
         _ => return Err(HELP.into()),
     };
-    d.compact = mode != Precision::Double;
+    d.set_precision(mode);
     d.memory_mib = wsolver::MAX_SOLVE_MIB;
     let pool = ThreadPoolBuilder::new()
         .num_threads(d.workers)

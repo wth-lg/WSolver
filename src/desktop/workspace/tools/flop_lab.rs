@@ -6,7 +6,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use wsolver::table::turn::flop::{FlopStudy, Prepared};
+use wsolver::table::turn::flop::{FlopStudy, Precision, Prepared};
 mod cards;
 mod felt;
 mod gallery;
@@ -247,19 +247,26 @@ impl Panel {
                 ("Rivers", "All legal cards".to_owned()),
                 ("Compact history", mib(b.compact_bytes())),
                 ("Double precision", mib(b.bytes())),
+                ("Small", mib(b.training_bytes(Precision::Small))),
                 ("Your limit", format!("{} MiB", d.memory_mib)),
             ];
             for (i, (name, v)) in rows.iter().enumerate() {
-                let row = line(40. + i as f32 * 30., 31.);
+                let row = line(36. + i as f32 * 26., 26.);
                 label(ui, row.left_center(), name, 15., MUTED);
                 crate::desktop::paint::right(
                     ui,
                     row.right_center(),
                     v,
                     15.,
-                    if i == 4 && !resources::fits(&d, p) {
+                    if i == 5 && !resources::fits(&d, p) {
                         CORAL
-                    } else if i == if d.compact { 2 } else { 3 } {
+                    } else if i
+                        == match d.precision() {
+                            Precision::Compact => 2,
+                            Precision::Double => 3,
+                            Precision::Small => 4,
+                        }
+                    {
                         MINT
                     } else {
                         TEXT
@@ -268,11 +275,17 @@ impl Panel {
             }
             let help = if !resources::fits(&d, p)
                 && !b.indexed
-                && b.storage_bytes(true, d.compact) <= d.memory_mib << 20
+                && b.storage_in(true, d.precision()) <= d.memory_mib << 20
             {
                 "These ranges fit with shared weights. Select Resources and choose Shared weights to keep the same game."
+            } else if !resources::fits(&d, p)
+                && b.training_bytes(Precision::Small) <= d.memory_mib << 20
+            {
+                "This game fits with Small. It also rounds current turn and river probabilities. Choose Resources to switch."
             } else if !resources::fits(&d, p) {
                 "Over your limit. Choose Resources to change the precision or memory allowance."
+            } else if d.small_play {
+                "Small also rounds live turn and river strategies. It can be slower. Final prices use double precision. Leave room for the app."
             } else if b.indexed {
                 "Shared weights keep the folded players’ cards in the calculation. This saves space without rounding those weights. Leave room for the app."
             } else {
