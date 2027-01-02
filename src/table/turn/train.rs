@@ -230,17 +230,37 @@ impl Plan {
         self.cost().bytes()
     }
 
-    pub(super) fn average<H: History>(&self, src: &[H], dst: &mut [f64]) {
-        H::expand(src, dst);
-        for r in self.rows.iter().flatten() {
-            let n = self.cards.chance.hands[r.side].len();
-            if r.river() {
-                for block in dst[self.turn..].chunks_exact_mut(self.river) {
-                    normalize(&mut block[r.cells.clone()], n);
-                }
-            } else {
-                normalize(&mut dst[r.cells.clone()], n);
+    // Each visible river is an independent block. Expand the stored
+    // probabilities and normalize them while the block is still hot.
+    pub(super) fn average<H: History>(&self, src: &[H], dst: &mut [f64], pool: &ThreadPool) {
+        let hands = self.cards.chance.hands().map(<[_]>::len);
+        let (from, tail) = src.split_at(self.turn);
+        let (front, rivers) = dst.split_at_mut(self.turn);
+        H::expand(from, front);
+        for r in self.rows.iter().flatten().filter(|r| !r.river()) {
+            normalize(&mut front[r.cells.clone()], hands[r.side]);
+        }
+        if self.river == 0 {
+            return;
+        }
+        let expand = |(out, values): (&mut [f64], &[H])| {
+            H::expand(values, out);
+            for r in self.rows.iter().flatten().filter(|r| r.river()) {
+                normalize(&mut out[r.cells.clone()], hands[r.side]);
             }
+        };
+        if tail.len() < 65_536 || pool.current_num_threads() == 1 {
+            rivers
+                .chunks_exact_mut(self.river)
+                .zip(tail.chunks_exact(self.river))
+                .for_each(expand);
+        } else {
+            pool.install(|| {
+                rivers
+                    .par_chunks_exact_mut(self.river)
+                    .zip_eq(tail.par_chunks_exact(self.river))
+                    .for_each(expand)
+            });
         }
     }
 
@@ -284,7 +304,7 @@ impl Plan {
             if round == opts.rounds
                 || (opts.check_every > 0 && round.is_multiple_of(opts.check_every))
             {
-                self.average(&sum, &mut average);
+                self.average(&sum, &mut average, pool);
                 let Some(report) = e.evaluate(&average, pool, stop)? else {
                     return Ok(None);
                 };
