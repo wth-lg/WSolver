@@ -6,6 +6,7 @@ pub(super) struct Panel {
     pub visible: bool,
     selected: usize,
     original: usize,
+    remaining: bool,
     scores: [Option<MethodScore>; METHODS.len()],
     active: Option<Trial>,
     error: Option<String>,
@@ -28,14 +29,14 @@ impl Panel {
         Self {
             visible: false,
             original: score.index,
+            remaining: false,
             selected: usize::from(score.index == 0),
             scores,
             active: None,
             error: None,
         }
     }
-    fn start(&mut self, ui: &Ui, d: &FlopStudy, s: &Arc<Solution>) {
-        let method = self.selected;
+    fn start(&mut self, ui: &Ui, d: &FlopStudy, s: &Arc<Solution>, method: usize) {
         let (stop, count) = (
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicU32::new(0)),
@@ -63,18 +64,28 @@ impl Panel {
         self.error = None;
         ui.ctx().request_discard("Train another method");
     }
-    fn poll(&mut self, ui: &Ui) {
+    fn poll(&mut self, ui: &Ui, d: &FlopStudy, s: &Arc<Solution>) {
         if let Some(t) = &self.active
             && let Some(result) = t.job.poll(ui.ctx())
         {
-            if !t.stop.load(Ordering::Relaxed) {
+            let stopped = t.stop.load(Ordering::Relaxed);
+            self.active = None;
+            if !stopped {
                 match result {
-                    Ok(Some(v)) => self.scores[v.index] = Some(v),
-                    Ok(None) => {}
+                    Ok(Some(v)) => {
+                        self.scores[v.index] = Some(v);
+                        if self.remaining
+                            && let Some(m) = self.scores.iter().position(Option::is_none)
+                        {
+                            self.start(ui, d, s, m);
+                            return;
+                        }
+                    }
                     Err(e) => self.error = Some(e),
+                    Ok(None) => {}
                 }
             }
-            self.active = None;
+            self.remaining = false;
         }
     }
     fn table(&mut self, ui: &Ui, r: Rect) {
@@ -161,7 +172,7 @@ impl Panel {
         d: &FlopStudy,
         s: &Arc<Solution>,
     ) {
-        self.poll(ui);
+        self.poll(ui, d, s);
         heading(ui, head.left_center(), "Compare methods", 22., TEXT);
         let count = self.scores.iter().flatten().count();
         let original = METHODS[self.original].1;
@@ -224,6 +235,16 @@ impl Panel {
         let note = "A smaller gap leaves less room to improve against the other player. Check is how often the first player checks across all hands. Time excludes shared setup.";
         paragraph(ui, row(219., 102.), note, TEXT);
         let action = a.with_min_y(a.bottom() - 41.);
+        let trial = action.with_max_x(action.center().x - 4.);
+        let batch = action.with_min_x(action.center().x + 4.);
+        if self.active.is_none()
+            && fits
+            && let Some(m) = self.scores.iter().position(Option::is_none)
+            && (button(ui, batch, "Run remaining", None) || key(ui, Key::R))
+        {
+            self.remaining = true;
+            self.start(ui, d, s, m);
+        }
         let status = if let Some(t) = &self.active {
             if t.stop.load(Ordering::Relaxed) {
                 "Stopping safely…".into()
@@ -232,7 +253,12 @@ impl Panel {
                     t.stop.store(true, Ordering::Relaxed);
                 }
                 format!(
-                    "{}    ·    {} of {} rounds",
+                    "{}{}    ·    {} of {} rounds",
+                    if self.remaining {
+                        "All methods    ·    "
+                    } else {
+                        ""
+                    },
                     METHODS[t.method].1,
                     t.count.load(Ordering::Relaxed),
                     d.rounds
@@ -241,13 +267,25 @@ impl Panel {
         } else if !fits {
             "Keep your result or increase the memory limit in Resources before solving again."
                 .into()
+        } else if count == METHODS.len() {
+            let best = self
+                .scores
+                .iter()
+                .flatten()
+                .min_by(|a, b| a.gap_pct.total_cmp(&b.gap_pct))
+                .unwrap();
+            format!(
+                "Smallest measured gap here    ·    {} ({:.5}%). Check more rounds before choosing a default.",
+                METHODS[best.index].1, best.gap_pct
+            )
         } else if self.scores[self.selected].is_some() {
             "Select a method without a score to run it on the same hands and board.".into()
         } else {
-            if button(ui, action, &format!("Run {name}"), Some(MINT)) || key(ui, Key::Enter) {
-                self.start(ui, d, s);
+            if button(ui, trial, &format!("Run {name}"), Some(MINT)) || key(ui, Key::Enter) {
+                self.start(ui, d, s, self.selected);
             }
-            "Each method starts fresh. Your original strategy stays available.".into()
+            "Run one method or all remaining methods, one at a time. Your strategy stays available."
+                .into()
         };
         let line = self.error.as_ref().unwrap_or(&status);
         paragraph(
