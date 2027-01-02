@@ -1,4 +1,6 @@
 use super::*;
+mod custom;
+use custom::Selection;
 use presets::{TURN_BOARDS, turn_case, turn_number};
 
 const NAMES: [&str; TURN_BOARDS.len()] = [
@@ -27,6 +29,8 @@ pub(super) struct Gallery {
     index: usize,
     large: bool,
     called: bool,
+    cards: Option<[Card; 6]>,
+    editing: Option<Selection>,
 }
 pub(super) enum Pick {
     Choose,
@@ -36,6 +40,25 @@ pub(super) enum Pick {
 
 impl Gallery {
     pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> Pick {
+        if let Some(editing) = self.editing.as_mut() {
+            if let Some(save) = editing.show(ui, head, area) {
+                if save {
+                    self.cards = Some(editing.cards);
+                }
+                self.editing = None;
+                ui.ctx().request_discard("Return to the selected board");
+            }
+            return Pick::Choose;
+        }
+        let edit = head
+            .with_min_x(head.right() - 330.)
+            .with_max_x(head.right() - 170.);
+        if button(ui, edit, "Edit cards", None) {
+            let study = self.study();
+            self.editing = Some(Selection::from_study(&study));
+            ui.ctx().request_discard("Edit the turn cards");
+            return Pick::Choose;
+        }
         heading(ui, head.left_center(), "Turn boards", 20., TEXT);
         if button(ui, head.with_min_x(head.right() - 160.), "Examples", None)
             || key(ui, Key::Escape)
@@ -47,8 +70,23 @@ impl Gallery {
         let right = area.with_min_x(split + 7.);
         panel(ui, left);
         panel(ui, right);
-        self.grid(ui, left.shrink(21.));
+        if let Some(cards) = self.cards {
+            if custom::summary(ui, left.shrink(21.), &cards) {
+                self.cards = None;
+                ui.ctx().request_discard("Show the preset boards");
+            }
+        } else {
+            self.grid(ui, left.shrink(21.));
+        }
         self.line(ui, right.shrink(22.))
+    }
+    fn study(&self) -> BoardStudy {
+        if let Some([a, b, c, t, h, k]) = self.cards {
+            return presets::turn_board([a, b, c, t], [h, k], self.large, self.called)
+                .expect("six distinct cards");
+        }
+        turn_case(turn_number(self.index, self.large, self.called).unwrap())
+            .expect("known turn setup")
     }
     fn grid(&mut self, ui: &Ui, b: Rect) {
         let page = self.index / PAGE;
@@ -171,7 +209,7 @@ impl Gallery {
             &mut self.called,
         );
         let number = turn_number(self.index, self.large, self.called).unwrap();
-        let s = turn_case(number).expect("known turn setup");
+        let s = self.study();
         let go = b.with_min_y(b.bottom() - 44.);
         let detail = b
             .with_min_y(b.top() + 2. * step + 8.)
@@ -191,7 +229,11 @@ impl Gallery {
         } else {
             "Both players checked the flop.".into()
         };
-        let id = format!("Case {number}");
+        let (id, name) = if self.cards.is_some() {
+            ("Custom".into(), card_names(&s.board))
+        } else {
+            (format!("Case {number}"), NAMES[self.index].to_string())
+        };
         let top = r.min + vec2(0., 10.);
         heading(ui, top, &pots, 19., MINT);
         right(ui, pos2(r.right(), top.y), &id, 14., TEXT);
@@ -212,7 +254,7 @@ impl Gallery {
         readout(ui, detail, "turn board line", || {
             format!(
                 "{id}. {}. {pots}. {line} Your example hand {}. Big blind acts first.",
-                NAMES[self.index],
+                name,
                 card_names(&s.example)
             )
         });
