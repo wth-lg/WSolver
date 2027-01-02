@@ -1,5 +1,6 @@
 use super::*;
 mod accuracy;
+mod compare;
 mod history;
 mod practice;
 mod prices;
@@ -38,6 +39,7 @@ impl Drop for Active {
 }
 struct Output {
     fit: Arc<Solution>,
+    compare: compare::Panel,
     reading: Arc<Reading>,
     seconds: f32,
     trace: Vec<history::Sample>,
@@ -60,6 +62,7 @@ fn calculate(
     let mut trace = Vec::new();
     let pot = game.chips().pot;
     let advance = |v: Progress| count.advance(v, pot, start, &mut trace);
+    let training = Instant::now();
     let Some(s) = (if d.compact {
         game.train_compact(options, &pool, &stop, advance)
     } else {
@@ -68,11 +71,13 @@ fn calculate(
     else {
         return Ok(None);
     };
+    let compare = compare::Panel::new(s.method_score(training.elapsed()));
     let Some(reading) = s.read(0, &[], &pool, &stop)? else {
         return Ok(None);
     };
     Ok(Some(Output {
         fit: Arc::new(s),
+        compare,
         reading: Arc::new(reading),
         trace,
         seconds: start.elapsed().as_secs_f32(),
@@ -99,21 +104,38 @@ impl Solve {
             }
             return true;
         }
-        if let Some(out) = &self.result
+        if let Some(out) = &mut self.result
             && self.grid.is_none()
             && self.drill.is_none()
             && self.prices.is_none()
             && !self.accuracy
-            && (button(
+        {
+            if out.compare.visible {
+                out.compare.show(ui, head, area, d, &out.fit);
+                return true;
+            }
+            if button(
+                ui,
+                rect(head.right() - 362., head.top(), 179., head.height()),
+                "Compare methods",
+                None,
+            ) || key(ui, Key::C)
+            {
+                out.compare.visible = true;
+                ui.ctx().request_discard("Compare flop methods");
+                return true;
+            }
+            if button(
                 ui,
                 head.with_min_x(head.right() - 174.),
                 "Explore line",
                 None,
-            ) || key(ui, Key::L))
-        {
-            self.walk = Some(walk::Walk::new(out, d));
-            ui.ctx().request_discard("Explore betting history");
-            return true;
+            ) || key(ui, Key::L)
+            {
+                self.walk = Some(walk::Walk::new(out, d));
+                ui.ctx().request_discard("Explore betting history");
+                return true;
+            }
         }
         let Some(grid) = &mut self.grid else {
             return false;
