@@ -41,6 +41,8 @@ pub(super) struct Recipe {
     pub local: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub full_work: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed: bool,
 }
 
 impl Recipe {
@@ -79,13 +81,16 @@ impl Recipe {
             threads: spot.threads,
             extended: spot.work == Work::Turn,
             full_work: spot.work == Work::Full,
+            timed: spot.work == Work::Timed,
             local: spot.local_training_bytes.is_some(),
         })
     }
 
     /// Minimum format that preserves every bet and the selected update rule.
     pub fn version(&self) -> u32 {
-        if self.local || self.full_work || super::draft::large_ranges(&self.hands) {
+        if self.timed {
+            5
+        } else if self.local || self.full_work || super::draft::large_ranges(&self.hands) {
             4
         } else if matches!(self.method.schedule(), Method::Predictive(_)) {
             3
@@ -102,7 +107,9 @@ impl Recipe {
     }
 
     pub fn work(&self) -> Work {
-        if self.full_work {
+        if self.timed {
+            Work::Timed
+        } else if self.full_work {
             Work::Full
         } else if self.extended {
             Work::Turn
