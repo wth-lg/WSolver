@@ -498,15 +498,44 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             "Saved drills",
             "Continue a saved decision, replay the same questions or draw fresh hands.",
         ),
+        (
+            Tool::TurnLab,
+            "Turn lab",
+            "Compare two pots, solve both streets and practice a turn or river decision.",
+        ),
     ];
     let count = choices.len() as f32;
-    let w = ((right - left + 7.) / count - 7.).min(143.);
+    let space = right - left - 7. * (count - 1.);
+    let measure = |size| {
+        choices.map(|(_, title, _)| {
+            ui.painter()
+                .layout_no_wrap(title.into(), bold(size), TEXT)
+                .size()
+                .x
+                .ceil()
+        })
+    };
+    let (font, widths) = [15., 14., 13., 12.]
+        .into_iter()
+        .map(|size| (size, measure(size)))
+        .find(|(_, widths)| widths.iter().sum::<f32>() + 13. * count <= space)
+        .unwrap_or_else(|| (12., measure(12.)));
+    let padding = ((space - widths.iter().sum::<f32>()) / count).min(57.);
+    let mut next = left;
     for (i, (tool, title, hint)) in choices.into_iter().enumerate() {
-        let tile = rect(left + i as f32 * (w + 7.), y - 17., w, 34.);
+        let w = widths[i] + padding;
+        let tile = rect(next, y - 17., w, 34.);
+        next += w + 7.;
         let hot = hit(ui, tile, title);
         hot.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+        ui.ctx()
+            .accesskit_node_builder(hot.id, |n| n.set_description(hint));
         let over = hot.hovered() || hot.has_focus();
-        let shade = if i == 0 { MINT } else { BLUE };
+        let shade = match tool {
+            Tool::CallDrill => MINT,
+            Tool::TurnLab => GOLD,
+            _ => BLUE,
+        };
         let fill = PANEL.lerp_to_gamma(shade, if over { 0.22 } else { 0.09 });
         ui.painter().rect_filled(tile, 8, fill);
         let color = if over { TEXT } else { shade };
@@ -514,13 +543,7 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             tile.center(),
             Align2::CENTER_CENTER,
             title,
-            bold(if w < 92. {
-                13.
-            } else if w < 107. {
-                14.
-            } else {
-                15.
-            }),
+            bold(font),
             color,
         );
         if hot.has_focus() {
@@ -530,7 +553,7 @@ fn quick_play(ui: &Ui, r: Rect, y: f32) -> Option<tools::Tool> {
             return Some(tool);
         }
     }
-    let end = left + count * (w + 7.) - 7.;
+    let end = next - 7.;
     if right - end > 24. {
         ui.painter()
             .hline(end + 16. ..=right, y, Stroke::new(1., LINE));
