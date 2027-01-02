@@ -20,6 +20,48 @@ pub(super) struct Status<'a> {
     pub generation: u64,
 }
 
+fn capacity(
+    spot: &Spot,
+    plan: wsolver::equity::omaha::postflop::SolveEstimate,
+) -> Result<(), (String, bool)> {
+    let fit = spot.train_options();
+    let total = plan.total_bytes.div_ceil(1 << 20);
+    if plan.layout.work > spot.limits().max_work {
+        return Err((
+            format!("{total} MiB total. Too much setup work. Use fewer hands or bet sizes."),
+            false,
+        ));
+    }
+    if plan.training.work > fit.max_work {
+        let needed = plan.training.work.div_ceil(1_000_000);
+        let cap = fit.max_work / 1_000_000;
+        return Err((
+            format!(
+                "{total} MiB total. Training needs {needed}M work units at a {cap}M limit. Reduce rounds or choices."
+            ),
+            false,
+        ));
+    }
+    if plan.training.total_bytes > fit.max_bytes {
+        let amount = plan.training.total_bytes.div_ceil(1 << 20);
+        if spot.local_training_bytes.is_none() && total <= wsolver::MAX_SOLVE_MIB {
+            return Err((
+                format!(
+                    "Training needs {amount} MiB, above 48 MiB. Allow {total} MiB with deals. Review the limit before solving."
+                ),
+                true,
+            ));
+        }
+        return Err((
+            format!(
+                "{total} MiB total. This exceeds the local limit. Use fewer hands or bet sizes."
+            ),
+            false,
+        ));
+    }
+    Ok(())
+}
+
 impl Draft {
     pub fn edit(&mut self, ui: &mut Ui, body: Rect, gap: f32, status: Status<'_>) -> Command {
         let Status {
@@ -124,12 +166,31 @@ impl Draft {
             );
             return Command::Stay;
         }
-        let submit = button(
-            ui,
-            rect(foot.right() - 148., y - 20., 130., 40.),
-            "Solve game",
-            Some(MINT),
-        );
+        let action = rect(foot.right() - 148., y - 20., 130., 40.);
+        let spot = self.spot();
+        if compare && let Ok((spot, _)) = spot {
+            *error = None;
+            return Command::Compare(Box::new(spot));
+        }
+        let checked = spot.and_then(|(mut spot, nodes)| {
+            let plan = spot.quote()?;
+            Ok((spot, nodes, plan))
+        });
+        if let Ok((spot, _, plan)) = &checked {
+            let choice = capacity(spot, *plan);
+            if let Err((message, offer)) = choice {
+                paragraph(ui, status, &message, GOLD);
+                super::announce(ui, status, || message.clone());
+                if offer && button(ui, action, "Use local limit", Some(BLUE)) {
+                    self.local = true;
+                    *error = None;
+                    ui.ctx()
+                        .request_discard("Review the larger Omaha allowance");
+                }
+                return Command::Stay;
+            }
+        }
+        let submit = button(ui, action, "Solve game", Some(MINT));
         if let Some(msg) = error.as_ref()
             && !submit
             && !compare
@@ -138,13 +199,9 @@ impl Draft {
             super::announce(ui, status, || msg.clone());
             return Command::Stay;
         }
-        match self.spot() {
-            Ok((spot, _)) if compare => {
-                *error = None;
-                return Command::Compare(Box::new(spot));
-            }
-            Ok((spot, _)) if submit => return Command::Solve(Box::new(spot)),
-            Ok((spot, nodes)) => {
+        match checked {
+            Ok((spot, _, _)) if submit => return Command::Solve(Box::new(spot)),
+            Ok((spot, nodes, plan)) => {
                 let quote = format!(
                     "{:?}   ·   {}   ·   {nodes} nodes   ·   {}",
                     spot.game.start,
@@ -164,7 +221,8 @@ impl Draft {
                     "200M work cap"
                 };
                 let note = format!(
-                    "Fresh solve · {limits} · Cancel keeps your line. A new result replaces it."
+                    "{} MiB total · {limits} · Cancel keeps your line.",
+                    plan.total_bytes.div_ceil(1 << 20)
                 );
                 label(ui, status.min + vec2(0., 30.), &note, 14., TEXT);
                 readout(

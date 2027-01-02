@@ -373,6 +373,27 @@ impl Spot {
         }
     }
 
+    pub fn quote(&mut self) -> Result<wsolver::equity::omaha::postflop::SolveEstimate, String> {
+        let q = wsolver::equity::omaha::postflop::estimate_solve(
+            &self.betting()?,
+            &self.board,
+            self.hands.each_ref().map(String::as_str),
+            self.threads,
+            self.train_options(),
+            self.training.order,
+            &AtomicBool::new(false),
+        )?
+        .ok_or("Stopped")?;
+        if self.local_training_bytes.is_some() {
+            self.local_training_bytes = Some(
+                LOCAL_BYTES
+                    .checked_sub(q.deals.retained_bytes)
+                    .ok_or("The retained deals exceed the local memory limit.")?,
+            );
+        }
+        Ok(q)
+    }
+
     pub fn checked_betting(&self) -> Result<Betting, String> {
         let tree = self.betting()?;
         wagers::check(&self.game, tree.tree(), self.opening.is_some())?;
