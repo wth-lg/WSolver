@@ -22,6 +22,51 @@ impl BoardStudy {
         index: usize,
         example: [Card; 2],
     ) -> Result<Self, String> {
+        let study = Self::record(preflop, fits, index, example)?;
+        study.validate()?;
+        Ok(study)
+    }
+
+    /// End at the first turn decision, before training either later street.
+    /// Supply the final flop index and this turn's own sizing and budget.
+    pub fn capture_turn(
+        preflop: Study,
+        flop: &Fit,
+        index: usize,
+        example: [Card; 2],
+        card: Card,
+        turn: RoundSetup,
+    ) -> Result<Self, String> {
+        if !turn.moves.is_empty() {
+            return Err("Leave the turn moves empty.".into());
+        }
+        let mut study = Self::record(preflop, &[flop], index, example)?;
+        study.board.push(card);
+        study.rounds.push(turn);
+        study.validate()?;
+        Ok(study)
+    }
+
+    /// Drop later actions and the river before opening a two-street game.
+    pub fn turn_start(&self) -> Result<Self, String> {
+        self.validate()?;
+        if self.board.len() < 4 {
+            return Err("Choose a turn first.".into());
+        }
+        let mut start = self.clone();
+        start.board.truncate(4);
+        start.rounds.truncate(2);
+        start.rounds[1].moves.clear();
+        start.validate()?;
+        Ok(start)
+    }
+
+    fn record(
+        preflop: Study,
+        fits: &[&Fit],
+        index: usize,
+        example: [Card; 2],
+    ) -> Result<Self, String> {
         let final_fit = fits.last().ok_or("No board study to save.")?;
         let last = final_fit.policy();
         let board = last.board();
@@ -63,15 +108,13 @@ impl BoardStudy {
                 moves,
             });
         }
-        let setup = Self {
+        Ok(Self {
             preflop,
             close,
             board: board.cards().to_vec(),
             example,
             rounds,
-        };
-        setup.validate()?;
-        Ok(setup)
+        })
     }
 
     /// Reuse the preflop reply for this setup. Supplying another
