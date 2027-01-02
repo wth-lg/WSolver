@@ -95,7 +95,9 @@ impl Prepared {
             return Ok(None);
         }
         if self.bytes(compact) > bytes {
-            return Err("Choose fewer bets or turns, compact history or a larger memory allowance.");
+            return Err(
+                "Choose fewer bets or turns, compact history or a larger memory allowance.",
+            );
         }
         self.start
             .deal()
