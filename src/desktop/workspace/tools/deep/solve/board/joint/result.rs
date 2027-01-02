@@ -1,3 +1,4 @@
+mod gap;
 use super::*;
 use chop_solver::equity::combo_index;
 use wsolver::{
@@ -6,6 +7,7 @@ use wsolver::{
 };
 
 pub(super) struct Answer {
+    pub(super) explaining: bool,
     info: Info,
     solution: Arc<Solution>,
     reading: Reading,
@@ -60,13 +62,14 @@ impl Answer {
             .ok_or("Stopped.")?;
         let reading = fit.read(0, None, &pool, stop)?.ok_or("Stopped.")?;
         Ok(Self {
+            explaining: false,
             info: game.info,
             solution: Arc::new(fit),
             reading,
         })
     }
 
-    pub(super) fn show(&self, ui: &Ui, area: Rect) {
+    pub(super) fn show(&mut self, ui: &Ui, area: Rect) {
         let top = area.with_max_y(area.top() + (area.height() * 0.32).clamp(142., 192.));
         self.info.top(ui, top);
         let field = area.with_min_y(top.bottom() + 14.);
@@ -82,7 +85,16 @@ impl Answer {
         let gap = 100. * self.solution.evaluation().gap() / f64::from(self.info.chips.pot);
         let quality = format!("Local gap {gap:.5}% of pot");
         heading(ui, b.left_top() + vec2(0., 10.), &title, 18., TEXT);
-        right(ui, b.right_top() + vec2(0., 10.), &quality, 16., MINT);
+        if button(
+            ui,
+            rect(b.right() - 249., b.top() - 5., 249., 35.),
+            &quality,
+            None,
+        ) || key(ui, Key::I)
+        {
+            self.explaining = true;
+            ui.ctx().request_discard("Read both best responses");
+        }
         let kind = if hand.is_some() {
             "Your hand"
         } else {
