@@ -125,6 +125,7 @@ impl Set {
                 );
                 heading(ui, row(54., 30.).left_center(), &prompt, 18., TEXT);
                 speech.push_str(&prompt);
+                speech.push(' ');
                 for (i, v) in values.iter().enumerate() {
                     let name = format!("{}   {}", i + 1, prices::name(v, false));
                     if button(ui, row(110. + i as f32 * 71., 60.), &name, None)

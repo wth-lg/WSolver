@@ -2,10 +2,11 @@ use super::*;
 use crate::desktop::paint::right;
 use wsolver::table::{Action, turn::Price};
 
-#[derive(Default)]
 pub(super) struct View {
     pub(super) range: bool,
     net: bool,
+    hand: Option<u16>,
+    back: &'static str,
 }
 pub(super) fn name(v: &Price, call: bool) -> String {
     match v.action {
@@ -17,7 +18,15 @@ pub(super) fn name(v: &Price, call: bool) -> String {
     }
 }
 impl View {
-    pub(super) fn show(&mut self, ui: &mut Ui, a: Rect, r: &Reading, combo: u16, gap: f64) -> bool {
+    pub(super) fn new(hand: Option<[u8; 2]>, back: &'static str) -> Self {
+        Self {
+            range: hand.is_none(),
+            net: false,
+            hand: hand.map(|[x, y]| combo_index(x, y) as u16),
+            back,
+        }
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, a: Rect, r: &Reading, gap: f64) -> bool {
         let row = |y: f32, h: f32| rect(a.left(), a.top() + y, a.width(), h);
         heading(ui, row(0., 28.).left_center(), "Compare moves", 21., TEXT);
         let mut summary = format!("Local gap {gap:.3}%");
@@ -49,6 +58,12 @@ impl View {
                 &mut self.net,
             ),
         ] {
+            if keys[0] == Key::H && self.hand.is_none() {
+                let text = "Whole range   ·   Browse hands to pick a hand";
+                label(ui, row(y, 36.).left_center(), text, 15., MINT);
+                summary.push_str(&format!(". {text}"));
+                continue;
+            }
             for (i, b) in pair(y).into_iter().enumerate() {
                 let chosen = *choice == (i == 1);
                 if button(ui, b, names[i], chosen.then_some(MINT)) || key(ui, keys[i]) {
@@ -57,7 +72,11 @@ impl View {
                 }
             }
         }
-        let read = if self.range { r.range() } else { r.hand(combo) };
+        let read = if self.range {
+            r.range()
+        } else {
+            self.hand.and_then(|id| r.hand(id))
+        };
         let paid = r.paid();
         let caption = if self.net {
             format!("Net includes the {paid} bb already paid.")
@@ -119,6 +138,6 @@ impl View {
             MUTED,
         );
         readout(ui, a, "flop prices", || format!("{summary}{help}"));
-        button(ui, a.with_min_y(a.bottom() - 44.), "Back to flop", None) || key(ui, Key::Escape)
+        button(ui, a.with_min_y(a.bottom() - 44.), self.back, None) || key(ui, Key::Escape)
     }
 }

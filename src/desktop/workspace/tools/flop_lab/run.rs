@@ -270,8 +270,7 @@ impl Solve {
             return true;
         }
         if let Some(v) = &mut self.prices {
-            let [c, h] = d.source.example;
-            if v.show(ui, a, &out.reading, combo_index(c, h) as u16, gap) {
+            if v.show(ui, a, &out.reading, gap) {
                 self.prices = None;
                 ui.ctx().request_discard("Return to flop");
             }
@@ -365,7 +364,7 @@ impl Solve {
             Some(MINT),
         ) || key(ui, Key::M)
         {
-            self.prices = Some(prices::View::default());
+            self.prices = Some(prices::View::new(Some(d.source.example), "Back to flop"));
             ui.ctx().request_discard("Compare prices");
         } else if button(
             ui,
