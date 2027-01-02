@@ -8,10 +8,12 @@ use std::sync::{
 };
 use wsolver::table::turn::flop::{FlopStudy, Prepared};
 mod felt;
+mod run;
 
 #[derive(Default)]
 pub(super) struct Panel {
     large: bool,
+    solve: run::Solve,
     loading: Option<Loading>,
     ready: Option<Arc<Prepared>>,
     error: Option<String>,
@@ -93,6 +95,9 @@ impl Panel {
                 ui.ctx().request_discard("Stop preparing the board");
             }
         } else if let Some(p) = &self.ready {
+            if self.solve.show(ui, a, &d, p) {
+                return;
+            }
             let b = p.budget();
             heading(
                 ui,
@@ -115,7 +120,7 @@ impl Panel {
                 ("Your limit", format!("{} MiB", d.memory_mib)),
             ];
             for (i, (name, v)) in rows.iter().enumerate() {
-                let row = line(48. + i as f32 * 37., 31.);
+                let row = line(40. + i as f32 * 30., 31.);
                 label(ui, row.left_center(), name, 15., MUTED);
                 crate::desktop::paint::right(
                     ui,
@@ -126,7 +131,7 @@ impl Panel {
                 );
             }
             let help = "Compact history rounds the stored training numbers. Final prices use double precision. Allow extra memory for the app.";
-            paragraph(ui, line(254., 109.), help, MUTED);
+            paragraph(ui, line(206., 81.), help, MUTED);
             readout(ui, a, "flop budget", || {
                 format!(
                     "{}. {help}",
@@ -136,7 +141,7 @@ impl Panel {
                         .join(". ")
                 )
             });
-            if button(ui, foot, "Change pot", None) || key(ui, Key::Escape) {
+            if self.solve.settings(ui, a, d, p) {
                 self.ready = None;
                 ui.ctx().request_discard("Return to pots");
             }
