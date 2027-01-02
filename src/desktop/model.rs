@@ -114,13 +114,7 @@ impl Limits {
     pub(super) const STANDARD_MIB: u32 = 1536;
     pub(super) const COMPACT_MIB: u32 = 2048;
 
-    pub(super) fn memory_ceiling(compact: bool) -> u32 {
-        if compact {
-            Self::COMPACT_MIB
-        } else {
-            Self::STANDARD_MIB
-        }
-    }
+    pub(super) const LOCAL_MIB: u32 = wsolver::MAX_SOLVE_MIB as u32;
 
     pub(super) fn sharing(&self) -> Mode {
         if self.isomorphism {
@@ -144,7 +138,7 @@ impl Limits {
         if !(1..=60).contains(&self.max_seconds) {
             return Err("Enter 1 to 60 whole seconds.".into());
         }
-        let ceiling = Self::memory_ceiling(self.compact.is_some());
+        let ceiling = Self::LOCAL_MIB;
         if !(1..=ceiling).contains(&self.max_memory_mb) {
             let solver = if self.compact.is_some() {
                 "Compact"
@@ -363,7 +357,7 @@ impl Setup {
     pub fn tree(&self) -> Result<Tree, String> {
         if self.limits.max_memory_mb > Limits::STANDARD_MIB {
             return Err(format!(
-                "Only Compact Study supports more than {} MiB. Lower Memory in Solve settings first.",
+                "Only local Study supports more than {} MiB. Lower Memory in Solve settings first.",
                 Limits::STANDARD_MIB
             ));
         }
@@ -872,17 +866,21 @@ mod tests {
     }
 
     #[test]
-    fn only_local_compact_study_accepts_two_gib() {
+    fn local_memory_is_independent_of_the_sharing_limit() {
         let mut setup = super::super::library::CATCH.setup();
-        setup.limits.max_memory_mb = 2048;
-        assert!(setup.validate().is_err());
+        setup.limits.max_memory_mb = Limits::LOCAL_MIB;
+        assert!(setup.validate().is_ok());
+        assert!(setup.tree().is_err());
         setup.limits.compact = Some(Compact::Stock);
         let solved = setup.solve().unwrap().solved;
         let saved = setup.snapshot(&solved).unwrap();
         let reopened = setup.restore(&saved).unwrap();
-        assert_eq!(reopened.solved.tree().spot().max_memory_mb, 2048);
+        assert_eq!(
+            reopened.solved.tree().spot().max_memory_mb,
+            wsolver::MAX_SOLVE_MIB
+        );
         assert!(setup.tree().is_err());
-        setup.limits.max_memory_mb = 2049;
+        setup.limits.max_memory_mb = Limits::LOCAL_MIB + 1;
         assert!(setup.validate().is_err());
     }
 

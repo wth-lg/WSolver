@@ -385,13 +385,12 @@ impl Draft {
         } else {
             rect(x + 205., y, 296., 32.)
         };
-        let switched = choices(
+        let mut changed = choices(
             ui,
             solver,
             &mut self.compact,
             &[(false, "Native"), (true, "Compact solver")],
         );
-        let mut changed = switched;
         let compact = self.compact;
         if let Some(threads) = self.threads {
             heading(
@@ -424,7 +423,7 @@ impl Draft {
                 MUTED,
             );
         }
-        let ceiling = Limits::memory_ceiling(compact);
+        let ceiling = Limits::LOCAL_MIB;
         let memory = format!("Memory  ·  1–{ceiling} MiB");
         for (i, (title, value)) in [
             ("Iterations  ·  1–100,000", &mut self.iterations),
@@ -454,12 +453,8 @@ impl Draft {
                 .trim()
                 .parse::<u32>()
                 .is_ok_and(|m| m > Limits::STANDARD_MIB);
-        if switched && !compact && expanded {
-            let id = ui.make_persistent_id(memory.as_str());
-            ui.memory_mut(|m| m.request_focus(id));
-        }
-        let note = if compact && expanded {
-            "Time includes setup. The app, allocator and system can need more than the solver budget."
+        let note = if expanded {
+            "Large budgets are for local solves. Allow extra memory for the app. Sharing and saved progress have separate limits."
         } else if compact {
             "Time includes setup. The gap measures the average strategy at the last completed check."
         } else {

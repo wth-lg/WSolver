@@ -137,7 +137,8 @@ impl Quote {
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Self, String> {
         let mib = self.current.with_reports_bytes.div_ceil(1 << 20);
-        if mib > Limits::COMPACT_MIB as usize
+        if !self.current.fits_with_reports()
+            && mib > Limits::COMPACT_MIB as usize
             && mib <= WideStockPlan::MAX_MIB
             && method == Compact::Stock
             && self.current.requested == Mode::Physical
@@ -195,24 +196,12 @@ fn charge(ui: &Ui, r: Rect, name: &str, bytes: usize, fits: bool) {
 }
 
 fn guidance(q: CompactEstimate) -> String {
-    let max = Limits::COMPACT_MIB as usize;
+    let max = Limits::LOCAL_MIB as usize;
     let solve = q.with_reports_bytes.div_ceil(1 << 20);
     let live = q.live_bytes.div_ceil(1 << 20);
     if solve > max {
-        #[cfg(target_os = "macos")]
-        if solve > WideStockPlan::MAX_MIB {
-            return format!(
-                "Reports need {solve} MiB, above the {} MiB wide limit. Remove sizes or narrow the ranges.",
-                WideStockPlan::MAX_MIB
-            );
-        } else {
-            return format!(
-                "Above {max} MiB. To check a wide flop, select Stock, Keep separate and at most 16 threads."
-            );
-        }
-        #[cfg(not(target_os = "macos"))]
         return format!(
-            "Both exceed the {max} MiB maximum. Narrow the ranges or remove bet or raise sizes."
+            "Reports need {solve} MiB, above the {max} MiB limit. Remove sizes or narrow the ranges."
         );
     }
     if live > max {
@@ -418,8 +407,8 @@ impl Quote {
         };
         let area = rect(r.left(), r.top() + 444., 720., 45.);
         let text = format!(
-            "Ordinary budget up to {} MiB. The app, allocator and system can need more memory.\n{note}",
-            Limits::COMPACT_MIB
+            "Local budget up to {} MiB. The app, allocator and system can need more memory.\n{note}",
+            Limits::LOCAL_MIB
         );
         paragraph(ui, area, &text, MUTED);
         readout(ui, area, "solver budget", || text.clone());
