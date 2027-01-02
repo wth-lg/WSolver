@@ -35,7 +35,7 @@ impl Pair {
 
 impl Study {
     pub(super) fn compare(&mut self, ui: &Ui, head: Rect, area: Rect, hand: [Card; 2]) {
-        let exact = self.fit.policy().board().exact_river();
+        let exact = self.prices.range.complete();
         if !exact && self.check_prices(ui, head, area, hand) {
             return;
         }
@@ -111,7 +111,7 @@ impl Study {
         } else if values.probability < prices::RARE {
             "This compares one rare hand. Switch to the range to see what the difference looks like for this player overall."
         } else if exact {
-            "Both moves face every possible opposing hand, weighted by how often it reaches this decision."
+            "Both moves face every legal hand and board finish. Each hand counts according to how often it reaches this decision."
         } else {
             "Both choices face the same deals. This helps separate the price difference from a lucky draw."
         };
