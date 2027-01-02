@@ -199,7 +199,7 @@ impl Panel {
                 self.loading = None;
                 ui.ctx().request_discard("Stop preparing the board");
             }
-        } else if let Some(p) = &self.ready {
+        } else if let Some(p) = &mut self.ready {
             if self.solve.show(ui, a, &d, p) {
                 return;
             }
@@ -266,8 +266,15 @@ impl Panel {
                     },
                 );
             }
-            let help = if !resources::fits(&d, p) {
+            let help = if !resources::fits(&d, p)
+                && !b.indexed
+                && b.storage_bytes(true, d.compact) <= d.memory_mib << 20
+            {
+                "These ranges fit with shared weights. Select Resources and choose Shared weights to keep the same game."
+            } else if !resources::fits(&d, p) {
                 "Over your limit. Choose Resources to change the precision or memory allowance."
+            } else if b.indexed {
+                "Shared weights keep the folded players’ cards in the calculation. This saves space without rounding those weights. Leave room for the app."
             } else {
                 "Compact history rounds the stored training numbers. Final prices use double precision. Allow extra memory for the app."
             };
