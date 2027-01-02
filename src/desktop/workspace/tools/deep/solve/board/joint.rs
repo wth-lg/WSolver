@@ -9,6 +9,7 @@ use wsolver::table::turn::{Chips, Prepared};
 
 mod budget;
 mod lesson;
+mod local;
 mod portable;
 mod reopen;
 pub(in crate::desktop::workspace::tools) use lesson::Lesson;
@@ -40,6 +41,7 @@ struct Info {
 struct Game {
     source: Result<BoardStudy, String>,
     receipt: Option<Result<usize, String>>,
+    save: Option<Box<local::Save>>,
     info: Info,
     prepared: Prepared,
     turn_sizes: sizes::Menu,
@@ -120,6 +122,7 @@ impl Session {
                 prepared,
                 source: origin,
                 receipt: None,
+                save: None,
                 turn_sizes: budget.sizes,
                 editor: None,
                 turn_edit: None,
@@ -137,7 +140,16 @@ impl Session {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &Ui, head: Rect, area: Rect) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui, head: Rect, area: Rect) -> bool {
+        if let Some(Ok(Phase::Setup(game))) = &mut self.result
+            && let Some(form) = &mut game.save
+        {
+            if form.show(ui, head, area) {
+                game.save = None;
+                ui.ctx().request_discard("Return to the turn");
+            }
+            return false;
+        }
         if let Some(Ok(Phase::Setup(game))) = &mut self.result
             && game.turn_editor(ui, head, area)
         {
