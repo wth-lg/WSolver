@@ -23,7 +23,7 @@ pub(super) fn show(
     let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
     let x = |f| b.left() + b.width() * f;
     let mixed = view.flops.is_some();
-    let full = view.board.exact_river();
+    let full = view.full();
     let [hand, choice, result_col, one, two] = if mixed {
         [0.217, 0.295, 0.489, 0.617, 0.789]
     } else {

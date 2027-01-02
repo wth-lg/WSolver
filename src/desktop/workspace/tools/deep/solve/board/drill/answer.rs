@@ -31,7 +31,7 @@ pub(super) fn signal(result: &Result<Assessment, &str>, full: bool) -> Signal {
 pub(super) fn show(ui: &Ui, b: Rect, q: &Question, chosen: usize, node: Node<'_>, view: &View<'_>) {
     let actions = view.actions;
     let n = view.draws;
-    let full = view.board.exact_river();
+    let full = view.full();
     let at = |y| b.min + vec2(0., y);
     let result = q.assess(chosen);
     let signal = signal(&result, full);
@@ -74,7 +74,7 @@ pub(super) fn show(ui: &Ui, b: Rect, q: &Question, chosen: usize, node: Node<'_>
             Signal::Behind => "The other move earned more for these strategies.",
             _ => "These moves are within 0.01 bb. We leave small differences ungraded.",
         };
-        let scope = "These prices cover all hands in the opposing range. Different strategies can change the result.";
+        let scope = "These prices include all legal hands and board finishes. Different strategies can change the result.";
         paragraph(ui, b.with_min_y(b.top() + 244.), note, TEXT);
         paragraph(ui, b.with_min_y(b.top() + 310.), scope, MUTED);
         readout(ui, b.with_max_y(b.bottom() - 54.), "board grade", || {
