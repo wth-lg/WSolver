@@ -2,7 +2,7 @@ mod wagers;
 use super::{tournament::Tournament, training::Training};
 use chop_solver::cards::{Card, parse_board};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, atomic::AtomicBool};
 use wsolver::{
     equity::omaha::{
         deals, parse_hand,
@@ -16,6 +16,40 @@ use wsolver::{
     icm::postflop::{self, Table},
     pot_limit::{Action, Game, Kind, Round, Street},
 };
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Progress {
+    pub rounds: u32,
+    seconds: f64,
+    last: Option<(u32, f64)>,
+}
+
+impl Progress {
+    pub fn summary(self, goal: &str) -> String {
+        let mut line = format!("Round {} / {goal}   ·   {:.1} s", self.rounds, self.seconds);
+        if let Some((at, gap)) = self.last {
+            line += &format!("   ·   Last gap {:.4}% at round {at}", gap);
+        }
+        line
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Meter(Mutex<Progress>);
+
+impl Meter {
+    pub fn snapshot(&self) -> Progress {
+        *self.0.lock().unwrap()
+    }
+    fn update(&self, p: wsolver::equity::omaha::postflop::Progress) {
+        let mut v = self.0.lock().unwrap();
+        v.rounds = p.iterations;
+        v.seconds = p.elapsed.as_secs_f64();
+        if let Some(gap) = p.gap_pct {
+            v.last = Some((p.iterations, gap));
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Work {
@@ -374,8 +408,8 @@ impl Spot {
         }
     }
 
-    pub fn solve(self, cancel: &AtomicBool, rounds: &AtomicU32) -> Result<Solved, String> {
-        let mut game = self.solve_locked(&[], cancel, rounds)?;
+    pub fn solve(self, cancel: &AtomicBool, progress: &Meter) -> Result<Solved, String> {
+        let mut game = self.solve_locked(&[], cancel, progress)?;
         if self.tournament.is_none() {
             return Ok(game);
         }
@@ -462,7 +496,7 @@ impl Spot {
         &self,
         locks: &[Lock],
         cancel: &AtomicBool,
-        rounds: &AtomicU32,
+        progress: &Meter,
     ) -> Result<Solved, String> {
         let tree = self.checked_betting()?.with_locks(locks.iter().cloned())?;
         let limits = self.limits();
@@ -473,7 +507,7 @@ impl Spot {
             self.train_options(),
             self.training.order,
             cancel,
-            |p| rounds.store(p.iterations, Ordering::Relaxed),
+            |p| progress.update(p),
         )?
         .ok_or("Stopped")?;
         // Only the small lesson keeps two policies. Each owns its exact deal plan.

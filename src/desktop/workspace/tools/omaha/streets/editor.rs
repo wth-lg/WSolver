@@ -14,7 +14,7 @@ pub(super) enum Command {
 }
 
 pub(super) struct Status<'a> {
-    pub progress: Option<u32>,
+    pub progress: Option<super::spots::Progress>,
     pub retained: Option<&'a str>,
     pub error: &'a mut Option<String>,
     pub generation: u64,
@@ -217,26 +217,27 @@ impl Draft {
             );
         }
         let status = status.with_max_y(status.top() + 40.);
-        if let Some(rounds) = progress {
-            let stage = if rounds == 0 {
+        if let Some(training) = progress {
+            let stage = if training.rounds == 0 {
                 "Preparing the game"
             } else {
                 "Training"
             };
-            let budget = format!("Round budget used   {rounds} / {}", self.rounds);
+            let budget = training.summary(&self.rounds);
+            let offset = if training.rounds == 0 { 186. } else { 82. };
             Spinner::new().color(MINT).paint_at(
                 ui,
                 Rect::from_center_size(status.left_center() + vec2(10., 0.), vec2(20., 20.)),
             );
             let at = status.min + vec2(32., 10.);
             heading(ui, at, stage, 15., MINT);
-            label(ui, at + vec2(186., 0.), &budget, 15., TEXT);
+            label(ui, at + vec2(offset, 0.), &budget, 14., TEXT);
             let note = "Fresh solve  ·  Cancel keeps your line. A new result replaces it.";
             label(ui, at + vec2(0., 20.), note, 14., TEXT);
             super::announce(ui, status, || format!("{stage}. {note}"));
             readout(
                 ui,
-                status.with_min_x(at.x + 186.).with_max_y(at.y + 10.),
+                status.with_min_x(at.x + offset).with_max_y(at.y + 10.),
                 "round budget",
                 || budget.clone(),
             );

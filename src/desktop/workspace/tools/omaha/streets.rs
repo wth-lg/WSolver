@@ -27,10 +27,7 @@ use draft::{Draft, STREETS};
 use editor::Command;
 use eframe::egui::*;
 use spots::{Origin, PRIZE_TARGET, Solved, Spot};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU32, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 use tournament::Tournament;
 use view::Policy;
 use wsolver::{
@@ -41,7 +38,7 @@ use wsolver::{
 pub(super) struct Panel {
     spot: Spot,
     job: Option<Job<Solved>>,
-    rounds: Arc<AtomicU32>,
+    meter: Arc<spots::Meter>,
     state: State,
     solved: Option<Box<(Spot, Solved)>>,
     editor: Option<Box<Draft>>,
@@ -79,7 +76,7 @@ impl Default for Panel {
             browsing: false,
             error: None,
             job: None,
-            rounds: Default::default(),
+            meter: Default::default(),
             view: Default::default(),
             start_page: 0,
             explain: false,
@@ -303,7 +300,7 @@ impl Panel {
     fn open_library(&mut self, ui: &mut Ui) {
         if self.job.is_some() {
             ui.disable();
-            let round = self.rounds.load(Ordering::Relaxed);
+            let round = self.meter.snapshot().rounds;
             let progress = if round == 0 {
                 "Preparing the game".to_owned()
             } else {
@@ -408,10 +405,10 @@ impl Panel {
             && self.job.is_none()
         {
             let spot = self.spot.clone();
-            self.rounds.store(0, Ordering::Relaxed);
-            let rounds = self.rounds.clone();
+            self.meter = Default::default();
+            let meter = self.meter.clone();
             self.state =
-                match Job::spawn(ui.ctx().clone(), move |cancel| spot.solve(cancel, &rounds)) {
+                match Job::spawn(ui.ctx().clone(), move |cancel| spot.solve(cancel, &meter)) {
                     Ok(job) => {
                         self.job = Some(job);
                         State::Running { keep_line }
@@ -502,8 +499,8 @@ impl Panel {
         }
         if let Some(draft) = &mut self.editor {
             let progress = match self.state {
-                State::Running { .. } => Some(self.rounds.load(Ordering::Relaxed)),
-                State::Start { .. } => Some(0),
+                State::Running { .. } => Some(self.meter.snapshot()),
+                State::Start { .. } => Some(Default::default()),
                 _ => None,
             };
             let retained = self.solved.as_deref().map(|(source, game)| {
@@ -713,6 +710,15 @@ impl Panel {
             detail,
             MUTED,
         );
+        if matches!(self.state, State::Running { .. }) && self.spot.tournament.is_none() {
+            let progress = self.meter.snapshot();
+            if progress.rounds > 0 {
+                let line = progress.summary(&self.spot.rounds.to_string());
+                let bar = rect(p.x, p.y + 63., desk.width() - 56., 40.);
+                paragraph(ui, bar, &line, MINT);
+                readout(ui, bar, "training update", || line.clone());
+            }
+        }
         let action = rect(p.x, p.y + 108., 128., 38.);
         if self.job.is_some() {
             if !matches!(self.state, State::Stopped) && button(ui, action, "Cancel", Some(GOLD)) {
