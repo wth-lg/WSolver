@@ -98,6 +98,30 @@ pub fn estimate(
     Ok(layout(betting, plan, threads, cancel)?.map(|l| l.stats))
 }
 
+/// Quote both chip training and the supporting layout without building the
+/// index, policy or scratch arrays. The plan itself remains caller-owned.
+/// Returns the full horizon cost even when the supplied budgets are lower.
+pub fn estimate_training(
+    betting: &Betting,
+    plan: &deals::Plan,
+    threads: usize,
+    options: super::TrainOptions<impl Into<super::Method>>,
+    order: super::navigation::UpdateOrder,
+    cancel: &AtomicBool,
+) -> Result<Option<(Estimate, super::TrainEstimate)>, String> {
+    let Some(layout) = layout(betting, plan, threads, cancel)? else {
+        return Ok(None);
+    };
+    let fit = layout.stats.chip_cost(
+        betting.tree().node_count(),
+        plan.worlds().len(),
+        layout.split.cell,
+        options,
+        order,
+    )?;
+    Ok(Some((layout.stats, fit)))
+}
+
 fn layout(
     betting: &Betting,
     plan: &deals::Plan,

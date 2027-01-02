@@ -187,6 +187,70 @@ impl<M: Into<Method>> TrainOptions<M> {
     }
 }
 
+fn cost(
+    s: super::super::Estimate,
+    nodes: usize,
+    worlds: usize,
+    oop: usize,
+    options: Plan<impl Utility>,
+) -> Result<TrainEstimate, String> {
+    if !(1..=100_000).contains(&options.max_iterations)
+        || options.target.is_some_and(|p| !p.is_finite() || p < 0.)
+        || options.time_limit.is_some_and(|d| d.is_zero())
+    {
+        return Err(
+            "Use 1–100000 rounds, a finite nonnegative target and a positive time limit.".into(),
+        );
+    }
+    let rounds = if s.rows == 0 {
+        0
+    } else {
+        options.max_iterations
+    };
+    let evaluations = if rounds > 0 && options.target.is_some() {
+        rounds.div_ceil(CHECK)
+    } else {
+        1
+    };
+    // The domain permits 2^18 nodes and 2^20 worlds. Widen before
+    // multiplying by a horizon of up to 100,000 rounds.
+    let per_sweep = 2 * (nodes as u64 * worlds as u64 + s.cells as u64);
+    let mut work = per_sweep * u64::from(rounds + evaluations);
+    if matches!(options.order, Order::Alternating) {
+        let refresh = nodes as u64 + oop as u64;
+        work += refresh * u64::from(rounds);
+    }
+    let total_bytes = s
+        .cells
+        .checked_mul(size_of::<Cell>())
+        .and_then(|v| v.checked_add(s.total_bytes))
+        .and_then(|v| v.checked_add(options.extra_bytes))
+        .ok_or("Omaha training exceeds addressable memory.")?;
+    Ok(TrainEstimate {
+        evaluations,
+        work,
+        total_bytes,
+    })
+}
+
+impl super::super::Estimate {
+    pub(in crate::equity::omaha::postflop) fn chip_cost(
+        self,
+        nodes: usize,
+        worlds: usize,
+        oop: usize,
+        options: TrainOptions<impl Into<Method>>,
+        order: super::super::navigation::UpdateOrder,
+    ) -> Result<TrainEstimate, String> {
+        use super::super::navigation::UpdateOrder;
+        let order = match order {
+            UpdateOrder::Alternating => Order::Alternating,
+            UpdateOrder::Simultaneous => Order::Simultaneous,
+        };
+        cost(self, nodes, worlds, oop, options.plan(order))
+    }
+}
+
 impl Prepared<'_> {
     /// Project the full horizon before any training allocations, even when
     /// over budget. A terminal start only pays for a single evaluation.
@@ -198,46 +262,13 @@ impl Prepared<'_> {
     }
 
     fn training_cost(&self, options: Plan<impl Utility>) -> Result<TrainEstimate, String> {
-        if !(1..=100_000).contains(&options.max_iterations)
-            || options.target.is_some_and(|p| !p.is_finite() || p < 0.)
-            || options.time_limit.is_some_and(|d| d.is_zero())
-        {
-            return Err(
-                "Use 1–100000 rounds, a finite nonnegative target and a positive time limit."
-                    .into(),
-            );
-        }
-        let s = self.stats();
-        let rounds = if s.rows == 0 {
-            0
-        } else {
-            options.max_iterations
-        };
-        let evaluations = if rounds > 0 && options.target.is_some() {
-            rounds.div_ceil(CHECK)
-        } else {
-            1
-        };
-        // Prepared bounds one sweep to at most 500 million node-world
-        // visits and cells. Widen before multiplying by the horizon.
-        let per_sweep = 2
-            * (self.tree().node_count() as u64 * self.deals.worlds().len() as u64 + s.cells as u64);
-        let mut work = per_sweep * u64::from(rounds + evaluations);
-        if matches!(options.order, Order::Alternating) {
-            let refresh = self.nodes.len() as u64 + self.split.cell as u64;
-            work += refresh * u64::from(rounds);
-        }
-        let total_bytes = s
-            .cells
-            .checked_mul(size_of::<Cell>())
-            .and_then(|v| v.checked_add(s.total_bytes))
-            .and_then(|v| v.checked_add(options.extra_bytes))
-            .ok_or("Omaha training exceeds addressable memory.")?;
-        Ok(TrainEstimate {
-            evaluations,
-            work,
-            total_bytes,
-        })
+        cost(
+            self.stats(),
+            self.nodes.len(),
+            self.deals.worlds().len(),
+            self.split.cell,
+            options,
+        )
     }
 
     /// Full-horizon cost for [Self::train_alternating]. Reuse the same policy
