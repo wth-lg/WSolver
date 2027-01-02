@@ -8,6 +8,7 @@ use std::sync::{
 };
 use wsolver::table::turn::flop::{FlopStudy, Prepared};
 mod felt;
+mod method;
 mod resources;
 mod run;
 
@@ -114,6 +115,9 @@ impl Panel {
             }
         } else if let Some(p) = &self.ready {
             if self.solve.show(ui, a, &d, p) {
+                return;
+            }
+            if self.solve.method(ui, a, &mut snap.setup) {
                 return;
             }
             if self.resources {
