@@ -10,6 +10,7 @@ use wsolver::table::turn::{Chips, Prepared};
 mod budget;
 mod lesson;
 mod portable;
+mod reopen;
 pub(in crate::desktop::workspace::tools) use lesson::Lesson;
 use wsolver::table::external::board::BoardStudy;
 mod river;
@@ -70,7 +71,7 @@ impl Session {
         budget: Budget,
         hand: [Card; 2],
     ) -> Self {
-        Self::prepare(ctx, budget, hand, "Back to turn", move |_| {
+        Self::prepare(ctx, budget, hand, "Back to turn", None, move |_| {
             board.map_err(String::from)
         })
     }
@@ -79,10 +80,12 @@ impl Session {
         budget: Budget,
         hand: [Card; 2],
         back: &'static str,
+        restored: Option<(Tuning, River)>,
         source: impl FnOnce(&AtomicBool) -> Result<(Board, Result<BoardStudy, String>), String>
         + Send
         + 'static,
     ) -> Self {
+        let (tuning, river) = restored.unwrap_or((Tuning::new(budget.limits.threads), River::Same));
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
         let job = Job::start(ctx, move || {
@@ -99,16 +102,19 @@ impl Session {
                 board: board.cards().try_into().unwrap(),
                 hand,
                 menu: budget.sizes.summary(2),
-                river: River::Same,
+                river,
                 folded: n - 2,
             };
             let pool = ThreadPoolBuilder::new()
-                .num_threads(budget.limits.threads)
+                .num_threads(tuning.workers)
                 .build()
                 .map_err(|e| e.to_string())?;
-            let prepared = turn
-                .prepare(budget.sizes.levels(2), &pool, &cancel)?
+            let mut prepared = turn
+                .prepare(river.levels(budget.sizes), &pool, &cancel)?
                 .ok_or("Study stopped.")?;
+            if river == River::Cached {
+                prepared.cache_checkdown(true)?;
+            }
             Ok(Phase::Setup(Box::new(Game {
                 info,
                 prepared,
@@ -124,7 +130,7 @@ impl Session {
             back,
             stop,
             job,
-            tuning: Tuning::new(budget.limits.threads),
+            tuning,
             edit: None,
             progress: Arc::new(Trace::default()),
             result: None,
