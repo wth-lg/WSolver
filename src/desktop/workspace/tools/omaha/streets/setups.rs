@@ -180,7 +180,7 @@ impl Browser {
             self.page = Page::Paste;
         }
         let notice = if draft.local
-            || draft.work == super::spots::Work::Full
+            || draft.work.expanded()
             || super::draft::large_ranges(&draft.hands)
         {
             RESOURCE_NOTICE

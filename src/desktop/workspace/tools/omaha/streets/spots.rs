@@ -22,14 +22,19 @@ pub(super) enum Work {
     Regular,
     Turn,
     Full,
+    Timed,
 }
 
 impl Work {
+    pub fn expanded(self) -> bool {
+        matches!(self, Self::Full | Self::Timed)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Regular => "200M work cap",
             Self::Turn => "500M work cap · 15 s soft training limit",
             Self::Full => "2B work cap · up to 256 nodes",
+            Self::Timed => "5 min soft training limit · up to 256 nodes",
         }
     }
     fn limit(self) -> u64 {
@@ -37,16 +42,17 @@ impl Work {
             Self::Regular => TRAIN_WORK,
             Self::Turn => TURN_WORK,
             Self::Full => 2_000_000_000,
+            Self::Timed => u64::MAX,
         }
     }
     pub fn nodes(self) -> usize {
         match self {
-            Self::Full => 256,
+            Self::Full | Self::Timed => 256,
             _ => 128,
         }
     }
     fn preparation(self) -> u64 {
-        if self == Self::Full {
+        if self.expanded() {
             500_000_000
         } else {
             PREP_WORK
@@ -259,7 +265,7 @@ impl Spot {
 
     fn betting(&self) -> Result<Betting, String> {
         Betting::new(&self.game, self.work.nodes()).map_err(|_| {
-            if self.work == Work::Full {
+            if self.work.expanded() {
                 "Over 256 betting nodes. Remove a size or raise."
             } else {
                 "Over 128 betting nodes. Choose 2B for 256 nodes or remove a size."
@@ -313,7 +319,7 @@ impl Spot {
         }
         let visits = 2 * tree.tree().node_count() as u64 * worlds as u64;
         if visits > self.work.preparation() {
-            if self.work != Work::Full && visits <= Work::Full.preparation() {
+            if !self.work.expanded() && visits <= Work::Full.preparation() {
                 return Err(
                     "Setup exceeds the current work limit. Choose 2B or reduce hands or sizes."
                         .into(),
@@ -330,12 +336,11 @@ impl Spot {
                 && visits * u64::from(self.rounds) <= TURN_WORK
             {
                 "Choose 500M or cut rounds."
-            } else if self.work != Work::Full
-                && visits * u64::from(self.rounds) <= Work::Full.limit()
+            } else if !self.work.expanded() && visits * u64::from(self.rounds) <= Work::Full.limit()
             {
                 "Choose 2B or cut rounds."
             } else {
-                "Reduce rounds, hands or sizes."
+                "Choose 5 min or reduce rounds."
             };
             return Err(format!(
                 "{} rounds exceed {}M work units before gap checks. {help}",
@@ -418,7 +423,11 @@ impl Spot {
             target_pct: Some(self.target),
             max_work: self.work.limit(),
             max_bytes: self.training_bytes(),
-            time_limit: (self.work == Work::Turn).then(|| std::time::Duration::from_secs(15)),
+            time_limit: match self.work {
+                Work::Turn => Some(std::time::Duration::from_secs(15)),
+                Work::Timed => Some(std::time::Duration::from_secs(300)),
+                _ => None,
+            },
         }
     }
 

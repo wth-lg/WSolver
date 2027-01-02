@@ -27,7 +27,7 @@ fn capacity(
     let fit = spot.train_options();
     let total = plan.total_bytes.div_ceil(1 << 20);
     if plan.layout.work > spot.limits().max_work
-        && spot.work != Work::Full
+        && !spot.work.expanded()
         && plan.layout.work <= 500_000_000
     {
         return Err(format!(
@@ -42,10 +42,10 @@ fn capacity(
     if plan.training.work > fit.max_work {
         let needed = plan.training.work.div_ceil(1_000_000);
         let cap = fit.max_work / 1_000_000;
-        let next = if spot.work != Work::Full && needed <= 2000 {
+        let next = if !spot.work.expanded() && needed <= 2000 {
             "Choose 2B or cut rounds."
         } else {
-            "Reduce rounds or choices."
+            "Choose 5 min or cut rounds."
         };
         return Err(format!(
             "{total} MiB total. Training needs {needed}M work units at a {cap}M limit. {next}"
@@ -69,12 +69,14 @@ impl Draft {
     // Try the exact same ranges, game, horizon and worker count. A button
     // changes the displayed limits and always leaves starting the run to the user.
     fn offer(&self) -> Option<(bool, Work, usize)> {
-        if self.local && self.work == Work::Full {
+        if self.local && self.work.expanded() {
             return None;
         }
         let mut next = self.clone();
         next.local = true;
-        next.work = Work::Full;
+        if !self.work.expanded() {
+            next.work = Work::Full;
+        }
         let (mut spot, nodes) = next.spot().ok()?;
         let plan = spot.quote().ok()?;
         capacity(&spot, plan).ok()?;
@@ -573,25 +575,33 @@ impl Draft {
         if first != 1 && self.work == Work::Turn {
             self.work = Work::Regular;
         }
-        label(ui, pos2(x, y + 108.), "Work cap", 14., TEXT);
+        let offset = if w >= 510. {
+            label(ui, pos2(x, y + 108.), "Work cap", 14., TEXT);
+            72.
+        } else {
+            0.
+        };
         let choices = [
             ("200M", Work::Regular),
             ("500M", Work::Turn),
             ("2B", Work::Full),
+            ("5 min", Work::Timed),
         ];
         for (i, (name, option)) in choices
             .into_iter()
             .filter(|(_, option)| first == 1 || *option != Work::Turn)
             .enumerate()
         {
-            let b = rect(x + 72. + i as f32 * 63., y + 92., 57., 32.);
+            let b = rect(x + offset + i as f32 * 63., y + 92., 57., 32.);
             if button(ui, b, name, (self.work == option).then_some(BLUE)) {
                 self.work = option;
                 changed = true;
                 ui.ctx().request_discard("Update Omaha work allowance");
             }
         }
-        let hint = if self.local {
+        let hint = if self.work == Work::Timed {
+            "5 min of training. Preparation and the final check can add time."
+        } else if self.local {
             "The local limit covers deals and training. Leave room for the app."
         } else {
             "Memory covers training. Deals can use another 32 MiB."
