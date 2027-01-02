@@ -12,6 +12,7 @@ mod sweep;
 pub use sweep::{Engine, Evaluation, Values};
 mod plan;
 mod prices;
+mod ranked;
 pub use plan::{Chips, Plan};
 mod runouts;
 pub use runouts::Runouts;
