@@ -1,22 +1,7 @@
 use super::{FlopStudy, Instant, STOP, ThreadPoolBuilder, card_name};
-use wsolver::{postflop::update::METHODS, table::external::board::presets};
+use wsolver::postflop::update::METHODS;
 const HELP: &str = "Use flop compare CASE [rounds] [workers] [all|method] [compact|double]. Odd cases 1–33 use every turn. Even cases 2–34 condition on two turns.";
 const HEADER: &str = "case,players,flop,turn_set,pot_ticks,method,rounds,workers,history,bytes,cells,round,gap_ticks,gap_pct,elapsed_ms,first_gain,second_gain,first_value,second_value,check_pct";
-
-fn example(id: usize) -> Result<FlopStudy, String> {
-    let large = id.is_multiple_of(2);
-    let base = presets::turn_case(presets::turn_number((id - 1) / 2, large, false)?)?;
-    let mut turns = vec![];
-    if large {
-        turns.push(base.board[3]);
-        let other = (0..52)
-            .rev()
-            .find(|c| !base.board.contains(c) && !base.example.contains(c))
-            .unwrap();
-        turns.push(other);
-    }
-    FlopStudy::half_pot(base, turns)
-}
 
 pub(super) fn run(args: &[String]) -> Result<(), String> {
     let count = |i: usize, default: usize, limit: usize| -> Result<usize, String> {
@@ -34,7 +19,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         return Err(HELP.into());
     }
     let id = count(0, 1, 34)?;
-    let mut d = example(id)?;
+    let mut d = FlopStudy::numbered(id)?;
     d.rounds = count(1, 64, 512)? as u32;
     d.workers = count(2, 8, 16)?;
     let selected = args.get(3).map_or("all", String::as_str);

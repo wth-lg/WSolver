@@ -14,6 +14,28 @@ pub struct Prepared {
 }
 
 impl FlopStudy {
+    /// The same 34 starting flops used by the comparison command. Odd
+    /// numbers use a single raise. Even numbers limit the turn to two
+    /// cards after a 4-bet. A restricted turn is common knowledge.
+    pub fn numbered(id: usize) -> Result<Self, String> {
+        use crate::table::external::board::presets;
+        if !(1..=2 * presets::TURN_BOARDS.len()).contains(&id) {
+            return Err("Choose a flop case from 1 to 34.".into());
+        }
+        let large = id.is_multiple_of(2);
+        let base = presets::turn_case(presets::turn_number((id - 1) / 2, large, false)?)?;
+        let mut turns = vec![];
+        if large {
+            turns.push(base.board[3]);
+            let other = (0..52)
+                .rev()
+                .find(|c| !base.board.contains(c) && !base.example.contains(c))
+                .unwrap();
+            turns.push(other);
+        }
+        FlopStudy::half_pot(base, turns)
+    }
+
     /// Both lessons start with top pair on Qs 8h 3c. The smaller pot
     /// uses every turn. The six-seat lesson compares the 4s and As.
     pub fn lesson(four_bet: bool) -> Result<Self, String> {
