@@ -8,6 +8,13 @@
 
 const MAX_BYTES: usize = crate::MAX_SOLVE_MIB << 20;
 
+fn available_bytes(plan: &deals::Plan) -> usize {
+    match plan.scope() {
+        deals::Scope::Standard => MAX_BYTES,
+        deals::Scope::Local => MAX_BYTES.saturating_sub(plan.retained_bytes()),
+    }
+}
+
 mod index;
 mod locks;
 pub use locks::Lock;
