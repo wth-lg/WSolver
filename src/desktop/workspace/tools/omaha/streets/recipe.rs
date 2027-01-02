@@ -37,6 +37,8 @@ pub(super) struct Recipe {
     pub target: String,
     pub threads: usize,
     pub extended: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 impl Recipe {
@@ -74,6 +76,7 @@ impl Recipe {
             target: spot.target.to_string(),
             threads: spot.threads,
             extended: spot.extended,
+            local: spot.local_training_bytes.is_some(),
         })
     }
 
@@ -118,6 +121,7 @@ impl Recipe {
             target: self.target.clone(),
             threads: self.threads.to_string(),
             extended: self.extended,
+            local: self.local,
         };
         // A blind line determines its own pot and remaining stacks. Do not
         // silently substitute a different ledger or a different work limit.
