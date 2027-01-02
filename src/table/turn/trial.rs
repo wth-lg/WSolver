@@ -10,6 +10,23 @@ pub struct Trial {
 }
 
 impl Solution {
+    fn policy_bytes(&self) -> usize {
+        let saved = self
+            .evaluation()
+            .seats
+            .iter()
+            .map(|seat| seat.by_hand.len() + seat.reply.len())
+            .sum::<usize>();
+        size_of_val(self.strategy()) + saved * size_of::<f64>()
+    }
+
+    /// Policy, private values and any cached showdown table kept while
+    /// another tree uses the same initial deal. Subtract this reservation
+    /// from the training budget for a new Plan::prepare_again study.
+    pub fn retained_bytes(&self) -> usize {
+        self.policy_bytes() + self.plan().cost().checkdown
+    }
+
     /// None trains a new method or horizon on exactly the same tree.
     /// A replacement menu uses live betting order (0 acts first).
     /// It must specify both streets and can omit bets on the river.
@@ -24,13 +41,7 @@ impl Solution {
         } else {
             (Arc::clone(base), 0)
         };
-        let saved = self
-            .evaluation()
-            .seats
-            .iter()
-            .map(|seat| seat.by_hand.len() + seat.reply.len())
-            .sum::<usize>();
-        let retained = cache + size_of_val(self.strategy()) + saved * size_of::<f64>();
+        let retained = cache + self.policy_bytes();
         Ok(Trial { plan, retained })
     }
 }
