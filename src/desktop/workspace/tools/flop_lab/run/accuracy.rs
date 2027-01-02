@@ -54,5 +54,10 @@ pub(super) fn details(ui: &mut Ui, a: Rect, s: &Solution, roles: [&str; 2]) -> b
     readout(ui, a, "flop accuracy", || {
         format!("{summary}{count}. {note}")
     });
-    button(ui, a.with_min_y(a.bottom() - 44.), "Back to solution", None) || key(ui, Key::Escape)
+    button(
+        ui,
+        a.with_min_y(a.bottom() - 44.).with_min_x(a.center().x + 4.),
+        "Back to solution",
+        None,
+    ) || key(ui, Key::Escape)
 }
