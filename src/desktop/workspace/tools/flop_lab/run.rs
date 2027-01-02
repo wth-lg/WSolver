@@ -1,4 +1,5 @@
 use super::*;
+mod practice;
 mod prices;
 use chop_solver::equity::combo_index;
 use std::{sync::atomic::AtomicU32, time::Instant};
@@ -8,6 +9,7 @@ use wsolver::table::turn::{Progress, Reading, flop::Solution};
 pub(super) struct Solve {
     long: Option<u32>,
     prices: Option<prices::View>,
+    drill: Option<practice::Set>,
     active: Option<Active>,
     result: Option<Output>,
     error: Option<String>,
@@ -63,6 +65,9 @@ fn calculate(
     }))
 }
 impl Solve {
+    pub(super) fn practice_hand(&self) -> Option<[u8; 2]> {
+        self.drill.as_ref().map(|v| v.hand())
+    }
     pub(super) fn settings(
         &mut self,
         ui: &mut Ui,
@@ -188,6 +193,13 @@ impl Solve {
         };
         let s = &out.fit;
         let gap = 100. * s.evaluation().gap() / f64::from(s.game().chips().pot);
+        if let Some(set) = &mut self.drill {
+            if set.show(ui, a, &out.reading, gap) {
+                self.drill = None;
+                ui.ctx().request_discard("Leave flop practice");
+            }
+            return true;
+        }
         if let Some(v) = &mut self.prices {
             let [c, h] = d.source.example;
             if v.show(ui, a, &out.reading, combo_index(c, h) as u16, gap) {
@@ -239,13 +251,18 @@ impl Solve {
         let score = format!("Local gap   {gap:.5}% of the flop pot");
         heading(
             ui,
-            row(245., 28.).left_center(),
+            row(229., 28.).left_center(),
             &score,
             17.,
             if gap > 1. { GOLD } else { TEXT },
         );
         let why = "On average, this is what one player could gain by adapting perfectly to the other. A high gap means these frequencies can still move.";
-        paragraph(ui, row(286., 109.), why, MUTED);
+        paragraph(ui, row(264., 78.), why, MUTED);
+        let tools = foot.translate(vec2(0., -54.));
+        if button(ui, tools, "Practice flop", None) || key(ui, Key::P) {
+            self.drill = practice::Set::start(&out.reading, 0);
+            ui.ctx().request_discard("Practice from this strategy");
+        }
         readout(ui, a, "flop solved", || {
             format!("{title}. {caption}. {note}{score}. {why}")
         });
