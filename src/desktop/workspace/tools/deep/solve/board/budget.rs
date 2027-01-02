@@ -102,7 +102,9 @@ impl Budget {
         area: Rect,
         live: usize,
         stage: usize,
+        dealt: usize,
     ) -> Option<bool> {
+        let full = stage == 5 && dealt == 2;
         if self.choosing {
             self.select(ui, head, area, live, stage);
             return None;
@@ -182,7 +184,11 @@ impl Budget {
                 self.depth = value;
                 ui.ctx().request_discard("Update counts");
             }
-            let text = format!("{n} batches    ·    {price} pricing draws");
+            let text = if full {
+                format!("{n} batches    ·    Full river")
+            } else {
+                format!("{n} batches    ·    {price} pricing draws")
+            };
             label(
                 ui,
                 center.left_bottom() + vec2(1., 27.),
@@ -207,23 +213,34 @@ impl Budget {
         panel(ui, bottom);
         let b = bottom.shrink(22.);
         let (n, price) = self.counts(live);
-        let detail =
-            format!("{live} live    ·    {n} batches of 16    ·    {price} new pricing draws");
+        let detail = if full {
+            format!("{n} batches    ·    All legal hand pairs in each batch")
+        } else {
+            format!("{live} live    ·    {n} batches of 16    ·    {price} new pricing draws")
+        };
         heading(ui, b.min + vec2(0., 10.), &detail, 17., MINT);
         let train = format!(
             "{}. Training changes how each player responds. Bigger tables start with a smaller workload.",
             self.sizes.summary(live)
         );
-        let eval = "After training, the solver holds those responses fixed and prices each move on new deals. A preview can put close moves in the wrong order.";
+        let eval = if full {
+            "Only two players were dealt in. Once you choose the river, every move can be priced against the full opposing range. More batches can still change the strategy."
+        } else {
+            "After training, the solver holds those responses fixed and prices each move on new deals. A preview can put close moves in the wrong order."
+        };
         let unit = if self.limits.threads == 1 {
             "worker"
         } else {
             "workers"
         };
+        let workers = if full {
+            "1 training worker".into()
+        } else {
+            format!("Up to {} {unit}", self.limits.threads)
+        };
         let footer = format!(
-            "{}    ·    Up to {} {unit}    ·    {} MiB training limit",
+            "{}    ·    {workers}    ·    {} MiB training limit",
             self.describe(live, stage),
-            self.limits.threads,
             self.limits.mb
         );
         paragraph(ui, b.with_min_y(b.top() + 44.), &train, TEXT);
