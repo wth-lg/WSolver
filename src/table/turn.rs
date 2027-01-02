@@ -2,6 +2,8 @@
 //! earlier profile fixed, including the reach of each player who folded.
 
 mod checkdown;
+mod linked;
+pub use linked::Linked;
 mod report;
 pub use report::{Breakdown, RiverReport, RiverRow};
 mod inspect;
