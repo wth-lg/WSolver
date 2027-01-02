@@ -16,6 +16,7 @@ mod resources;
 mod run;
 mod setup;
 mod stop;
+mod turns;
 
 #[derive(Default)]
 pub(super) struct Panel {
