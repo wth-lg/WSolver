@@ -69,14 +69,12 @@ impl Draft {
     // Try the exact same ranges, game, horizon and worker count. A button
     // changes the displayed limits and always leaves starting the run to the user.
     fn offer(&self) -> Option<(bool, Work, usize)> {
-        if self.local && self.work.expanded() {
+        if self.local && self.work == Work::Timed {
             return None;
         }
         let mut next = self.clone();
         next.local = true;
-        if !self.work.expanded() {
-            next.work = Work::Full;
-        }
+        next.work = Work::Timed;
         let (mut spot, nodes) = next.spot().ok()?;
         let plan = spot.quote().ok()?;
         capacity(&spot, plan).ok()?;
@@ -86,7 +84,9 @@ impl Draft {
         let local = self.local
             || plan.deals.estimate.build_bytes > spot.deal_bytes()
             || plan.training.total_bytes > old.max_bytes;
-        let work = if nodes > self.work.nodes()
+        let work = if plan.training.work > Work::Full.limit() {
+            Work::Timed
+        } else if nodes > self.work.nodes()
             || plan.layout.work > spot.limits().max_work
             || plan.training.work > old.max_work
         {
@@ -111,6 +111,13 @@ impl Draft {
     ) {
         if let Some((local, work, mib)) = self.offer() {
             let option = match (local != self.local, work != self.work) {
+                (true, true) if work == Work::Timed => {
+                    message = format!(
+                        "{mib} MiB total. Use the 8 GiB local limit and up to 5 min of training. Review the settings before solving."
+                    );
+                    "5 min + local"
+                }
+                (false, true) if work == Work::Timed => "Use 5 min",
                 (true, true) => {
                     message = format!(
                         "{mib} MiB total. Set memory to 8 GiB local and the work cap to 2B to fit this game."
