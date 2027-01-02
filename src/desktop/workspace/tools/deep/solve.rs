@@ -1,5 +1,7 @@
 mod board;
-pub(in crate::desktop::workspace::tools) use board::Lesson;
+pub(in crate::desktop::workspace::tools) use board::{
+    GridChange, JointGrid, Lesson, PracticeGroup,
+};
 mod details;
 mod grid;
 mod options;

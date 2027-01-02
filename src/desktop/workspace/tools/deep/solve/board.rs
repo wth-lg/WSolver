@@ -4,6 +4,8 @@
 mod bands;
 mod budget;
 mod hands;
+pub(in crate::desktop::workspace::tools) use drill::Group as PracticeGroup;
+pub(in crate::desktop::workspace::tools) use hands::{Change as GridChange, Chart as JointGrid};
 mod job;
 mod joint;
 pub(in crate::desktop::workspace::tools) use joint::Lesson;

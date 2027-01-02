@@ -4,7 +4,7 @@ mod setup;
 mod solve;
 use crate::desktop::paint::*;
 use eframe::egui::*;
-pub(super) use solve::Lesson;
+pub(super) use solve::{GridChange, JointGrid, Lesson, PracticeGroup};
 use wsolver::table::{Action as Move, Game, Menu, external::Position};
 
 #[derive(Clone)]
