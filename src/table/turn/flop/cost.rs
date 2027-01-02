@@ -1,0 +1,107 @@
+use super::*;
+use crate::table::{
+    streets::{Sizes, Start, Street, Tree},
+    turn::{Chips, plan::Layout, runouts::Entry, sweep::buffers},
+};
+
+/// Planned numeric payload. Excludes public tree metadata, private
+/// hand lists, temporary range preparation and allocator overhead.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budget {
+    pub nodes: usize,
+    pub turns: usize,
+    pub complete: bool,
+    pub hands: [usize; 2],
+    pub opening: usize,
+    pub cells: usize,
+    pub matrices: usize,
+    pub folds: usize,
+    pub ranks: usize,
+    pub traversal: usize,
+    pub strategies: usize,
+}
+
+impl Budget {
+    pub fn bytes(&self) -> usize {
+        self.matrices + self.folds + self.ranks + self.traversal + self.strategies
+    }
+}
+
+pub(super) fn tree(chips: Chips, sizes: &Sizes) -> Result<Tree, &'static str> {
+    let start = Start {
+        street: Street::Flop,
+        button: 1,
+        pot: chips.pot,
+        stacks: chips.left.to_vec(),
+        min_bet: chips.blind,
+    };
+    let tree = Tree::with_sizes(start, sizes, 4096)?;
+    if tree.root().street() != Street::Flop
+        || tree.root().actor().is_none()
+        || tree.root().choices().len() < 2
+    {
+        return Err("Give the first player a flop bet to study.");
+    }
+    Ok(tree)
+}
+
+impl Deal {
+    /// Count complete three-street layouts before building the large
+    /// river matrices or training buffers. Retain just one turn at a time.
+    pub fn budget(
+        &self,
+        chips: Chips,
+        sizes: &Sizes,
+        turns: &[Card],
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Budget>, &'static str> {
+        let tree = tree(chips, sizes)?;
+        let nodes = tree.node_count();
+        let mut b = Budget {
+            nodes,
+            ..Budget::default()
+        };
+        let mut width = [0usize; 2];
+        let Some(cards) = self.collect_turns(turns, pool, stop, |q| {
+            let layout = Layout::starting(&q, chips, sizes, Street::Flop)?;
+            let cost = layout.cost(&q);
+            for (w, n) in width.iter_mut().zip(cost.hands) {
+                *w = (*w).max(n)
+            }
+            b.matrices += cost.matrices;
+            if q.players > 2 {
+                // All selections of 0 to 5 off-board cards from 48.
+                let mut count = 1;
+                for k in 0..=5 {
+                    b.folds += count * size_of::<f64>();
+                    count = count * (48 - k) / (k + 1);
+                }
+            }
+            // Each private pair is legal on 46 of the 48 rivers.
+            b.ranks += 46 * size_of::<Entry>() * cost.hands.iter().sum::<usize>();
+            b.cells += cost.cells;
+            Ok(Some(()))
+        })?
+        else {
+            return Ok(None);
+        };
+        b.hands = cards.hands().map(<[_]>::len);
+        b.turns = cards.cards().len();
+        b.complete = cards.complete();
+        for i in 0..nodes {
+            let at = tree.node(i).unwrap();
+            if at.street() == Street::Flop
+                && let Some(s) = at.actor()
+            {
+                b.opening += b.hands[s] * at.choices().len();
+            }
+        }
+        // The common strategy, plus each branch's copy used to propagate
+        // action reach. Reuse one traversal across all possible turns.
+        b.cells += b.opening;
+        b.strategies = 4 * b.cells * size_of::<f64>();
+        b.traversal = buffers(nodes, width, false) + buffers(nodes, b.hands, true);
+        Ok(Some(b))
+    }
+}

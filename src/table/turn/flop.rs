@@ -3,6 +3,8 @@
 
 use super::{AtomicBool, Card, Chance, Ordering, ThreadPool, combo_cards};
 
+mod cost;
+pub use cost::Budget;
 mod distribution;
 pub use distribution::Distribution;
 
