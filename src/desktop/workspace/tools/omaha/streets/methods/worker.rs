@@ -44,6 +44,10 @@ pub(super) fn run(
         ),
         None => None,
     };
+    // Reserve the full five minutes for a separate solve. The two
+    // comparison modes use distinct training option types.
+    let comparison_limit =
+        (spot.work == super::super::spots::Work::Timed).then_some(Duration::from_secs(30));
     for method in RULES {
         if cancel.load(Ordering::Relaxed) {
             break;
@@ -51,6 +55,7 @@ pub(super) fn run(
         let row = if let Some(prices) = &prices {
             let mut options = spot.prize_options().training;
             options.schedule = method.schedule();
+            options.time_limit = comparison_limit.or(options.time_limit);
             let s = match spot.training.order {
                 UpdateOrder::Alternating => prices.train_alternating(options, cancel, |_| {}),
                 UpdateOrder::Simultaneous => prices.train(options, cancel, |_| {}),
@@ -74,6 +79,7 @@ pub(super) fn run(
         } else {
             let mut options = spot.train_options();
             options.schedule = method.schedule();
+            options.time_limit = comparison_limit.or(options.time_limit);
             let s = match spot.training.order {
                 UpdateOrder::Alternating => game.train_alternating(options, cancel, |_| {}),
                 UpdateOrder::Simultaneous => game.train(options, cancel, |_| {}),
