@@ -61,11 +61,20 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn new(chance: &Chance, chips: Chips, sizes: &Sizes) -> Result<Self, &'static str> {
+        Self::starting(chance, chips, sizes, Street::Turn)
+    }
+
+    pub(super) fn starting(
+        chance: &Chance,
+        chips: Chips,
+        sizes: &Sizes,
+        street: Street,
+    ) -> Result<Self, &'static str> {
         if chips.paid.iter().map(|&x| u64::from(x)).sum::<u64>() > u64::from(chips.pot) {
-            return Err("The turn pot must include both players' earlier payments.");
+            return Err("The pot must include both players' earlier payments.");
         }
         let start = Start {
-            street: Street::Turn,
+            street,
             button: 1,
             pot: chips.pot,
             stacks: chips.left.to_vec(),
