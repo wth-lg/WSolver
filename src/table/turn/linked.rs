@@ -39,37 +39,41 @@ impl Board {
         })
     }
     pub(super) fn live_pair(&self) -> Result<([usize; 2], Chips), &'static str> {
-        let game = self.line().game();
-        let root = self.tree().root();
-        let live = root.live_mask();
-        if live.count_ones() != 2 {
-            return Err("Exactly two players must remain in the hand, including any all-ins.");
-        }
-        let first = root
-            .actor()
-            .ok_or("Both players need chips for another bet.")?;
-        let last = (live & !(1 << first)).trailing_zeros() as usize;
-        let seats = [first, last];
-        let paid = seats.map(|s| root.committed()[s]);
-        let left = seats.map(|s| game.stacks[s] - root.committed()[s]);
-        if left.contains(&0) || paid[0] != paid[1] || root.committed().iter().any(|&v| v > paid[0])
-        {
-            return Err("Both players must cover the entire pot and have chips left.");
-        }
-        let pot = root
-            .committed()
-            .iter()
-            .try_fold(0u32, |a, &b| a.checked_add(b))
-            .ok_or("The pot exceeds the supported chip count.")?;
-        let chips = Chips {
-            pot,
-            paid,
-            left,
-            blind: game.big_blind,
-        };
-
-        Ok((seats, chips))
+        live_pair(self.line().game(), self.tree().root())
     }
+}
+
+pub(super) fn live_pair(
+    game: &crate::table::Game,
+    root: crate::table::streets::Node<'_>,
+) -> Result<([usize; 2], Chips), &'static str> {
+    let live = root.live_mask();
+    if live.count_ones() != 2 {
+        return Err("Exactly two players must remain in the hand, including any all-ins.");
+    }
+    let first = root
+        .actor()
+        .ok_or("Both players need chips for another bet.")?;
+    let last = (live & !(1 << first)).trailing_zeros() as usize;
+    let seats = [first, last];
+    let paid = seats.map(|s| root.committed()[s]);
+    let left = seats.map(|s| game.stacks[s] - root.committed()[s]);
+    if left.contains(&0) || paid[0] != paid[1] || root.committed().iter().any(|&v| v > paid[0]) {
+        return Err("Both players must cover the entire pot and have chips left.");
+    }
+    let pot = root
+        .committed()
+        .iter()
+        .try_fold(0u32, |a, &b| a.checked_add(b))
+        .ok_or("The pot exceeds the supported chip count.")?;
+    let chips = Chips {
+        pot,
+        paid,
+        left,
+        blind: game.big_blind,
+    };
+
+    Ok((seats, chips))
 }
 
 impl Linked<'_> {
