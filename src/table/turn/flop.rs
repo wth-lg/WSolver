@@ -22,7 +22,7 @@ pub use game::Game;
 pub use report::{CardReport, CardRow};
 pub use saved::FlopStudy;
 mod cost;
-pub use cost::Budget;
+pub use cost::{Budget, Precision};
 mod distribution;
 pub use distribution::Distribution;
 

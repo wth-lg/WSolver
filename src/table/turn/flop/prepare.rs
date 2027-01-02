@@ -1,4 +1,4 @@
-use super::{AtomicBool, Budget, Card, FlopStudy, Game, Linked, Ordering, ThreadPool};
+use super::{AtomicBool, Budget, Card, FlopStudy, Game, Linked, Ordering, Precision, ThreadPool};
 use crate::table::{
     external::board::BoardStudy,
     streets::{Level, Size, Sizes},
@@ -139,10 +139,20 @@ impl Prepared {
         pool: &ThreadPool,
         stop: &AtomicBool,
     ) -> Result<Option<Arc<Game>>, &'static str> {
+        self.build_in(bytes, Precision::history(compact), pool, stop)
+    }
+
+    pub fn build_in(
+        &self,
+        bytes: usize,
+        precision: Precision,
+        pool: &ThreadPool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Arc<Game>>, &'static str> {
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        if self.bytes(compact) > bytes {
+        if self.budget.training_bytes(precision) > bytes {
             return Err(
                 "Choose fewer bets or turns, compact history or a larger memory allowance.",
             );
