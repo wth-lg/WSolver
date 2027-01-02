@@ -23,6 +23,7 @@ pub(super) fn show(
     let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
     let x = |f| b.left() + b.width() * f;
     let mixed = view.flops.is_some();
+    let full = view.board.exact_river();
     let [hand, choice, result_col, one, two] = if mixed {
         [0.217, 0.295, 0.489, 0.617, 0.789]
     } else {
@@ -37,9 +38,18 @@ pub(super) fn show(
     let cols = [
         (choice, "Your choice"),
         (result_col, "Result"),
-        (one, "Set 1"),
-        (two, "Set 2"),
+        (
+            one,
+            if full {
+                "Your move minus best alternative"
+            } else {
+                "Set 1"
+            },
+        ),
     ];
+    if !full {
+        label(ui, pos2(x(two), b.top() + 73.), "Set 2", 14., MUTED);
+    }
     for (f, name) in cols {
         label(ui, pos2(x(f), b.top() + 73.), name, 14., MUTED);
     }
@@ -51,7 +61,7 @@ pub(super) fn show(
         let m = answers[i].unwrap();
         let a = prices::name(node, actions[m]);
         let result = q.assess(m);
-        let signal = result.as_ref().map_or(Signal::Limited, |r| r.signal);
+        let signal = answer::signal(&result, full);
         ahead += usize::from(signal == Signal::Ahead);
         behind += usize::from(signal == Signal::Behind);
         let (grade, tone) = answer::title(signal);
@@ -83,13 +93,22 @@ pub(super) fn show(
             |item| item.gaps.map(|v| format!("{} bb", price(v.ticks / 2.))),
         );
         label(ui, at(one), &values[0], 15., TEXT);
-        label(ui, at(two), &values[1], 15., TEXT);
+        if !full {
+            label(ui, at(two), &values[1], 15., TEXT);
+        }
         right(ui, r.right_center() - vec2(14., 0.), "›", 21., MINT);
         readout(ui, r, ("board review", i), || {
-            format!(
-                "{label_text}. {a}. {grade}. Set 1 {}. Set 2 {}.",
-                values[0], values[1]
-            )
+            if full {
+                format!(
+                    "{label_text}. {a}. {grade}. Your move minus best alternative {}.",
+                    values[0]
+                )
+            } else {
+                format!(
+                    "{label_text}. {a}. {grade}. Set 1 {}. Set 2 {}.",
+                    values[0], values[1]
+                )
+            }
         });
         if hit.clicked() || key(ui, keys[i]) {
             return Some(Pick::Hand(i));
@@ -119,7 +138,11 @@ pub(super) fn show(
         }
         format!("Board {}", card_names(board))
     };
-    let note = "Choose a row to review the two moves and their difference.";
+    let note = if full {
+        "Close means within 0.01 bb. Select a hand to review it."
+    } else {
+        "Choose a row to review the two moves and their difference."
+    };
     label(ui, lower.left_center(), note, 14., MUTED);
     readout(ui, b.with_max_y(b.top() + 87.), "exercise results", || {
         format!("{result}. {detail}. {note}")
