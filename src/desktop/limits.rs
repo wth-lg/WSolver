@@ -86,7 +86,6 @@ struct Draft {
     share: bool,
     threads: Option<usize>,
     preview: Preview,
-    #[cfg(target_os = "macos")]
     source: Option<(Box<Setup>, u64)>,
     #[cfg(target_os = "macos")]
     confirming: Option<u64>,
@@ -105,7 +104,6 @@ impl From<Limits> for Draft {
             share: limits.isomorphism,
             threads: None,
             preview: Preview::Idle,
-            #[cfg(target_os = "macos")]
             source: None,
             #[cfg(target_os = "macos")]
             confirming: None,
@@ -178,7 +176,6 @@ impl Panel {
             return Change::None;
         };
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
-        #[cfg(target_os = "macos")]
         if let Some((source, last)) = &mut draft.source {
             let pass = ctx.cumulative_pass_nr();
             if **source != *setup || *last + 1 != pass || blocked.is_some() {
@@ -240,10 +237,8 @@ impl Panel {
                     return Change::None;
                 }
                 let mut input = setup.clone();
-                #[cfg(target_os = "macos")]
-                if limits.compact == Some(Compact::Stock) && !limits.isomorphism {
-                    draft.source = Some((Box::new(setup.clone()), ctx.cumulative_pass_nr()));
-                }
+                // Never launch from a quote if the underlying game changes.
+                draft.source = Some((Box::new(setup.clone()), ctx.cumulative_pass_nr()));
                 let previous = draft.threads;
                 draft.apply(&mut input, limits);
                 let cancel = Arc::new(AtomicBool::new(false));
@@ -608,10 +603,20 @@ impl Draft {
         let x = r.left();
         let compact = self.compact;
         let bottom = r.bottom() - 38.;
+        let (solve, live) = match &self.preview {
+            Preview::Done(Ok(Report::Native(e, _))) => (live && e.fits, false),
+            Preview::Done(Ok(Report::Compact(q))) => {
+                let (ordinary, extra) = q.fits(self.threads);
+                (live && ordinary, live && extra)
+            }
+            _ => (false, live),
+        };
         label(
             ui,
             pos2(x, bottom + 19.),
-            if compact && live {
+            if solve {
+                "Replaces result and drill."
+            } else if compact && live {
                 "Either run replaces the result and ends its drill."
             } else {
                 "Applying changes clears the answer and keeps your line."
@@ -640,7 +645,30 @@ impl Draft {
             {
                 return Some(Action::Start(settings, Change::Live));
             }
-            if button(ui, apply, "Apply", Some(MINT)) {
+            let offset = if compact && live { 488. } else { 364. };
+            if solve
+                && button(
+                    ui,
+                    rect(r.right() - offset, bottom, 126., 38.),
+                    "Apply & solve",
+                    Some(MINT),
+                )
+                && !ui.input(|i| {
+                    i.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            Event::Key {
+                                key: Key::Enter | Key::Space,
+                                repeat: true,
+                                ..
+                            }
+                        )
+                    })
+                })
+            {
+                return Some(Action::Start(settings, Change::Solve(Run::Regular)));
+            }
+            if button(ui, apply, "Apply", (!solve).then_some(MINT)) {
                 return Some(Action::Apply(settings));
             }
             if estimate {

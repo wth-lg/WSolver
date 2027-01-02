@@ -124,6 +124,22 @@ impl Quote {
         })
     }
 
+    pub(super) fn fits(&self, threads: Option<usize>) -> (bool, bool) {
+        let selected = if self.changed_threads(threads) {
+            let Some(other) = self
+                .alternative
+                .as_ref()
+                .filter(|q| Some(q.threads) == threads)
+            else {
+                return (false, false);
+            };
+            other
+        } else {
+            &self.current
+        };
+        (selected.fits_with_reports(), selected.fits_live())
+    }
+
     pub(super) fn increase(&self, threads: Option<usize>) -> Option<u32> {
         let q = &self.current;
         let mib = q.with_reports_bytes.div_ceil(1 << 20);
