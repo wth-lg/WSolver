@@ -7,6 +7,7 @@ mod evaluate;
 mod train;
 pub use train::Solution;
 mod game;
+mod inspect;
 mod strategy;
 pub use game::Game;
 mod cost;
