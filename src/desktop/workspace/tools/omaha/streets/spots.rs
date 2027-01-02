@@ -7,7 +7,7 @@ use wsolver::{
     equity::omaha::{
         deals, parse_hand,
         postflop::{
-            Betting, Limits, Lock, Method, PrizeTrainOptions, TrainOptions,
+            self as chips, Betting, Limits, Lock, Method, PrizeTrainOptions, TrainOptions,
             navigation::{
                 Explorer, Holding, Next, PrizeExplorer, PrizeNext, PrizeOptions, Step, UpdateOrder,
             },
@@ -326,13 +326,25 @@ impl Spot {
             .ok_or_else(|| "The private deals exceed the local memory allowance.".into())
     }
 
+    fn local_deals(&self) -> bool {
+        self.local_training_bytes.is_some() && self.work == Work::Timed
+    }
+
+    fn preparation_work(&self) -> u64 {
+        if self.local_deals() {
+            u64::MAX
+        } else {
+            self.work.preparation()
+        }
+    }
+
     pub fn check_budget(&self, plan: deals::Estimate, worlds: usize) -> Result<usize, String> {
-        if plan.world_bound > deals::MAX_WORLDS {
+        if !self.local_deals() && plan.world_bound > deals::MAX_WORLDS {
             let per_pair = plan.runouts_per_pair;
             let limit = deals::MAX_WORLDS / per_pair;
             let pairs = worlds / per_pair;
             return Err(format!(
-                "Too many possible deals. {pairs} legal pairs × {per_pair} runouts. Keep up to {limit} pairs or use a later street."
+                "{pairs} legal pairs × {per_pair} runouts. Keep up to {limit} pairs or choose 5 min and the local limit."
             ));
         }
         if plan.build_bytes > self.deal_bytes() {
@@ -352,14 +364,14 @@ impl Spot {
             wagers::check(&self.game, tree.tree(), self.opening.is_some())?;
         }
         let visits = 2 * tree.tree().node_count() as u64 * worlds as u64;
-        if visits > self.work.preparation() {
+        if visits > self.preparation_work() {
             if !self.work.expanded() && visits <= Work::Full.preparation() {
                 return Err(
                     "Setup exceeds the current work limit. Choose 2B or reduce hands or sizes."
                         .into(),
                 );
             }
-            return Err("Too many decisions and deals. Reduce hands or remove a size.".into());
+            return Err("Choose 5 min and the local limit or reduce hands or sizes.".into());
         }
         let limit = self.work.limit();
         if matches!(tree.tree().root().kind(), Kind::Decision(_))
@@ -430,23 +442,37 @@ impl Spot {
     }
 
     pub fn plan(&self, cancel: &AtomicBool) -> Result<deals::Plan, String> {
-        deals::exact(
-            &self.board,
-            self.hands.each_ref().map(String::as_str),
-            deals::Options {
-                threads: self.threads,
-                max_bytes: self.deal_bytes(),
-            },
-            cancel,
-        )?
-        .ok_or_else(|| String::from("Stopped"))
+        let scope = if self.local_deals() {
+            // Library, locks and comparisons can reach the worker directly.
+            let quote = self.price(cancel)?;
+            if quote.total_bytes > LOCAL_BYTES {
+                return Err(format!(
+                    "{} MiB total exceeds the local limit. Use fewer hands or sizes.",
+                    quote.total_bytes.div_ceil(1 << 20)
+                ));
+            }
+            deals::Scope::Local
+        } else {
+            deals::Scope::Standard
+        };
+        scope
+            .exact(
+                &self.board,
+                self.hands.each_ref().map(String::as_str),
+                deals::Options {
+                    threads: self.threads,
+                    max_bytes: self.deal_bytes(),
+                },
+                cancel,
+            )?
+            .ok_or_else(|| String::from("Stopped"))
     }
 
     pub fn limits(&self) -> Limits {
         Limits {
             threads: self.threads,
             max_bytes: self.training_bytes(),
-            max_work: self.work.preparation(),
+            max_work: self.preparation_work(),
         }
     }
 
@@ -465,17 +491,26 @@ impl Spot {
         }
     }
 
-    pub fn quote(&mut self) -> Result<wsolver::equity::omaha::postflop::SolveEstimate, String> {
-        let q = wsolver::equity::omaha::postflop::estimate_solve(
+    fn price(&self, cancel: &AtomicBool) -> Result<chips::SolveEstimate, String> {
+        let estimate = if self.local_deals() {
+            chips::estimate_local_solve
+        } else {
+            chips::estimate_solve
+        };
+        estimate(
             &self.betting()?,
             &self.board,
             self.hands.each_ref().map(String::as_str),
             self.threads,
             self.train_options(),
             self.training.order,
-            &AtomicBool::new(false),
+            cancel,
         )?
-        .ok_or("Stopped")?;
+        .ok_or_else(|| "Stopped".to_owned())
+    }
+
+    pub fn quote(&mut self) -> Result<chips::SolveEstimate, String> {
+        let q = self.price(&AtomicBool::new(false))?;
         if self.local_training_bytes.is_some() {
             self.local_training_bytes = Some(
                 LOCAL_BYTES
