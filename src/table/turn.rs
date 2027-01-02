@@ -94,7 +94,7 @@ fn range(board: [Card; 4], row: &[f64]) -> Result<Vec<Hand>, &'static str> {
 // The only callers supply distinct cards outside the board.
 enum Folded {
     None([Card; 4]),
-    Four(Box<Removal>),
+    Four(std::sync::Arc<Removal>),
 }
 impl Folded {
     fn free(&self, cards: &[Card]) -> Result<f64, &'static str> {
@@ -204,7 +204,7 @@ impl Chance {
                     (free * (free - 1)) as f64 / (48. * 47.)
                 })
                 .product::<f64>();
-            (Folded::Four(Box::new(r)), mass / padding)
+            (Folded::Four(std::sync::Arc::new(r)), mass / padding)
         };
         let mut total = 0.;
         for x in &mut left {

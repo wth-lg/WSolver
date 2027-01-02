@@ -104,6 +104,12 @@ impl FlopStudy {
 }
 
 impl Prepared {
+    /// Switch between time and space without rebuilding the ranges.
+    /// Original two-seat games already have no dense matrices.
+    pub fn share_weights(&mut self, enabled: bool) {
+        self.budget.select_index(enabled);
+    }
+
     pub fn start(&self) -> &Linked {
         &self.start
     }

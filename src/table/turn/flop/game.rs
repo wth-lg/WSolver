@@ -1,5 +1,6 @@
 use super::*;
 use crate::table::{
+    deals::bunching::RiverIndex,
     streets::{Sizes, Street, Tree},
     turn::{
         Chips, Hand, Plan,
@@ -79,15 +80,30 @@ impl Deal {
     ) -> Result<Option<Game>, &'static str> {
         let mut end = layout.opening;
         let mut remaining = layout.matrices;
+        let index = if layout.indexed {
+            let Some(index) = RiverIndex::build(remaining, pool, stop)? else {
+                return Ok(None);
+            };
+            remaining -= RiverIndex::BYTES;
+            Some(index)
+        } else {
+            None
+        };
         let Some(turns) = self.collect_turns(turns, pool, stop, |q| {
             let branch = Layout::starting(&q, chips, sizes, Street::Flop)?;
-            let Some(r) = q.runouts(remaining, pool, stop)? else {
+            let bytes = if layout.indexed {
+                q.index_bytes()
+            } else {
+                q.matrix_bytes()
+            };
+            remaining = remaining
+                .checked_sub(bytes)
+                .ok_or("Unexpected card budget.")?;
+            let Some(r) = q.run(pool, stop, index.as_ref())? else {
                 return Ok(None);
             };
             let p = branch.finish(Arc::new(r))?;
-            remaining = remaining
-                .checked_sub(p.cost().matrices)
-                .ok_or("Unexpected card budget.")?;
+
             let start = end;
             end += p.cells();
             Ok(Some(Next {
