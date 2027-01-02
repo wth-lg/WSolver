@@ -14,7 +14,7 @@ pub struct PrizeTrainOptions<M = Schedule> {
     pub target_gain: Option<f64>,
     /// Soft deadline after a complete round. Always measure the final average.
     pub time_limit: Option<Duration>,
-    /// Combined layout, retained prices and solve budget, capped at 512 MiB.
+    /// Combined layout, retained prices and solve budget, capped at [crate::MAX_SOLVE_MIB] MiB.
     pub max_bytes: usize,
     /// Training and measurements only, capped at two billion work units.
     pub max_work: u64,

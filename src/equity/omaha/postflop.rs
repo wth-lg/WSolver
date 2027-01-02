@@ -6,6 +6,8 @@
 //! The hidden worlds in a row contribute together to a single response.
 //! For regular tournament payouts, bind a pot ledger with [Prepared::prizes].
 
+const MAX_BYTES: usize = crate::MAX_SOLVE_MIB << 20;
+
 mod index;
 mod locks;
 pub use locks::Lock;

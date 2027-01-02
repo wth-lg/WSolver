@@ -1,4 +1,4 @@
-use super::super::{Method, Schedule};
+use super::super::{MAX_BYTES, Method, Schedule};
 use super::{Chips, Prepared, Report, Rows, Sweep, Utility, Value, gap, pool};
 use crate::postflop::update::{Prediction, Regret};
 use std::{
@@ -10,7 +10,6 @@ mod prizes;
 pub use prizes::{PrizeProgress, PrizeSolution, PrizeTrainOptions};
 
 const CHECK: u32 = 32;
-const MAX_BYTES: usize = 512 << 20;
 const MAX_WORK: u64 = 2_000_000_000;
 
 /// Additional controls for a single solve. Workers come from the prepared layout.
@@ -228,7 +227,12 @@ impl Prepared<'_> {
             let refresh = self.nodes.len() as u64 + self.split.cell as u64;
             work += refresh * u64::from(rounds);
         }
-        let total_bytes = s.total_bytes + options.extra_bytes + s.cells * size_of::<Cell>();
+        let total_bytes = s
+            .cells
+            .checked_mul(size_of::<Cell>())
+            .and_then(|v| v.checked_add(s.total_bytes))
+            .and_then(|v| v.checked_add(options.extra_bytes))
+            .ok_or("Omaha training exceeds addressable memory.")?;
         Ok(TrainEstimate {
             evaluations,
             work,
@@ -255,7 +259,8 @@ impl Prepared<'_> {
     /// rule. It replaces positive regret with the last forecast when selecting
     /// play. The returned strategy still averages actual pre-update play.
     ///
-    /// Hard limits are 512 MiB and two billion work units. The callback
+    /// Limits are [crate::MAX_SOLVE_MIB] MiB and two billion work units.
+    /// The callback
     /// runs synchronously on a private worker after each complete round
     /// (once at zero for a terminal start). Return promptly to avoid delays.
     /// Cancellation returns Ok(None) and discards the run.
