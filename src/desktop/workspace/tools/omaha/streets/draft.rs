@@ -52,23 +52,31 @@ impl From<&Spot> for Draft {
     }
 }
 
-const MAX_HANDS: usize = 64;
+pub(super) const MAX_HANDS: usize = deals::MAX_HANDS;
+pub(super) const TEXT_LIMIT: usize = crate::desktop::fields::INLINE_BYTES;
+
+pub(super) fn large_ranges(ranges: &[String; 2]) -> bool {
+    ranges
+        .iter()
+        .any(|s| s.len() > 4096 || s.split(',').count() > 64)
+}
 
 fn mask(cards: &[Card]) -> u64 {
     cards.iter().fold(0, |bits, card| bits | (1 << card))
 }
 
 fn range(text: &str, seat: &str) -> Result<Vec<u64>, String> {
-    if text.len() > 4096
+    if text.len() > TEXT_LIMIT
         || !text.is_ascii()
         || text.trim().is_empty()
         || text.split(',').count() > MAX_HANDS
     {
         return Err(format!(
-            "{seat} needs 1–{MAX_HANDS} comma-separated hands, up to 4096 ASCII characters."
+            "{seat} needs 1–{MAX_HANDS} comma-separated hands, up to {TEXT_LIMIT} ASCII characters."
         ));
     }
     let mut hands = Vec::new();
+    let mut seen = std::collections::HashMap::new();
     for (i, entry) in text.split(',').enumerate() {
         let n = i + 1;
         if entry
@@ -83,7 +91,7 @@ fn range(text: &str, seat: &str) -> Result<Vec<u64>, String> {
             format!("{seat} hand {n} needs four distinct cards and an optional weight above 0 through 1.")
         })?;
         let cards = mask(&combo[0].cards);
-        if let Some(first) = hands.iter().position(|h| *h == cards) {
+        if let Some(first) = seen.insert(cards, i) {
             return Err(format!(
                 "{seat} hand {n} repeats hand {}. Enter it once with its weight.",
                 first + 1
