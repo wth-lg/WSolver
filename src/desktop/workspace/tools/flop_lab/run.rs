@@ -1,4 +1,5 @@
 use super::*;
+mod accuracy;
 mod practice;
 mod prices;
 use crate::desktop::workspace::tools::deep::{GridChange, JointGrid, PracticeGroup};
@@ -9,6 +10,7 @@ use wsolver::table::turn::{Progress, Reading, flop::Solution};
 #[derive(Default)]
 pub(super) struct Solve {
     long: Option<u32>,
+    accuracy: bool,
     grid: Option<JointGrid>,
     selected: Option<[u8; 2]>,
     prices: Option<prices::View>,
@@ -218,6 +220,18 @@ impl Solve {
         };
         let s = &out.fit;
         let gap = 100. * s.evaluation().gap() / f64::from(s.game().chips().pot);
+        if self.accuracy {
+            let roles = if d.source.preflop.game.stacks.len() == 2 {
+                ["Big blind", "Button"]
+            } else {
+                ["Big blind", "Opening raiser"]
+            };
+            if accuracy::details(ui, a, s, roles) {
+                self.accuracy = false;
+                ui.ctx().request_discard("Return from replies");
+            }
+            return true;
+        }
         if let Some(set) = &mut self.drill {
             if set.show(ui, a, &out.reading, gap) {
                 self.drill = None;
@@ -274,12 +288,14 @@ impl Solve {
             paragraph(ui, row(88., 120.), &note, MUTED);
         }
         let score = format!("Local gap   {gap:.5}% of the flop pot");
-        heading(
-            ui,
-            row(229., 28.).left_center(),
-            &score,
-            17.,
-            if gap > 1. { GOLD } else { TEXT },
+        if button(ui, row(220., 38.), &format!("{score}    ›"), None) || key(ui, Key::A) {
+            self.accuracy = true;
+            ui.ctx().request_discard("Show local best replies");
+        }
+        ui.painter().rect_filled(
+            rect(a.left() + 7., a.top() + 231., 4., 16.),
+            2,
+            if gap > 1. { GOLD } else { MINT },
         );
         let why = "On average, this is what one player could gain by adapting perfectly to the other. A high gap means these frequencies can still move.";
         paragraph(ui, row(264., 78.), why, MUTED);
