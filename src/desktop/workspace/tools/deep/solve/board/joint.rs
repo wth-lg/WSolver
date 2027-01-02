@@ -153,15 +153,21 @@ impl Session {
                 let slot = rect(head.right() - 341., head.top(), 173., head.height());
                 let fits = game.prepared.cost().bytes() <= tuning.bytes();
                 let settings = rect(slot.left() - 169., head.top(), 159., head.height());
-                let note = if fits {
+                let note = if !fits {
+                    format!("Over {} MiB. Raise the limit.", tuning.mb)
+                } else if let Some(goal) = tuning.goal() {
+                    format!(
+                        "{}    ·    {} max    ·    {goal}",
+                        tuning.label(),
+                        tuning.rounds
+                    )
+                } else {
                     format!(
                         "{}    ·    {} rounds    ·    {} MiB",
                         tuning.label(),
                         tuning.rounds,
                         tuning.mb
                     )
-                } else {
-                    format!("Over {} MiB. Raise the limit.", tuning.mb)
                 };
                 right(
                     ui,
@@ -191,7 +197,7 @@ impl Session {
                 }
             }
             Some(Ok(Phase::Prices(a))) => {
-                let note = format!("{}    ·    {} rounds", tuning.label(), tuning.rounds);
+                let note = format!("{}    ·    {} rounds", tuning.label(), a.rounds());
                 right(ui, head.right_center() - vec2(178., 0.), &note, 15., MUTED);
                 readout(ui, head, "used method", || note.clone());
                 a.show(ui, area)
