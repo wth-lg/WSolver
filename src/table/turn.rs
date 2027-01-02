@@ -10,6 +10,8 @@ pub use quote::{Price, Reading};
 pub use report::{Breakdown, RiverReport, RiverRow};
 mod inspect;
 pub use inspect::{Decision, Offer, Pair};
+mod saved;
+pub use saved::{RiverBets, TurnStudy};
 mod trial;
 pub use trial::Trial;
 mod train;

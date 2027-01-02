@@ -39,6 +39,10 @@ impl BoardStudy {
     /// then. Range support and the training budget are checked again
     /// when fitting, once the earlier private weights are available.
     pub fn validate(&self) -> Result<(), String> {
+        self.replay_public().map(|_| ())
+    }
+
+    pub(in crate::table) fn replay_public(&self) -> Result<(Tree, usize), String> {
         if !(3..=5).contains(&self.board.len()) || self.rounds.len() + 2 != self.board.len() {
             return Err("Use one round per street, starting with three flop cards.".into());
         }
@@ -88,8 +92,12 @@ impl BoardStudy {
                         .into(),
                 );
             }
+            if i + 1 == self.rounds.len() {
+                let index = node.index();
+                return Ok((tree, index));
+            }
         }
-        Ok(())
+        unreachable!("validated at least one betting round")
     }
 
     pub fn to_json(&self) -> Result<String, String> {
